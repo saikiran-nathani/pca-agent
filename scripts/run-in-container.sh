@@ -55,6 +55,18 @@ DOCKER_FLAGS=(
   --mount "type=bind,src=$REPO/pyproject.toml,dst=/src-ro/pyproject.toml,readonly" \
 )
 
+# Phase 2.3: the agent loop's bridge (src/pca/agent/bridge.py) runs verify() in
+# here against a repository on the host. Both mounts are READ-ONLY: verify()
+# copies /target into its own scratch tree before applying anything, so the
+# user's repository is never writable from inside, and /in carries the patch.
+# Added here rather than in Python so the hardening flags live in one place.
+if [ -n "${PCA_TARGET:-}" ]; then
+  DOCKER_FLAGS+=(--mount "type=bind,src=$PCA_TARGET,dst=/target,readonly")
+fi
+if [ -n "${PCA_INPUT:-}" ]; then
+  DOCKER_FLAGS+=(--mount "type=bind,src=$PCA_INPUT,dst=/in,readonly")
+fi
+
 # With a command, run it and get out of the way.
 if [ "$#" -gt 0 ]; then
   exec docker run "${DOCKER_FLAGS[@]}" "$IMAGE" "$@"

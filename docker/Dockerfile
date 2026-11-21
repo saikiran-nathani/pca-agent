@@ -44,7 +44,10 @@ RUN printf 'pca sandbox image\nbuilt from docker/Dockerfile\n' > /etc/pca-sandbo
 RUN useradd --create-home --uid 1000 runner
 USER runner
 WORKDIR /repo
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+# PYTHONPATH so `python -m pca.sandbox.verify_cli` resolves outside pytest (the agent's
+# bridge, phase 2.3). It does not reach the code under test: verify() runs the target's
+# pytest with a scrubbed environment, so the target never sees this package on its path.
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/repo/src
 
 COPY --chmod=0755 docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
@@ -52,4 +55,11 @@ ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 # which suppresses the summary line -- so the run prints dots, the gate below
 # finds no count to assert, and the only visible evidence is a row of dots that
 # looks exactly like success.
-CMD ["python", "-m", "pytest", "-p", "no:cacheprovider"]
+#
+# The two suite paths are named, not left to testpaths. The container is the
+# phase 1 gate: the execution boundary and the exploit corpus. Host-only code
+# (src/pca/model, the HTTP client the loop uses on the Mac) needs httpx, and
+# installing it here would put a dependency inside the trust boundary to test
+# code that never runs inside it. Named paths also keep EXPECTED_RAN about the
+# boundary: a new host suite cannot quietly move the container's count.
+CMD ["python", "-m", "pytest", "-p", "no:cacheprovider", "src/pca/sandbox", "src/pca/audit"]

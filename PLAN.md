@@ -238,14 +238,37 @@ Ollama's `suffix` parameter, llama.cpp's `/infill` — never by hand-assembling 
 Prove the stop rule in the same step: a completion must end at the end of the middle. Without it
 models run on and repeat the suffix, which looks like a bad model and is a bad harness.
 
+> ✅ **Done 2026-11-21.** `src/pca/model/client.py`; record in
+> `results/04-model-client.md`. The format is asserted per model (Ollama template must carry
+> `.Suffix` and the family's sentinels; llama.cpp sentinels must each be one token), suffix echoes
+> are cut and reported as `ran_on`, and an unreachable server raises instead of returning `""`.
+> First live run: `qwen3-coder:30b` **refused** (no suffix slot — the silent trap, already on
+> disk), `qwen2.5-coder:32b` **2/3** (right middle, then runs on), and the target model
+> **`qwen2.5-coder:1.5b-base` passes 3/3**, every middle exact, every stop clean.
+
 #### 2.2 · Repo context — 10–12 h
 tree-sitter spans, not whole files. A 1.5B model with a 1,024-token budget cannot be handed a
 412-line file, and the selection of *which* spans is a large part of what makes the loop work
 where the rivals' loops do not.
 
+> ✅ **Built 2026-11-21.** `src/pca/context/spans.py`; record in `results/05-repo-context.md`.
+> Seeds from the node id and real traceback frames, expands to callees, packs greedily, windows an
+> oversized seed around its failing line, and lists every dropped span with its reason. No seed →
+> `seeded=False`, never a guess. The token estimate was **measured**: 3.0 bytes/token under-counted
+> 8 of 239 spans against Qwen's tokenizer, so it ships at **2.7, zero under-counts**, and the render
+> asserts it never exceeds the budget. **Not yet measured: whether these spans make repairs succeed
+> more often** — that is a loop number, and comes with 2.3 and 3.1.
+
 #### 2.3 · The loop — 12–15 h
 read → propose a patch → `verify()` → repair, with a bounded attempt count and a hard stop.
 Every intermediate state is on disk, so a killed run is resumable and a transcript is reviewable.
+
+> ✅ **Built 2026-11-21.** `src/pca/agent/`; record in `results/06-the-loop.md`. The model rewrites
+> numbered spans (`EDIT 2` + code) and PCA builds the diff, checking everything it can on the host
+> before paying for a container run. The loop runs on the Mac and calls `verify()` in the container
+> through a read-only bridge. State on disk, atomic, resumable (tested by killing it). Live:
+> **`qwen2.5-coder:32b` fixed the fixture in 1 attempt; `1.5b-base` held the format all 4 times
+> but never produced the fix** — the M1 question, seen once. The repo was untouched in both.
 
 #### 2.4 · Patch application — 6–8 h
 Unified diff, applied atomically to a scratch copy, promoted only after `verify()` passes,
