@@ -1,9 +1,14 @@
 # PCA — Personal Coding Agent
 
-**A coding agent built for a model small enough to run on your own machine.**
+**A coding agent where code orchestrates and the model is one function it calls — so it wastes
+less of any model's work, and a model small enough for your own machine can finish real tasks.**
 
-Status: **day one.** The execution sandbox is here and tested. Nothing else is built yet.
-Every number below that is not marked *measured* is a target, and stays blank until it is measured.
+Status, 2026-11-27: the sandbox, the exploit corpus, the model client, repo context, the repair
+loop and atomic promotion are built and tested (`results/01`–`07`). The design was widened on
+2026-11-27 to the model-independent infrastructure in
+[`docs/design/infrastructure-notes.md`](docs/design/infrastructure-notes.md); `PLAN.md` is the build
+order. Every number below that is not marked *measured* is a target, and stays blank until it is
+measured.
 
 ---
 
@@ -27,14 +32,29 @@ Measured 2026-11-20 against the GitHub API, not quoted from memory.
 | **SWE-agent** | 20,840 | 2026-11-16 | Research agent, built for SWE-bench |
 | ~~Roo Code~~ | 24,237 | **archived 2026-05-15** | Archived. Not a live rival, and not listed as one |
 
-**What all of them have in common.** The loop is a shell around a frontier API model. Every one
-advertises local-model support, and what that means in practice is *you may configure one* — not
-*it works*. Point any of these at a 1.5B model on a laptop and the loop falls apart, because the
-loop was written assuming a model that can hold a long tool-use contract in its head across a
-dozen turns.
+Re-checked 2026-11-27 (GitHub API): **OpenCode 229,598** (terminal agent, now the largest),
+Cline 71,948, goose 57,060. Orchestrators that run those agents on worktrees — Vibe Kanban 28,841,
+Claude Squad 8,876 — sit a layer above and are not rivals to the engine.
 
-**That gap is this project.** Not a better shell around Claude. A loop designed around the
-limitation, plus a model trained for the steps the loop actually asks for.
+**What all of them have in common: the model is the orchestrator.** It reads the conversation,
+picks the next tool every turn, explores the repository with read and grep, and decides when it
+is done. The hardest job — choosing what to do next across many turns while the context grows —
+goes to the model. That is why they need frontier models, and why splitting work across small
+models still leaves the orchestration problem. Every one advertises local-model support, which in
+practice means *you may configure one*, not *it works*.
+
+**PCA inverts it.** Code is the main program:
+- a **project index** built once and kept current — symbols, call graph, which tests run which lines;
+- **context** chosen by structure under a fixed token budget, not a transcript that grows every turn;
+- a **task graph** of small steps, each with its own budget, journal and resume;
+- a **check chain**, cheapest first, running only the tests that cover the change, inside a sandbox
+  that a model cannot talk its way past;
+- the **model** asked only narrow questions code can check: which of these five symbols does
+  "account" mean here, rewrite span 3.
+
+That holds whatever model is plugged in. A small model gains tasks it could not do at all; a
+frontier model gets them cheaper and faster. A model trained for those narrow questions is an
+optional later layer, not the premise.
 
 ---
 
@@ -64,8 +84,9 @@ Head to head, same tasks, same hardware, **same local model**, their loop agains
 
 | Axis | How it is measured | Measured against |
 |---|---|---|
-| **Task pass rate on a small local model** | One benchmark, one model, each agent configured to the same Ollama endpoint | Cline · OpenHands · goose |
-| **Cost per task** | Tokens sent off the machine. PCA's is **zero by construction**, so the comparison is against what the rivals actually spend | Any of them on a frontier API |
+| **Tasks solved, at three model sizes** | One labelled set of real merged PRs, each agent on the same endpoint, at 1.5B, 7–8B and ~24B | Cline · goose · OpenCode |
+| **Tokens per solved task** | A logging proxy between each rival and the same model; PCA counts its own. Local runs send **zero tokens off the machine by construction** | Same agents, same models, plus a frontier ceiling row |
+| **Largest task completed** | Edit sites in the real fix, and whether the run survives being killed | Same agents |
 | **Inner-loop latency** | p95 end to end on one completion, ~1,024-token prompt budget, through the shipped quantisation | Continue's default local setup |
 | **Works offline** | Run the entire benchmark with the network interface down | All of them |
 
@@ -73,8 +94,14 @@ Head to head, same tasks, same hardware, **same local model**, their loop agains
 the number PCA does not beat, and the leaderboard reports it anyway. A comparison that hides its
 own ceiling is marketing.
 
-The claim is narrower than "better than Cursor", and it is defensible: **on hardware you own,
-with no network, this loop and this model beat the alternatives configured the same way.**
+The claim is narrower than "better than Cursor", and it is defensible: **with the same model
+behind both, PCA's architecture solves more tasks for fewer tokens than the alternatives.** The
+hypothesis to test, not yet a result: *a 7B model on PCA finishes what a standard agent loop needs
+32B for.*
+
+**And the infrastructure is measured before any model is.** An oracle model that answers right
+whenever the real fix's lines are in its context turns every remaining failure into PCA's fault —
+wrong context, a missed edit site, a slow check — scored against real PRs with no GPU and no tokens.
 
 ---
 
@@ -85,10 +112,10 @@ Numbers in brackets stay blank until something measures them.
 | | Milestone | Résumé line it earns |
 |---|---|---|
 | **M0** | The loop works end to end on a local model | Built a local-first coding agent that reads a repository, proposes a patch, and verifies it against the project's own tests inside a sandbox with no network access |
-| **M1** | Harness, baselines, leaderboard | Measured [K] open coding agents driving the same local model on the same tasks, published as an open leaderboard reporting cost and p95 latency beside pass rate |
+| **M1** | The layers, measured, then the head-to-head | Built a code-orchestrated agent engine that solved [X]% more tasks than [K] open agents at [N]x fewer tokens per solved task, driving the same local models at 1.5B, 7B and 24B |
 | **M2** | Reward and execution audit | Audited [N] open code-execution paths against [M] known exploits and found [X] that accepted at least one |
-| **M3** | The trained model | Trained a [1.5B] model with GRPO on a 4 GB laptop GPU, raising [benchmark] from [a] to [b] with no latency regression |
-| **M4** | Release | Released it as a one-command install: [D] pulls in the first month |
+| **M3** | *Optional:* the trained model | Trained a [size] model with GRPO on PCA's narrow question types, raising [metric] from [a] to [b] on the M1 board |
+| **M4** | Release | Released it as a one-command install: [D] installs in the first month |
 
 ---
 
@@ -96,11 +123,19 @@ Numbers in brackets stay blank until something measures them.
 
 Written now, while it is cheap to say.
 
-- **A 1.5B model may simply be unable to drive a useful agent loop.** M1 is designed to find that
-  out before M3 spends 120 hours on it. If the answer is no, the honest result is the leaderboard
-  showing where the floor is, and the project ships M1 and M2 and says so.
-- **The rivals are not standing still.** goose and Cline push daily. Any advantage here has to be
-  structural — the loop and the trained model — not a feature they can add in a week.
+- **The infrastructure may not beat the rivals on tokens per solved task at any model size.**
+  That would falsify the architecture's central claim. M1 is designed to find out, and the result
+  gets published either way.
+- **It is several times more system than a loop.** An index, an intent resolver, a planner and a
+  check chain is where scope balloons; phase 3's oracle measurement decides what gets built first,
+  so the expensive layers are built in the order the data asks for.
+- **Static analysis has gaps in dynamic Python.** Runtime coverage fills part of it, not all.
+- **The rivals are not standing still.** OpenCode, goose and Cline push daily. Any advantage has to
+  be structural — code orchestrating over a code-built project model — not a feature they can add
+  in a week.
+- **Measured once already:** `qwen2.5-coder:1.5b-base` held PCA's edit format on 4 of 4 attempts but
+  never produced the fix; `qwen2.5-coder:32b` fixed the same task in one (`results/06`). Small
+  models need narrower questions than a span rewrite, which is what layers 3–5 are for.
 - **Agents run model-written code on your machine.** That is why the sandbox came first rather
   than last, and why M2 exists at all.
 
@@ -110,8 +145,14 @@ Written now, while it is cheap to say.
 
 | | |
 |---|---|
-| `src/pca/sandbox/` | Execution boundary. Score is read from a report file, **never** from the exit code. 23 adversarial cases. Carried over from ULTRON, proven there |
+| `src/pca/sandbox/` | Execution boundary. Score is read from a report file, **never** from the exit code. 23 inherited adversarial cases; `verify()` refuses to run outside the container |
+| `src/pca/audit/` | The exploit corpus: 10 dishonest solutions that must score zero, plus one measured residual |
+| `src/pca/model/` | Ollama and llama.cpp client; FIM format asserted per model |
+| `src/pca/context/` | tree-sitter spans for a failure, packed into a token budget |
+| `src/pca/agent/` | The repair loop, the span-edit format, the container bridge, and promotion — the only writer to your repository |
 | `src/pca/eval/` | Answer extraction and pass@k. Carried over from ULTRON |
+| `docs/design/` | The model-independent design, adopted 2026-11-27 |
+| `results/` | One record per step: what was measured, what broke, what is still unknown |
 | `CLAUDE.md` | What the two machines are, what fits on them, and what not to suggest |
 | `PLAN.md` | The phased build, with hours |
 | `DECISIONS.md` | What is still open, and what each one blocks |
@@ -132,10 +173,11 @@ Run the gates:
 ./scripts/run-in-container.sh
 ```
 
-The first reports how many checks it ran and fails below the count it declares. The second is
-22 passed and 1 skipped on macOS. The third runs the same suite inside Linux and requires
-**23 passed with nothing skipped** — the skipped case needs a `/proc` that macOS does not have,
-and a container run reporting 22 has quietly skipped the only test it exists to enable.
+The first reports how many checks it ran and fails below the number of tests it requires
+collected. The second runs everything on macOS, where the tests that need Linux skip. The third
+runs the boundary suites inside Linux and requires an **exact count with nothing skipped** — a
+skip in there means a test the container exists to make possible did not happen. The counts live
+in the scripts, which assert them, not in this file.
 
 ULTRON, the post-training curriculum this borrows its sandbox from, is parked as-is at
 `../ULTRON` and is not a dependency.

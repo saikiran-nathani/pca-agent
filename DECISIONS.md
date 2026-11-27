@@ -9,14 +9,26 @@ nothing here stops work that does not depend on it.
 
 | | Decision | Answer |
 |---|---|---|
-| **S1** | What PCA is | **An agent shell plus a model trained for it.** Not a shell around a frontier API; not a bare model |
+| **S1** | What PCA is | ~~An agent shell plus a model trained for it.~~ **Revised 2026-11-27 → S9** |
 | **S2** | Training phases | **baseline → GRPO → merge.** SFT, RFT and DPO run only if a measurement earns them |
-| **S3** | Build order | Execution boundary → the loop → harness and leaderboard → train |
+| **S3** | Build order | ~~Execution boundary → the loop → harness and leaderboard → train~~ **Revised 2026-11-27:** boundary → the loop → measure with an oracle → build the layers → head-to-head → train (optional). `PLAN.md` |
 | **S4** | Inherited code | ULTRON's `sandbox` and `eval`, **copied**. No dependency on that repo |
 | **S5** | ULTRON | Parked as-is |
-| **S6** | Budget | **20 h/week**, which puts M0 at 2026-12-15 and M3 in late February to late March 2027 |
+| **S6** | Budget | **20 h/week.** Re-dated 2026-11-27: M0 2026-12-01, M1 2027-01-31 → 02-24, M3 (if it runs) 2027-03-24 → 05-05. The 14 h/week alternative is **H1** |
 | **S7** | Repo | Local, with a **public** GitHub remote |
 | **S8** | Attribution | **No AI co-authorship anywhere.** No `Co-Authored-By`, no generated-with footer, in any commit, PR, issue or release note |
+
+---
+
+## Settled on 2026-11-27 — the design in `docs/design/infrastructure-notes.md` is adopted
+
+| | Decision | Answer |
+|---|---|---|
+| **S9** | What PCA is | **Model-independent infrastructure: code orchestrates, the model is one function it calls**, answering only narrow questions code can check. It should beat the open-source agents with any model plugged in. A model trained for PCA's question types is optional, later (phase 7) |
+| **S10** | Word meaning | One small model call per ambiguous slot, picking from candidates the index supplies, and nothing else (notes §5) |
+| **S11** | AI Workspace | Developed separately; integration deferred. Every engine function stays callable as **JSON in, JSON out** through the CLI (notes §14) |
+| **S12** | Product rule | PCA only does tasks it can verify. No test → the first step writes one and SK approves it (notes §1) |
+| **S13** | Local models in AI Workspace's model list | Yes — a change to AI Workspace, recorded here for context only (notes §14). The API-key rule there stays |
 
 ---
 
@@ -115,6 +127,68 @@ the whole corpus through both, which is the cheapest thing that keeps the second
 
 ---
 
+# Opened 2026-11-27 by the design adoption
+
+## R1 — Requirement types and their slots · **blocks 4.5 (intent) and 4.6 (planning)**
+
+The fixed list the frame call picks from, with each type's required slots, a check per slot, a
+task-graph template, the types it includes, and which of its steps are pure code. First draft in
+notes §11: fix-bug · change-behaviour · add-field · add-entry-point · limit-or-lock ·
+permission-rule · validation-rule · rename-or-move · config-flag · general (fallback).
+
+**Two questions, in order:** does the list match the requests you would actually give PCA — a
+type to add or drop? Then the slots and templates per type.
+
+**Recommendation: answer the first question now, defer the second until phase 3.2 has sorted the
+labelled set into types.** The share that fits a core type is the number that validates the list
+(risk table: under 60% → revise). Designing slots for ten types before seeing which ones real
+issues fall into is the expensive half done blind.
+
+`SK:`
+
+## R2 — When PCA changes your repository: per task or per node · **blocks 4.6**
+
+**Recommendation: once per task.** Nodes are promoted inside PCA's scratch copy; your repository
+changes once, when the whole task passes; you can choose to take partial work. This is what 2.4's
+promotion already does for a single repair, so it costs nothing to keep. Per node leaves half a
+feature in the tree when node 5 of 6 fails.
+
+`SK:`
+
+## R3 — The glossary's storage and how you edit it · **blocks 4.5**
+
+**Recommendation:** a table in the project index (SQLite) as the source of truth, exported to a
+readable `glossary.md` in the run folder that you edit and PCA re-imports, with every entry keyed
+to the identifier's content hash so a change invalidates it.
+
+`SK:`
+
+## R4 — Which language comes after Python · **blocks nothing before phase 5**
+
+**Recommendation: TypeScript**, because the commonest polyglot repo is a Python backend with a
+TypeScript frontend, and a route↔call link across them is the cross-language case notes §13.11
+names. Decide after phase 5, from which rivals' tasks you lose.
+
+`SK:`
+
+## H1 — 20 h/week to PCA, or 14 to PCA and 6 to DS Agent's Tiebreak · **moves every date**
+
+The market ranking (`docs/design/market-ranking-2026-11-27.md`) suggests 14 + 6; DS Agent's own
+`DECISIONS.md` splits 20 three ways. S6 says 20 to PCA. `PLAN.md`'s arithmetic table shows both
+columns, so either answer is already dated.
+
+`SK:`
+
+## TR4 — Training on the Mac with MLX: allowed or not · **blocks phase 7 sizing only**
+
+The market note says the Mac can run LoRA to ~8B with MLX. `CLAUDE.md` §7 says no MLX, Metal or
+`mps` for anything that must train. They cannot both stand. Until you choose, the plan follows
+`CLAUDE.md`: training is TUF-only, 0.5–1.5B QLoRA.
+
+`SK:`
+
+---
+
 # Blocking the TUF, whenever you get to it
 
 ## T1 — Reboot, and go headless in the same reboot?
@@ -140,7 +214,7 @@ are wrong.
 
 ---
 
-# Blocking phase 2 (the loop), ~2 weeks out
+# Blocking phase 2 (the loop), now
 
 ## L1 — Which local model does the loop drive by default?
 
@@ -154,11 +228,18 @@ The loop and the completion want **different models**, and this is easy to get w
 `Qwen2.5-Coder-1.5B` base for completion. Both fit. The trained model in phase 5 replaces the
 second one first, because that is where the measurement is cleanest.
 
+> **Updated 2026-11-27.** Measured since: `qwen2.5-coder:1.5b-base` passes the FIM probe 3/3
+> (`results/04`) but held the edit format 4/4 without ever producing the fix, while
+> `qwen2.5-coder:32b` fixed the same task in one attempt (`results/06`). Under S9 the target size is
+> no longer fixed. **Revised recommendation:** `qwen2.5-coder:32b` drives the loop for the phase 2
+> gate and dogfooding (it is installed and proven); `1.5b-base` stays the completion model; the
+> default for each is chosen from phase 5's three-size board.
+
 `SK:`
 
 ---
 
-# Blocking phase 3 (the leaderboard), ~6 weeks out
+# Blocking phase 5 (the head-to-head), ~9 weeks out
 
 ## B1 — Which task set?
 
@@ -173,6 +254,12 @@ model, so every agent scores near zero and the comparison measures nothing.
 Re-measure every published number locally. Scores from different harnesses are not comparable,
 and quoting one as though it were is a mistake this project should be too careful to make.
 
+> **Updated 2026-11-27.** Under S9 the task set is **phase 3.2's labelled set**: merged PRs with
+> linked issues, the issue as the requirement, the PR's tests as the verifier, split by repository,
+> held-out half scored once. That covers repair tasks and requirement tasks with one set. SAFIM
+> stays for completion. SWE-bench Verified becomes possible for the ~24B column, where scores are
+> no longer near zero — but only re-measured locally.
+
 `SK:`
 
 ## B2 — How many cells before the board is frozen?
@@ -183,11 +270,15 @@ balloon here as **high**. Decide the shape of the table before running any of it
 **Recommendation: freeze at 4 agents × 1 local model × 1 quantisation, plus one frontier ceiling
 row.** Widen only after the narrow board is published.
 
+> **Updated 2026-11-27.** S9 makes model size the axis that matters, so the frozen shape becomes
+> **4 agents (PCA, Cline, goose, OpenCode) × 3 sizes (1.5B, 7–8B, ~24B) × 1 quantisation (Q4_K_M)
+> = 12 cells, plus one frontier ceiling row.** Widen nothing else until it is published.
+
 `SK:`
 
 ---
 
-# Blocking phase 5 (training), ~12 weeks out
+# Blocking phase 7 (training, optional), ~16 weeks out
 
 ## TR1 — The `trl` version, pinned on both machines
 
@@ -224,7 +315,7 @@ with no error and no way to reach whoever already pulled.
 
 ---
 
-# Blocking phase 4 (the audit), whenever it runs
+# Blocking phase 6 (the audit), whenever it runs
 
 ## A1 — Upstream disclosure
 

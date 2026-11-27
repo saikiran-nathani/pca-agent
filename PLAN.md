@@ -1,40 +1,77 @@
 # PCA — the build plan
 
 **Written 2026-11-20**, against a live check of both machines the same day.
-**Budget: 20 hours a week.** Every date below assumes that and says so, because a week count
-with no hours-per-week assumption is decoration.
+**Revised 2026-11-27** to adopt the model-independent design in
+[`docs/design/infrastructure-notes.md`](docs/design/infrastructure-notes.md). Phases 0–2.4 are
+unchanged and done; everything from 2.5 on is rewritten. The previous version is in git history.
+**Budget: 20 hours a week** (S6). Every date below assumes that and says so, because a week count
+with no hours-per-week assumption is decoration. The 14 h/week alternative is open decision H1.
 
-**Settled on 2026-11-20, and these are not reopened without a reason:**
+**Settled, and not reopened without a reason:**
 
-| | |
-|---|---|
-| **The product** | An agent shell plus a model trained for it. Not a shell around a frontier API, and not a bare model |
-| **Training phases** | **baseline → GRPO → merge.** SFT, RFT and DPO stay available and run only if a measurement earns them |
-| **Order** | The execution boundary first, then the loop, then the measurement |
-| **Inherited code** | ULTRON's sandbox and eval, **copied**. No dependency on that repository |
-| **ULTRON** | Parked as-is. No further work goes into it |
+| | | Since |
+|---|---|---|
+| **The product** | **Model-independent infrastructure: code orchestrates, the model is one function it calls**, and only answers narrow questions code can check. PCA should beat the open-source agents **with any model plugged in** — a small model gains tasks it could not do, a frontier model gets cheaper and faster. A model trained for PCA's question types is a later, optional layer, not the premise | **2026-11-27** (was: "an agent shell plus a model trained for it") |
+| **Product rule** | PCA only does tasks it can verify. If no test exists, the first step writes one and SK approves it | 2026-11-27 |
+| **Word meaning** | One small model call per ambiguous slot: it picks which of the project's things a word refers to, from candidates the index supplies, and does nothing else | 2026-11-27 |
+| **AI Workspace** | Developed separately; integration deferred. Every engine function stays callable through a CLI that takes JSON in and gives JSON out | 2026-11-27 |
+| **Training phases**, if training runs | **baseline → GRPO → merge.** SFT, RFT and DPO only if a measurement earns them | 2026-11-20 |
+| **Order** | The execution boundary first, then the loop, then **measurement before more building** | 2026-11-20, extended 2026-11-27 |
+| **Inherited code** | ULTRON's sandbox and eval, **copied**. No dependency on that repository | 2026-11-20 |
+| **ULTRON** | Parked as-is | 2026-11-20 |
+
+---
+
+## What changed on 2026-11-27, in one table
+
+| | Before | Now |
+|---|---|---|
+| The bet | A loop designed around a 1.5B model, plus a model trained for it | Infrastructure that wastes less of *any* model's work |
+| A task | "This failing test is red" | Also a plain-English requirement, resolved into a typed frame, then a graph of small checked steps |
+| Who orchestrates | Code already, in one fixed repair loop | Code, over a task graph, with adaptive step size |
+| Target model size | 1.5B, settled | **Not locked.** Measured at 1.5B, 7–8B and ~24B in phase 5, then chosen from the data |
+| Training | Phase 5, the largest phase | Phase 7, **optional**, gated on phase 5's numbers |
+| First measurement | A harness scoring real models | An **oracle model** scoring the infrastructure with no model, no GPU and no tokens |
+
+## The seven layers, and where each stands
+
+From `docs/design/infrastructure-notes.md` §2. Every layer has a measurement that needs no model.
+
+| Layer | Its job | Built | Model-free measurement |
+|---|---|---|---|
+| **1 · Understand** | A project index: symbols, call and import graph, per-test coverage, full-text search, incremental | ❌ spans are computed per failure, no index | build time · update time after one edit · query time |
+| **2 · Context** | Spans by structure, zoom levels, under a budget | ✅ `pca.context.spans` (2.2) | **context recall at budget** |
+| **3 · Plan** | A graph of small nodes from requirement-type templates | ❌ one task type (repair) | **site recall** |
+| **4 · Run** | State machine over the graph, budgets, journal, resume | 🟡 the repair loop's on-disk state and resume (2.3) | tasks/hour with a fixed-speed fake model · work lost after a random kill (target 0) |
+| **5 · Check** | Cheapest checks first, affected tests only, cached, tamper-guarded, atomic promotion | 🟡 sandbox, corpus, `verify()`, promotion (1.x, 2.4) | seconds per check · test runs avoided · tests wrongly skipped (0) · exploits accepted (0) |
+| **6 · Model gateway** | The only place a model is touched: stable prefix, forced formats for short answers, answer cache, token accounting, secret redaction | 🟡 `pca.model.client` (2.1) | prompt tokens per call · cached share · format failures |
+| **7 · Adapters** | Per language: grammar, language server, test runner, coverage | 🟡 Python only, implicit | share of new repos working with zero setup |
 
 ---
 
 ## Why the order is what it is
 
-You chose "the control first, then the harness and leaderboard". For an agent that resolves into
-three phases rather than two, because **you cannot benchmark a loop that does not exist yet**:
-
 ```
-   execution boundary  ──►  the loop (M0)  ──►  harness + leaderboard (M1)  ──►  train (M3)
-   phase 1                  phase 2             phase 3                        phase 5
-                                                      │
-                                     phase 4 (rest of the audit, M2) ─┘ runs whenever
+ boundary ─► the loop (M0) ─► measure with an oracle ─► build the layers ─► head-to-head (M1) ─► train (optional)
+ phase 1     phase 2           phase 3                  phase 4             phase 5             phase 7
+                                                                                 │
+                                                  phase 6 (the audit, M2) ───────┘ runs whenever
 ```
 
-The boundary genuinely comes first, and for a stronger reason than it had in ULTRON. There, a
-hole in the executor meant a reward pointing at a hole. **Here, the agent runs model-written code
-on your laptop, against your repositories.** A containment bug is not a bad training signal, it
-is a bad afternoon.
-
-Phase 4 does not block anything. It is the publishable half of the audit and can land any time
-after phase 1.
+- **The boundary still comes first.** The agent runs model-written code on your laptop against
+  your repositories. A containment bug is not a bad score, it is a bad afternoon.
+- **M0 still comes next.** Everything in it — the context packer, the loop, promotion — is a piece
+  of layers 2, 4 and 5, and it puts a working tool in your hands.
+- **Measurement comes before the expensive layers.** The new design is several times more system
+  than phase 2. An oracle model that answers correctly *whenever the right lines are in its
+  context* turns every remaining failure into an infrastructure fault, and says which layer is
+  losing fixes. That decides what phase 4 builds first — the index, the intent resolver, or the
+  planner — instead of guessing and building all of them.
+- **The leaderboard comes after the layers it is meant to show.** Running it on M0 alone would
+  measure the old design.
+- **Training is last and optional.** PCA's narrow question types (filling a frame, picking a
+  candidate, rewriting a span) are exactly what a trained model would learn, with the checks as
+  reward. Whether that is worth 120–160 hours is a phase 5 number, not a plan.
 
 ---
 
@@ -219,9 +256,9 @@ report. The agent never executes anything any other way.
 
 ---
 
-# Phase 2 — M0, the agent loop · 40–50 h · Mac
+# Phase 2 — M0, the agent loop · 40–50 h · Mac · 2.1–2.4 done, 2.5–2.7 open
 
-**~2–2.5 weeks. Target: 2026-12-15.**
+**2.1–2.4 done 2026-11-21. 2.5–2.7 target at 20 h/week: 2026-12-01 → 2026-12-02.**
 
 The milestone that makes this a product you use rather than a plan you have.
 
@@ -274,164 +311,258 @@ Every intermediate state is on disk, so a killed run is resumable and a transcri
 Unified diff, applied atomically to a scratch copy, promoted only after `verify()` passes,
 reverted otherwise. The agent never half-edits a file.
 
-#### 2.5 · The CLI — 4–5 h
-`pca fix`, `pca explain`, `pca complete`. The output in `README.md` is the contract.
+> ✅ **Built 2026-11-21.** `src/pca/agent/promote.py`; record in `results/07-promotion.md`.
+> Refuses unless the run is `fixed`, `final.diff` matches its recorded hash and every touched file
+> still matches its **pre-image hash** (an edit far from the hunk would pass `git apply`). Stages in
+> a temp dir, backs up, journals `writing` before the first byte, writes each file atomically, then
+> **re-verifies the real repository** in the container and reverts on failure. Tested: a crash
+> between two files is recovered, and revert never overwrites edits made after promotion. Live:
+> fix → promote `verified` in 0.6 s → revert restored the original.
 
-#### 2.6 · Dogfood it — ongoing
+
+#### 2.5 · The CLI, JSON first — 5–6 h
+`pca fix`, `pca promote`, `pca revert`, `pca status`. **Every command takes `--json` and prints
+one JSON object**, the contract that keeps a later AI Workspace or MCP integration cheap (S11). The
+human output in `README.md` is a rendering of that object, never a second code path. `pca explain`
+and `pca complete` move to phase 4, where the index and gateway they need exist.
+
+#### 2.6 · The offline environment — 6–8 h · *new, from notes §13.1*
+`verify()` runs tests with the network off, so the project's dependencies must already be inside
+the container. One separate, visible step **with network allowed** builds the environment from the
+lockfile (`uv sync`) into a per-project image layer, keyed by the lockfile's hash; at task time the
+network stays off. Without this the phase 2 gate can only pass on stdlib-only repositories —
+`results/06` already names it as the known limit.
+
+#### 2.7 · Dogfood it — ongoing
 Use it on this repository. The first real bug it fixes here is the first evidence that any of
 this works.
 
-> **Phase 2 gate.** `pca fix` closes a real failing test in a repository that is not this one,
-> end to end, with the network interface **down**, and the transcript shows every attempt.
+> **Phase 2 gate.** `pca fix` closes a real failing test in a repository that is not this one and
+> **has third-party dependencies**, end to end, with the network interface **down**; the transcript
+> shows every attempt and `pca fix --json` carries the same facts.
 
 ---
 
-# Phase 3 — M1, harness and the head-to-head leaderboard · 50–70 h
+# Phase 3 — measure the infrastructure, with no model · 32–40 h · Mac
 
-**~2.5–3.5 weeks. Target: 2027-01-12.**
+**~2 weeks. Target at 20 h/week: 2026-12-15 → 2026-12-18.**
 
-#### 3.1 · `src/pca/eval/harness.py` — 16–20 h
-One command produces one number over 3 seeds with ± std, and writes it to a store. Everything
-measured in this project is gated on this file existing. It did not exist in ULTRON either, and
-that is exactly why nothing there was ever measured past the baseline.
+The design's own first item (notes §9). Everything here runs without a GPU and without spending
+a token, and every number it produces carries over to any model.
 
-#### 3.2 · Split the benchmark before scoring against it — 2 h here, impossible later
-Every gate from here to M3 is "the number goes up", which makes the benchmark a **development
-set**, not a held-out one. A benchmark you select against cannot be the benchmark you claim.
+#### 3.1 · The oracle model — 6–8 h
+A fake model behind the gateway interface. It answers with the **real fix** whenever its context
+contains every line the real fix changed, and with a wrong edit otherwise. A failure under the
+oracle is therefore an infrastructure failure — wrong context, wasted calls, a slow or wrong
+check — never a model one. Tested against the 2.3 fixture before it scores anything.
 
-**Tune on one half. Report the other. Touch the held-out half once, at the very end.**
-If you would rather not split it, say so in the leaderboard instead — development score, protected
-guards, caveat on the headline. Doing neither leaves the number optimistic by an amount nobody
-can quantify.
+#### 3.2 · The labelled set — 12–16 h
+Merged pull requests from real repositories, **each with a linked issue**: the issue text is the
+requirement, the PR's diff is the answer key, and the PR's tests are the verifier.
+Start at **20**, grow to **~100**. Record per item: repository and commit, issue text, files and
+symbols the diff touched, edit sites, the test that proves it, and the requirement type it falls
+under (feeds R1). Licence and source recorded per repository.
 
-#### 3.3 · The board — 12–16 h
-PCA against **Cline**, **OpenHands** and **goose**, each configured to the same Ollama endpoint
-and the same local model. Then the ceiling row: the same benchmark with a frontier model behind
-one of them. The ceiling goes in the published table.
+#### 3.3 · Split it before scoring against it — 2 h here, impossible later
+Every gate from here on is "the number goes up", which makes the set a **development set**.
+**Tune on one half. Report the other. Touch the held-out half once, in phase 5.** The split is by
+repository, not by PR, so a repository's style cannot leak across it.
 
-#### 3.4 · Cost, latency, offline — 8–10 h
-Tokens sent off the machine · p50 and p95 end to end on a ~1,024-token prompt budget · the whole
-benchmark re-run with the network down. Three of these measurements want the TUF, for its latency
-at both quantisations and its VRAM figure.
+#### 3.4 · The scorers — 8–10 h
+- **Context recall at budget:** the share of items where every line the real fix changed is inside
+  the context, at 512 / 1,024 / 2,048 tokens. Scored for `pca.context` as it stands, and for
+  **Aider's repo map at the same budget** — the one rival component that can be scored this way.
+- **Site recall:** the share of the real fix's edit sites that become nodes. Zero today by
+  construction (one node per task); this is the baseline phase 4.5 moves.
+- **Determinism:** the same answer on three runs, byte for byte.
+- **Cost:** tokens, wall clock and CPU, infrastructure included (notes §12 — savings that only move
+  GPU cost somewhere less visible do not count).
 
-#### 3.5 · Back up what you have just created — 2 h, and do it before 3.1 finishes
-From the moment the harness writes its first number, this repository holds measurements that are
-not re-derivable without re-running the work. rsync to the other machine on a schedule and after
-every gate — **and then restore it once and regenerate a report from the restored copy.**
-A backup that has never been restored is a file, not a backup.
+#### 3.5 · The store, and back it up — 4 h · before 3.4 records its first number
+Results written to one store, keyed by commit and dataset version; the report regenerates from it.
+From the first stored number, the repository holds measurements that cannot be re-derived without
+re-running the work. rsync to the TUF after every gate — **then restore once and regenerate a
+report from the restored copy.** A backup never restored is a file, not a backup.
 
-#### 3.6 · Publish `results/leaderboard.md` — 5–6 h
-
-> **Phase 3 gate.** One command, one number, 3 seeds, ± std · the report regenerates from the
-> store · the format gate fails when a model is missing from the board · the held-out half has
-> never been scored.
+> **Phase 3 gate.** One command scores the oracle over the development half and writes context
+> recall, site recall and cost to the store · it regenerates from the store · the held-out half has
+> never been scored · **and a ranked list of where fixes are lost, by layer, decides phase 4's order.**
 
 ---
 
-# Phase 4 — M2, the rest of the audit · 25–40 h · blocks nothing
+# Phase 4 — build the layers · 103–142 h · Mac
 
-The publishable half. Phase 1 already hardened PCA's own executor; this turns the corpus on
+**~5–7 weeks. Target at 20 h/week: 2027-01-17 → 2027-02-03.**
+
+**Order is phase 3's output, not this list's.** The default below is the order if the measurement
+does not say otherwise; each item lists the metric it must move. Every layer is testable with no
+model, and each lands with its measurement wired into the phase 3 store.
+
+#### 4.1 · Understand: the project index — 25–35 h
+SQLite (WAL) holding symbols, references, the call and import graph, **which tests run which lines**
+(`coverage.py --cov-context=test`), and an FTS5 full-text index over identifiers split into words,
+docstrings, test names, route paths, error messages, config keys and commit messages.
+Incremental: re-index only changed files, keyed by content hash; built lazily, starting from the
+anchors of the current task. Respects `.gitignore`, skips generated and vendored code, and treats
+migrations, config, Dockerfiles and CI YAML as first-class files.
+*Moves:* context recall (via 4.2's packer) · *Measures:* build, update and query time.
+
+#### 4.2 · Context v2: zoom levels — 10–12 h
+`spans.py` gains zoom levels from the index: full text where the edit happens and for the test
+that defines done; signatures for neighbours; one line per earlier step. Sized to the model's
+window. On a failed attempt, **widen context before escalating the model** (notes §12.2).
+*Moves:* context recall at budget.
+
+#### 4.3 · Check chain — 15–20 h
+Cheapest first, stop at the first failure: parse → pyright → ruff → **only the tests covering the
+changed lines** (from 4.1) → the full suite **once**, at the end. Results cached by content hash.
+Flaky-test detection: re-run a failing test once on unchanged code before counting it; quarantine
+and report tests that flip. Tamper guard: flag a change that deletes an assertion, adds a skip or
+changes an expected value. **Model-written tests must fail on the old code and pass on the new.**
+*Measures:* seconds per check · test runs avoided · tests wrongly skipped against the full suite (target 0).
+
+#### 4.4 · Model gateway — 10–12 h
+One interface over Ollama, llama.cpp, MLX and API backends. A stable prefix first so caches hit;
+on a retry, only the failed diff and the new error. **Forced formats only for short structured
+answers** — IDs, frames, `EDIT` headers — never for reasoning or the code body (notes §12.7). Answer
+cache, token accounting per call, and secret redaction before any API backend sees a prompt.
+*Measures:* prompt tokens per call · cached share · format failures.
+
+#### 4.5 · Intent: frame, candidates, pick, glossary — 20–30 h · blocked on R1
+Requirement types and their slots (R1). Then: **frame** (one small call, schema-forced, every value
+copied from the sentence) → **candidates** (code only, from 4.1) → **pick** (one tiny call per slot,
+forced to one option; vote only when it is close, use token probabilities where the backend has
+them) → **structure check** (the pick must connect to the code's structure) → saved in the
+glossary (format: R3). A failed check, or a required slot left empty, becomes a multiple-choice
+question for SK — **never a guess**.
+*Measures:* candidate recall (no model) · pick accuracy and ask rate per model size · wrong picks the structure check stops.
+
+#### 4.6 · Plan and run: the task graph — 25–35 h
+Each requirement type's template expands into a graph of nodes (`graphlib.TopologicalSorter`),
+with dependencies such as "callee before callers". A per-node budget; independent nodes in
+parallel, but **nodes touching the same file one after another**; an append-only journal so a killed
+run resumes; adaptive step size — bigger after successes, smaller after failures. **All questions,
+and the graph itself, are shown for approval before the run starts**, so a long run can go
+unattended. Nodes are promoted inside PCA's scratch copy and **the user's repository changes once,
+when the whole task passes** (R2; 2.4's promotion already works this way). Git history feeds the
+plan: past similar changes as templates, co-change as a completeness check.
+*Moves:* site recall · *Measures:* tasks/hour with a fixed-speed fake model · work lost after a random kill (target 0).
+
+#### 4.7 · Pure-code steps — 8–10 h
+Steps that need no model: renames and moves through the language server or `rope`; mechanical
+edits such as adding a setting or a field through `libcst` codemods. Each requirement type
+declares which of its steps are pure code. *Measures:* share of nodes solved with zero tokens.
+
+#### 4.8 · `pca explain` and `pca complete` — 6–8 h
+`explain` renders the 4.1/4.5 report — anchors, every path in, data, reuse, tests, open
+questions — the code-built project model of notes §4. `complete` is fill-in-the-middle through
+the gateway, quiet when unsure.
+
+> **Phase 4 gate.** On the development half, under the oracle: context recall and site recall both
+> above the floor written into the store **before** 4.1 starts · zero work lost after a random kill ·
+> zero tests wrongly skipped · zero exploits accepted, corpus re-run · every engine function callable
+> as JSON in, JSON out.
+
+---
+
+# Phase 5 — M1, the head-to-head · 40–55 h
+
+**~2–3 weeks. Target at 20 h/week: 2027-01-31 → 2027-02-23.**
+
+#### 5.1 · The logging proxy — 8–10 h
+Sits between a rival and the same real model; records tokens per call, how much of each prompt
+repeats, and how many answers fail the format. It measures the rivals without modifying them.
+
+#### 5.2 · The board — 16–20 h · shape frozen first (B2)
+PCA against **Cline**, **goose** and **OpenCode**, every one configured to the same endpoint, at
+**three model sizes**: 1.5B (`qwen2.5-coder:1.5b`), 7–8B, and ~24B (Devstral Small 2 class; fits
+the 48 GB Mac). Then the ceiling row with a frontier model. Per cell: tasks solved · **tokens per
+solved task** · median time to a verified fix · the largest task completed (edit sites) · whether
+it survives a kill · offline. Task set: B1.
+
+#### 5.3 · The model ladder — 6–8 h
+Small model first, escalate to 7–8B or ~24B only when the checks still fail, routed by requirement
+type from the trace — skip the small model for types where it keeps failing. Headline metric:
+median time to a verified fix.
+
+#### 5.4 · Held-out, once — 2 h
+Score the held-out half of the phase 3 set exactly once, here, and report whatever it says.
+
+#### 5.5 · Publish `results/leaderboard.md` — 6–8 h
+The headline to aim for, stated as a hypothesis until measured: *"PCA's architecture lets a 7B
+model finish what a standard agent loop needs 32B for."*
+
+> **Phase 5 gate.** One command, one number per cell, 3 seeds, ± std · the report regenerates from
+> the store · the format gate fails when a cell is missing · the held-out half scored exactly once ·
+> tokens, wall clock and CPU reported together.
+
+---
+
+# Phase 6 — M2, the audit · 25–40 h · blocks nothing
+
+The publishable half of phase 1. PCA's own executor is hardened; this turns the corpus on
 everyone else's.
 
 Targets: the human-eval execution guard (whose own README says it is *not* a security sandbox) ·
 SandboxFusion through verl · the code reward functions in TRL and open-r1 · mlx-lm-lora's reward
 example · verl's sandbox reward manager. **Every one runs in the phase 1 container. None runs on
-the host.**
+the host.** Ships as `results/audit.md` with the per-target share of exploits accepted, plus a small
+package that runs the corpus against any executor it has never seen.
 
-Ships as `results/audit.md` with the per-target share of exploits accepted, plus a small package
-that runs the corpus against any executor it has never seen.
+Parked from notes §10, and a natural fit here: **`pca verify` as an MCP tool**, so any agent —
+including frontier ones, which also cheat tests — can call PCA's checker before claiming a fix.
+Parked behind the AI Workspace decision (S11) for the integration, not for the tool itself.
 
 **Disclosure is yours to send.** Private first wherever a project has a security policy. Claude
 drafts; you send. No AI attribution in any issue, PR or release note.
 
 ---
 
-# Phase 5 — M3 and M4, train and release · 120–160 h · TUF throughout
+# Phase 7 — M3 and M4, train and release · 120–160 h · **optional**
 
-**~6–8 weeks. Target: late February to late March 2027.**
+**Runs only if phase 5 says it is worth it.** The question it answers changes: not "can a trained
+1.5B drive an agent loop", but **"does a model trained on PCA's narrow question types — frame
+filling, candidate picking, span rewriting — beat the same-size base model on the phase 5 board"**,
+with PCA's checks as the reward.
 
-Developed entirely at **0.5B**; the settled recipe then runs **once** at 1.5B.
+**Go criterion, written now (notes §13.12, TR2):** a size where the base model's pick accuracy or
+span-rewrite pass rate is the bottleneck in the phase 5 trace, **and** that size trains on owned
+hardware. What fits:
 
-#### 5.0 · Checkpoint, resume, and prove it by killing a run — 4–6 h · **before any long run**
-The TUF sits at 1 GiB available with 7.7 G of swap in use before anything trains. The run will be
-killed. Nothing in any plan has ever said what happens next.
+| | Fits | Source |
+|---|---|---|
+| **TUF** (RTX 3050, 3,770 MiB) | QLoRA at 0.5–1.5B; 0.5B @ 1024×1×16 measured at 1,391 tok/s | `CLAUDE.md` §2 |
+| **Mac** | Not a training machine under `CLAUDE.md` §7 (no MLX/Metal for anything that must train). The market note's "LoRA to ~8B with MLX" conflicts with that rule — decision TR4 | `CLAUDE.md` §7 |
 
-A checkpoint interval chosen against the cost of losing that much work · a resume path that is
-actually exercised · and the test: **kill a training process mid-run and confirm it resumes from
-the last checkpoint.** Do it at 0.5B where it costs twenty minutes.
+The subsections of the previous phase 5 carry over unchanged in substance and are not repeated
+here (see git history before 2026-11-27): checkpoint and prove resume by killing a run before any
+long run · data curation on the Mac, streamed, decontaminated by id/URL **and** n-gram ·
+licences as a release blocker · four stop indicators with windows and thresholds written before
+step one · GRPO with log-probs over completion tokens only, chunked vocabulary projection, prompts
+≤ 1,024, completions ≤ 64 · every promotion recorded with run id, scores, seeds and commit ·
+merge on the Mac · GGUF at Q8_0 and Q4_K_M with the template version in the tag · install-tested
+somewhere you do not own · publishing approved by you.
 
-#### 5.1 · Data curation — 25–35 h · **Mac**, RAM-bound
-Python problems with tests. Blank out syntax-tree spans with tree-sitter so the original code is
-the reference and the tests are the verifier.
-
-> **Trap: contamination.** The benchmark's algorithmic split and the training corpora share
-> sources. Decontaminate by problem id **or** URL **and** by n-gram overlap. If the training data
-> contains the test, splitting the benchmark in 3.2 does not save you.
->
-> **Trap: RAM.** `streaming=True`, always.
->
-> **Licences are a release blocker.** Check each corpus, and write down the distinction that looks
-> identical in a results table: **evaluating a model is not redistributing it.**
-
-#### 5.2 · Set the stop indicators before the first step — 1 h
-Four, each with a window and a threshold, written **before** step one. "Stop if the empty rate
-climbs" is not a rule; it cannot fire.
-
-| Indicator | Why |
-|---|---|
-| **empty rate** | a zero reward for empty output can collapse into "always empty" |
-| **mean completion length** | length hacking is real and arrives quietly |
-| **reward mean** | direction of travel |
-| **`grad_norm`** | **leading** — it climbs before the loss breaks |
-
-A leading indicator you have identified and do not alert on is wasted.
-
-#### 5.3 · GRPO — 30–40 h · **TUF**
-**Reward:** fraction of tests passed in the phase-1-hardened executor · a tree-sitter parse of the
-assembled result · a length penalty · abstention scored positive for correct, negative for wrong,
-zero for empty.
-
-**Memory, all of it aimed at the thing that binds** — the fp32 logits tensor: log-probs over
-completion tokens only, chunked vocabulary projection, prompts ≤ 1,024, completions ≤ 64, the
-group generated one at a time.
-
-#### 5.4 · Record every promotion — 10 min per gate
-No hosted runner has a GPU, so every training gate is a human reading a number. That is the only
-option on owned hardware, and it should still be a control with a shape: run id, every score,
-seed count, and the commit the recipe was at. Otherwise "the merged model is better" has no
-provenance six weeks later.
-
-#### 5.5 · Merge — 8–10 h · **Mac** · 5.6 · The single 1.5B run — 20–30 h
-
-#### 5.7 · Serve and release — M4 — 15–20 h
-GGUF at Q8_0 and Q4_K_M · an Ollama Modelfile carrying the FIM template · latency on both
-machines · a model card with the before-and-after table · the recipe.
-
-- **The template version goes in the tag** — `pca-tab:1.5b-fim1`. A template change is a major
-  version and old tags stay resolvable. Changing it silently degrades every installed config with
-  no error, and there is no way to reach people who already pulled
-- **Install-test on a machine you do not own.** Both of yours have `/data` laid out and the
-  environment exported, and one of them built the artifact. A clean container with nothing but
-  Ollama is the cheapest honest version of a one-command claim
-- **Publishing is one-way.** You approve it
-
-> **Phase 5 gate — and it is not "the model exists".** The model card carries a measured
-> before-and-after table · the one-command install works somewhere that is not your hardware ·
-> the held-out half is scored **once**, here, and reported whatever it says.
+> **Phase 7 gate.** A measured before-and-after on the phase 5 board · the one-command install works
+> on hardware that is not yours · `bf16`, never fp16.
 
 ---
 
 # When to stop
 
-Written now, because a stop condition written before starting is the only kind that works.
+Written before starting, because that is the only kind that works.
 
-**Stop phase 5 and ship M0, M1 and M2 instead if:**
-- two consecutive training phases fail their gate after the data gate has passed, **or**
-- 1.5B GRPO is measured infeasible on both machines **and** the 0.5B result is below the floor.
+**Stop phase 4 and ship what exists if:**
+- under the oracle, a layer fails to move its metric after two rounds of work on it — that layer's
+  design is wrong, and the notes get revised before more code is written.
+
+**Do not start phase 7 if:**
+- phase 5 shows the base model is not the bottleneck at any size that trains here.
 
 **Stop the whole project and say why, publicly, if:**
-- M1 shows a small local model cannot drive a useful loop at all. That is a real result, it is
-  worth publishing, and it is not a failure — it is the question M1 exists to answer.
+- phase 5 shows PCA's infrastructure does not beat the rivals on tokens per solved task **at any
+  model size**, including the frontier ceiling. That would mean the architecture's central claim
+  is false — a real result, worth publishing.
 
 ---
 
@@ -441,11 +572,13 @@ A risk with no stop trigger is a paragraph.
 
 | Risk | Likelihood | Impact | Trigger that forces a decision |
 |---|---|---|---|
-| A 1.5B model cannot drive the loop | **medium** | kills M3, not M0-M2 | M1 shows pass rate below the floor on every local model tested |
-| The TUF's kernel kills long runs | **high** | lost work, repeatedly | the first killed run with no working resume → 5.0 is not done |
-| Rivals close the gap | medium | the pitch narrows | a rival ships a loop designed for small models → re-aim at the trained component |
-| Benchmark contamination | medium | the headline is wrong | decontamination report shows any overlap → rebuild the split |
-| Scope balloon in phase 3 | **high** | M1 never ships | 4 agents × 2 models × 2 quantisations is already 16 cells. Freeze the board before running it |
+| **Scope balloon in phase 4** | **high** | M1 never ships | phase 4 passes its upper hour estimate with the gate unmet → cut to the layers phase 3 ranked first and ship the board on those |
+| Static analysis misses dynamic Python | **high** | context and site recall cap out | candidate recall below floor on the dev half → runtime coverage from 4.1 before more static work |
+| Requirement types do not fit real issues | medium | intent and planning fall back to `general` | under 60% of the labelled set fits a core type (R1 validation) → revise the list before 4.5 |
+| A small model cannot pick or rewrite reliably | medium | small-model column weak; ladder carries it | phase 5 pick accuracy below floor at 1.5B → the board leads with 7–8B |
+| Rivals close the gap | medium | the pitch narrows | a rival ships a code-built index under its loop → re-aim at the check chain and the measured cost |
+| Labelled-set contamination | medium | the headline is wrong | any held-out repository appears in a model's or rival's training data → rebuild the split |
+| The TUF's kernel kills long runs | **high**, if phase 7 runs | lost work | first killed run with no working resume → phase 7's checkpoint step is not done |
 | The agent damages a real repository | low | **severe** | any write outside the scratch copy → stop, fix, re-audit |
 
 ---
@@ -454,24 +587,24 @@ A risk with no stop trigger is a paragraph.
 
 | Phase | Hours |
 |---|---|
-| 0 — foundation | ~4 (largely done) |
-| 1 — execution boundary | 16–20 |
-| 2 — M0, the loop | 40–50 |
-| 3 — M1, harness and leaderboard | 50–70 |
-| 4 — M2, rest of the audit | 25–40 |
-| 5 — M3 and M4, train and release | 120–160 |
-| **Total** | **255–344 h** |
+| 0–2.4 — foundation, boundary, loop through promotion | done by 2026-11-21 |
+| 2.5–2.7 — CLI, offline environment, dogfood | 11–14 |
+| 3 — measure with an oracle | 32–40 |
+| 4 — build the layers | 103–142 |
+| 5 — M1, head-to-head | 40–55 |
+| 6 — M2, the audit | 25–40 |
+| 7 — M3/M4, train and release (**optional**) | 120–160 |
+| **Remaining, without phase 7** | **211–291 h** |
+| **Remaining, with phase 7** | **331–451 h** |
 
-**At 20 h/week — the budget you set — that is 13 to 18 weeks.**
+| Milestone | Cumulative from 2026-11-27 | At **20 h/week** (S6) | At **14 h/week** (H1) |
+|---|---|---|---|
+| **M0** — `pca fix` gate | 11–14 h | **2026-12-01 → 12-02** | 2026-12-03 → 12-04 |
+| Phase 3 — oracle measured | 43–54 h | **2026-12-12 → 12-16** | 2026-12-18 → 12-24 |
+| Phase 4 — layers built | 146–196 h | **2027-01-17 → 02-03** | 2027-02-08 → 03-08 |
+| **M1** — board published | 186–251 h | **2027-01-31 → 02-24** | 2027-02-28 → 04-02 |
+| **M2** — audit published | 211–291 h | **2027-02-09 → 03-09** | 2027-03-13 → 04-26 |
+| **M3/M4** — if phase 7 runs | 331–451 h | **2027-03-24 → 05-05** | 2027-05-13 → 07-11 |
 
-| Milestone | Cumulative | Target, at 20 h/week from 2026-11-20 |
-|---|---|---|
-| Phase 1 done | 20–24 h | **2026-12-01** |
-| **M0** — the loop works | 60–74 h | **2026-12-15** |
-| **M1** — leaderboard published | 110–144 h | **2027-01-12** |
-| **M2** — audit published | 135–184 h | **2027-02-02** |
-| **M3 / M4** — model trained and released | 255–344 h | **2027-02-23 → 2027-03-23** |
-
-20 hours a week is a half-time job on top of coursework and the co-op hunt. If a week comes in at
-10, the dates move by the same arithmetic rather than the plan quietly slipping — recompute and
-write the new date down.
+If a week comes in short, the dates move by the same arithmetic rather than the plan quietly
+slipping — recompute and write the new date down.
