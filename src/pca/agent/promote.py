@@ -1,0 +1,236 @@
+"""Promotion — phase 2.4. The only code in PCA that writes to the user's repository.
+
+    promote(run_dir, verifier=..., selector=...)   final.diff → the real files, all or nothing
+    revert(run_dir)                                put the originals back
+    recover(run_dir)                               finish or undo a promotion that was killed
+
+**Preconditions, every one checked before the first byte is written:**
+
+* the run's status is `fixed` and `final.json` matches `final.diff` (sha256);
+* every touched file still holds **exactly** the bytes the diff was built on — the pre-image
+  hashes recorded by `build_patch`. `git apply` alone would not catch an edit elsewhere in the
+  file, and then what lands is not what `verify()` measured;
+* no touched path is a symlink or resolves outside the repository.
+
+**Stage, journal, then write.** The diff is applied with `git apply` to copies in a temp dir
+(never `--unsafe-paths`), so a patch that does not apply fails there, with nothing touched. The
+originals are copied into `run_dir/backup/` and `promote.json` is set to `writing` *before* the
+first file changes. Each file is written to a sibling temp file, fsynced, and `os.replace`d into
+place — atomic per file. Atomic across files is what the journal is for: if the process dies
+between two replaces, `recover()` sees `writing` and puts every file back.
+
+**Then the real repository is verified.** With a verifier, the selected tests run in the
+container against the promoted tree. If they do not pass — the repository moved somewhere the
+diff did not touch, or the environment differs — the promotion is reverted and says why. A diff
+that passed in a scratch copy is evidence; the repository passing is the result.
+
+`revert()` only restores a file whose current bytes are the promoted ones. If the user has
+edited it since, it refuses for every file rather than overwrite their work.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+from pca.sandbox.verify import Report
+
+Verifier = Callable[[str | None, list[str] | None], Report]
+
+JOURNAL = "promote.json"
+
+
+@dataclass
+class PromoteResult:
+    status: str  # promoted | verified | reverted | refused | recovered | nothing
+    detail: str = ""
+    files: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.status in ("promoted", "verified")
+
+
+def _sha(path: str) -> str | None:
+    if not os.path.exists(path):
+        return None
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def _sha_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def _load(path: str) -> dict:
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def _save(path: str, obj: dict) -> None:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(obj, fh, indent=2)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
+def _atomic_write(path: str, data: bytes) -> None:
+    """Sibling temp file, fsync, rename. Same directory, so the rename cannot cross filesystems."""
+    mode = os.stat(path).st_mode & 0o7777 if os.path.exists(path) else 0o644
+    fd, tmp = tempfile.mkstemp(prefix=".pca-", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def _inside(repo: str, rel: str) -> str | None:
+    """Absolute path of `rel` if it is a regular, non-symlink path inside `repo`; else None."""
+    full = os.path.join(repo, rel)
+    real = os.path.realpath(full)
+    if os.path.islink(full) or not real.startswith(os.path.realpath(repo) + os.sep):
+        return None
+    return full
+
+
+def _stage(repo: str, files: list[str], patch: str) -> dict[str, bytes]:
+    """Apply the diff to copies of the touched files in a temp dir; return the new bytes."""
+    with tempfile.TemporaryDirectory(prefix="pca-stage-") as stage:
+        for rel in files:
+            dst = os.path.join(stage, rel)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(os.path.join(repo, rel), dst)
+        # Outside any git repository on purpose: `git apply` then behaves as a plain patch tool
+        # that still refuses paths escaping the directory.
+        r = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], input=patch, cwd=stage,
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise ValueError(f"the verified diff does not apply: {r.stderr.strip()[:500]}")
+        out = {}
+        for rel in files:
+            with open(os.path.join(stage, rel), "rb") as fh:
+                out[rel] = fh.read()
+        return out
+
+
+def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[str] | None = None) -> PromoteResult:
+    jpath = os.path.join(run_dir, JOURNAL)
+    if os.path.exists(jpath):
+        j = _load(jpath)
+        if j["state"] == "writing":
+            return PromoteResult("refused", "an earlier promotion was interrupted; run recover() first")
+        if j["state"] in ("promoted", "verified"):
+            return PromoteResult("nothing", f"already {j['state']}", list(j["files"]))
+
+    try:
+        state = _load(os.path.join(run_dir, "state.json"))
+        # Status before artifacts: "the run ended exhausted" is the useful refusal, not
+        # "final.json is missing", which is only a consequence of it.
+        if state.get("status") != "fixed":
+            return PromoteResult("refused", f"the run's status is {state.get('status')!r}, not 'fixed'")
+        final = _load(os.path.join(run_dir, "final.json"))
+        with open(os.path.join(run_dir, "final.diff"), encoding="utf-8") as fh:
+            patch = fh.read()
+    except FileNotFoundError as e:
+        return PromoteResult("refused", f"not a finished run: {os.path.basename(e.filename or '')} is missing")
+    if _sha_bytes(patch.encode()) != final.get("patch_sha256"):
+        return PromoteResult("refused", "final.diff does not match the diff that was verified")
+
+    repo = state["repo"]
+    pre: dict[str, str] = final.get("preimages") or {}
+    if not pre:
+        return PromoteResult("refused", "no pre-image hashes recorded; cannot prove the files are unchanged")
+    files = sorted(pre)
+
+    for rel in files:
+        full = _inside(repo, rel)
+        if full is None:
+            return PromoteResult("refused", f"{rel} is a symlink or outside the repository")
+        if _sha(full) != pre[rel]:
+            return PromoteResult("refused", f"{rel} changed since the patch was verified; re-run pca fix")
+
+    try:
+        post = _stage(repo, files, patch)
+    except (ValueError, subprocess.TimeoutExpired) as e:
+        return PromoteResult("refused", str(e))
+
+    backup = os.path.join(run_dir, "backup")
+    for rel in files:
+        dst = os.path.join(backup, rel)
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        shutil.copy2(os.path.join(repo, rel), dst)
+
+    journal = {"state": "writing", "repo": repo,
+               "files": {rel: {"pre": pre[rel], "post": _sha_bytes(post[rel])} for rel in files}}
+    _save(jpath, journal)  # BEFORE the first write: a crash from here on is recoverable
+    for rel in files:
+        _atomic_write(os.path.join(repo, rel), post[rel])
+    journal["state"] = "promoted"
+    _save(jpath, journal)
+
+    if verifier is None:
+        return PromoteResult("promoted", "written; not re-verified (no verifier given)", files)
+
+    report = verifier(None, selector if selector is not None else final.get("selector"))
+    journal["verify"] = {"status": report.status, "passed": report.passed, "failed": report.failed}
+    if report.ok:
+        journal["state"] = "verified"
+        _save(jpath, journal)
+        return PromoteResult("verified", f"{report.passed} passed in the real repository", files)
+    _save(jpath, journal)
+    r = revert(run_dir)
+    why = report.detail or (report.failures[0].message if report.failures else report.status)
+    return PromoteResult("reverted" if r.status == "reverted" else "refused",
+                         f"the real repository did not pass after promotion ({report.status}: {why}); {r.detail}", files)
+
+
+def revert(run_dir: str) -> PromoteResult:
+    jpath = os.path.join(run_dir, JOURNAL)
+    if not os.path.exists(jpath):
+        return PromoteResult("nothing", "nothing was promoted from this run")
+    j = _load(jpath)
+    if j["state"] == "reverted":
+        return PromoteResult("nothing", "already reverted", list(j["files"]))
+    repo, files = j["repo"], j["files"]
+
+    # All-or-nothing: check every file before restoring any.
+    to_restore = []
+    for rel, h in files.items():
+        cur = _sha(os.path.join(repo, rel))
+        if cur == h["post"]:
+            to_restore.append(rel)
+        elif cur != h["pre"]:
+            return PromoteResult("refused", f"{rel} was edited after promotion; not overwriting your changes")
+    for rel in to_restore:
+        with open(os.path.join(run_dir, "backup", rel), "rb") as fh:
+            data = fh.read()
+        if _sha_bytes(data) != files[rel]["pre"]:
+            return PromoteResult("refused", f"the backup of {rel} is corrupt; restore it by hand")
+        _atomic_write(os.path.join(repo, rel), data)
+    j["state"] = "reverted"
+    _save(jpath, j)
+    return PromoteResult("reverted", f"restored {len(to_restore)} file(s)", sorted(files))
+
+
+def recover(run_dir: str) -> PromoteResult:
+    """After a crash mid-promotion: undo it. Leaves completed promotions alone."""
+    jpath = os.path.join(run_dir, JOURNAL)
+    if not os.path.exists(jpath) or _load(jpath)["state"] != "writing":
+        return PromoteResult("nothing", "no interrupted promotion")
+    r = revert(run_dir)
+    return PromoteResult("recovered" if r.status == "reverted" else r.status, r.detail, r.files)

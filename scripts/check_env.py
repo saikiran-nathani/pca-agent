@@ -38,7 +38,8 @@ ROOT = Path(__file__).resolve().parent.parent
 # the container), 15 for the model client (phase 2.1, host only -- it never runs
 # inside the sandbox, so the container gate does not collect it), 20 for repo
 # context (phase 2.2, host only for the same reason), 18 for the loop and its edit
-# format (phase 2.3, host only: the loop calls the container, it does not run in it). A number the runner asserts is a gate; the same number written
+# format (phase 2.3, host only: the loop calls the container, it does not run in it), 13 for
+# promotion (phase 2.4, the only writer to the user's repository). A number the runner asserts is a gate; the same number written
 # into prose is drift with a date on it, which is why it lives here and not in
 # the README.
 #
@@ -46,7 +47,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # gate's EXPECTED_RAN. This one catches a suite that shrank. That one catches a
 # suite that shrank, went red, or skipped -- it can be exact because it runs one
 # known platform, where this script also runs on a Mac whose collection differs.
-MIN_COLLECTED_TESTS = 100
+MIN_COLLECTED_TESTS = 113
 
 # How many checks each machine must actually run. Raise these when you add one.
 DECLARED_CHECKS = {"Darwin": 6, "Linux": 9}

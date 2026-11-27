@@ -200,9 +200,13 @@ def fix(
         st["attempts"] = [asdict(a) for a in attempts]
         _write_json(state_path, st)
 
-    def finish(status: str, detail: str = "", patch: str = "") -> FixResult:
+    def finish(status: str, detail: str = "", patch: str = "", preimages: dict | None = None) -> FixResult:
         if patch:
             _write(os.path.join(run_dir, "final.diff"), patch)
+            # What promotion (2.4) checks against: the exact bytes the winning diff was built on.
+            _write_json(os.path.join(run_dir, "final.json"), {
+                "patch_sha256": hashlib.sha256(patch.encode()).hexdigest(),
+                "preimages": preimages or {}, "selector": selector})
         save(status, detail)
         log(f"{status:9} {detail}")
         return FixResult(status, run_dir, attempts, patch, detail)
@@ -289,7 +293,7 @@ def fix(
         attempts.append(a)
         log(f"verify    {report.status}  {report.passed} passed, {report.failed} failed  [container · no network]")
         if report.ok:
-            return finish("fixed", f"{len(attempts)} attempt(s)", pr.patch)
+            return finish("fixed", f"{len(attempts)} attempt(s)", pr.patch, pr.preimages)
         feedback = report.detail if report.status == "patch_rejected" else ""
         if report.status in ("fail", "error"):
             last = report

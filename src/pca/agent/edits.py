@@ -22,6 +22,7 @@ shifted by the difference — a fix for a predictable formatting slip, not for t
 from __future__ import annotations
 
 import difflib
+import hashlib
 import itertools
 import os
 import re
@@ -51,6 +52,9 @@ class PatchResult:
     detail: str = ""  # why it was refused; fed back to the model verbatim
     files: list[str] = field(default_factory=list)
     spans: list[int] = field(default_factory=list)
+    # sha256 of each touched file as it was read. Promotion (2.4) refuses unless the repository
+    # still holds exactly these bytes, so what lands is what verify() measured.
+    preimages: dict[str, str] = field(default_factory=dict)
 
 
 def _indent(line: str) -> str:
@@ -115,10 +119,13 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]]) -
         by_file.setdefault(c.span.path, []).append((c, code, n))
 
     diffs, files, ids = [], [], []
+    pre: dict[str, str] = {}
     for path, items in sorted(by_file.items()):
         full = os.path.join(repo, path)
         with open(full, encoding="utf-8") as fh:
             before = fh.read()
+        with open(full, "rb") as fh:
+            pre[path] = hashlib.sha256(fh.read()).hexdigest()
         lines = before.splitlines(keepends=True)
         items.sort(key=lambda t: t[0].start)
         for (a, _, na), (b, _, nb) in itertools.pairwise(items):
@@ -142,4 +149,5 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]]) -
 
     if not diffs:
         return PatchResult(False, detail="the edits change nothing: the new code is identical to the old.")
-    return PatchResult(True, patch="".join(diffs), files=files, spans=sorted(ids))
+    return PatchResult(True, patch="".join(diffs), files=files, spans=sorted(ids),
+                       preimages={f: pre[f] for f in files})
