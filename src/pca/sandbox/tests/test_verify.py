@@ -266,3 +266,20 @@ def test_counts_come_from_the_xml_not_the_exit_code(repo):
     assert (report.passed, report.failed, report.errored, report.skipped) == (1, 1, 0, 0)
     assert isinstance(report, Report)
     assert report.to_dict()["failures"][0]["kind"] == "failure"
+
+
+@needs_container
+def test_a_src_layout_package_is_imported_from_the_scratch_copy(tmp_path):
+    # Phase 2.6. The environment image installs dependencies, never the project, so a src-layout
+    # package is importable only because verify() puts the copy's src/ on PYTHONPATH. Without
+    # that the unpatched run is `error` (ModuleNotFoundError), not `fail` -- and with the project
+    # installed instead, the patched run would import the installed, unpatched code.
+    root = tmp_path / "srclayout"
+    (root / "src" / "calc").mkdir(parents=True)
+    (root / "tests").mkdir()
+    (root / "src" / "calc" / "__init__.py").write_text(MATHY_BROKEN)
+    (root / "tests" / "test_calc.py").write_text("from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n")
+    before = verify(None, str(root), "tests/test_calc.py")
+    assert before.status == "fail", (before.status, before.detail, before.stdout[-500:])
+    after = verify(patch_for("src/calc/__init__.py", MATHY_BROKEN, MATHY_FIXED), str(root), "tests/test_calc.py")
+    assert after.status == "pass", (after.status, after.stdout[-500:])

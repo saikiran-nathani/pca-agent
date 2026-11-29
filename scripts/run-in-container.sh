@@ -15,6 +15,10 @@ set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 IMAGE="pca-sandbox:dev"
+# Phase 2.6: the bridge passes PCA_IMAGE=pca-env:<key> -- a per-project image built FROM this one
+# with the project's dependencies. Only the base image is (re)built here; an env image is built by
+# `pca env`, the one visible step that is allowed the network.
+RUN_IMAGE="${PCA_IMAGE:-$IMAGE}"
 
 # Rebuild when the image's recipe changes, not only when the image is absent.
 #
@@ -69,7 +73,7 @@ fi
 
 # With a command, run it and get out of the way.
 if [ "$#" -gt 0 ]; then
-  exec docker run "${DOCKER_FLAGS[@]}" "$IMAGE" "$@"
+  exec docker run "${DOCKER_FLAGS[@]}" "$RUN_IMAGE" "$@"
 fi
 
 # With no command this is THE PHASE 1 GATE, and a gate asserts a count.
@@ -88,7 +92,7 @@ fi
 # model's patch outside the container, so its tests decline to pretend. Inside
 # Linux all ten must RUN -- a skip in here means a test this container exists to
 # make possible did not happen.
-EXPECTED_RAN=47
+EXPECTED_RAN=48
 
 # Do NOT let a non-zero exit short-circuit the parse. pytest exits 1 on a test
 # failure, and the old `|| { echo; exit 1; }` threw away every count before

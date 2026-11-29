@@ -60,16 +60,29 @@ optional later layer, not the premise.
 
 ## What PCA outputs
 
-```
-$ pca fix "tests/test_parser.py::test_nested_blocks is failing"
+*Measured* — the real output of `scripts/pca` on 2026-11-28, `qwen2.5-coder:32b` on the Mac:
 
-  read      src/parser.py — 412 lines, 3 spans around the failure
-  propose   patch, 11 lines, src/parser.py:188
-  verify    pytest tests/test_parser.py -q  →  14 passed     [sandboxed · no network]
-  apply     src/parser.py
-
-  2 attempts · 31s · 0 tokens sent off this machine
 ```
+$ pca fix tests/test_calc.py::test_total --repo ~/code/calc
+
+  baseline  fail  0 passed, 1 failed
+  read      4 spans, 196 tokens  (attempt 1)
+  propose   span(s) [2] in pkg/calc.py
+  verify    pass  1 passed, 0 failed  [container · no network]
+
+  fixed     1 attempt(s)
+  1 attempt · 12s · 0 tokens sent off this machine
+  review    ~/.local/state/pca/runs/calc-20261128-195301/final.diff
+  apply     pca promote ~/.local/state/pca/runs/calc-20261128-195301
+
+$ pca promote ~/.local/state/pca/runs/calc-20261128-195301
+  verified  1 passed in the real repository
+  files     pkg/calc.py
+```
+
+`pca fix` never writes to your repository; `pca promote` is the only command that does, and
+`pca revert` undoes it. Every command takes `--json` and prints one JSON object with the same
+facts — the interface for scripts and for any tool built on top.
 
 And in the editor, as you type, it fills in the code between what is above and below your
 cursor in under half a second, and stays quiet when it is unsure.
@@ -158,6 +171,12 @@ Written now, while it is cheap to say.
 | `DECISIONS.md` | What is still open, and what each one blocks |
 | `docker/` | The Linux container the sandbox is audited in |
 | `LICENSE` · `NOTICE` | Apache-2.0, verbatim; attribution in `NOTICE` |
+
+Run it from the checkout, no install needed:
+
+```bash
+scripts/pca --help
+```
 
 Run the gates:
 

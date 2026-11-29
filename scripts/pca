@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Run the pca CLI from this checkout, no install needed:  scripts/pca fix tests/test_x.py::test_y
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PYTHONPATH="$REPO/src${PYTHONPATH:+:$PYTHONPATH}" exec "$REPO/.venv/bin/python" -m pca "$@"

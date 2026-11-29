@@ -36,11 +36,23 @@ def report_from_dict(d: dict) -> Report:
 
 
 class ContainerVerifier:
-    def __init__(self, repo: str, *, timeout_s: int = DEFAULT_WALL_S + 90) -> None:
+    def __init__(self, repo: str, *, timeout_s: int = DEFAULT_WALL_S + 90, image: str | None = None) -> None:
         self.repo = os.path.abspath(repo)
         self.timeout_s = timeout_s
         if shutil.which("docker") is None:
             raise VerifierUnavailable("docker is not on PATH")
+        if image is None:
+            # Phase 2.6: a repo with dependencies runs in its own env image, built by `pca env`.
+            # Missing → refuse with the command, never fall back to the bare image: the suite
+            # would die at import and the loop would spend its attempts "fixing" an ImportError.
+            from pca.agent.env import image_for
+            spec, image = image_for(self.repo)
+            if image is None:
+                raise VerifierUnavailable(
+                    f"{self.repo} needs its dependencies ({', '.join(spec.sources)}) and no environment is built "
+                    f"for them yet. Run: pca env --repo {self.repo}  (the one step that uses the network)"
+                )
+        self.image = image
 
     def __call__(self, patch: str | None, selector: list[str] | None = None) -> Report:
         # Under the user's home, not /var/folders: OrbStack and Docker Desktop share /Users by
@@ -50,7 +62,7 @@ class ContainerVerifier:
         inbox = tempfile.mkdtemp(prefix="in-", dir=base)
         try:
             Path(inbox, "patch.diff").write_text(patch or "")
-            env = {**os.environ, "PCA_TARGET": self.repo, "PCA_INPUT": inbox}
+            env = {**os.environ, "PCA_TARGET": self.repo, "PCA_INPUT": inbox, "PCA_IMAGE": self.image}
             argv = [str(SCRIPT), "python", "-m", "pca.sandbox.verify_cli", "/target", *(selector or [])]
             try:
                 p = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=self.timeout_s)

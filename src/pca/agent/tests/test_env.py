@@ -1,0 +1,160 @@
+"""Environment detection and build, with fake docker/uv runners: no network, no Docker."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from pca.agent import env
+from pca.agent.bridge import ContainerVerifier, VerifierUnavailable
+
+
+def write(root: Path, files: dict[str, str]) -> str:
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return str(root)
+
+
+def done(rc=0, out="", err=""):
+    return subprocess.CompletedProcess([], rc, out, err)
+
+
+class FakeRun:
+    """Records every command; answers docker/uv the way the test says."""
+
+    def __init__(self, answers: dict[str, subprocess.CompletedProcess] | None = None):
+        self.calls: list[list[str]] = []
+        self.answers = answers or {}
+
+    def __call__(self, argv, **kw):
+        self.calls.append([str(a) for a in argv])
+        for prefix, ans in self.answers.items():
+            if " ".join(map(str, argv)).find(prefix) >= 0:
+                return ans
+        return done()
+
+
+# -- detection ---------------------------------------------------------------------------------
+
+def test_requirements_files_and_includes(tmp_path):
+    repo = write(tmp_path, {
+        "requirements.txt": "attrs==23.2.0  # pinned\n-r requirements/extra.txt\n--index-url https://x\n\n",
+        "requirements/extra.txt": "httpx>=0.27\n",
+    })
+    spec = env.detect(repo, run=FakeRun())
+    assert spec.requirements == ["attrs==23.2.0", "httpx>=0.27"] and spec.sources == ["requirements.txt"]
+
+
+def test_the_project_itself_is_never_installed(tmp_path):
+    repo = write(tmp_path, {
+        "pyproject.toml": '[project]\nname = "My_Pkg"\n',
+        "requirements.txt": "-e .\nmy-pkg\n./vendor/thing\nrequests\n",
+    })
+    spec = env.detect(repo, run=FakeRun())
+    assert spec.requirements == ["requests"]
+    assert spec.dropped == ["-e .", "my-pkg", "./vendor/thing"]
+
+
+def test_pyproject_dependencies_extras_and_groups(tmp_path):
+    repo = write(tmp_path, {"pyproject.toml": """
+[project]
+name = "calc"
+requires-python = ">=3.10"
+dependencies = ["attrs>=23"]
+[project.optional-dependencies]
+test = ["hypothesis"]
+docs = ["sphinx"]
+[dependency-groups]
+dev = ["freezegun", {include-group = "lint"}]
+"""})
+    spec = env.detect(repo, run=FakeRun())
+    assert spec.requirements == ["attrs>=23", "hypothesis", "freezegun"]  # docs extra not needed for tests
+    assert spec.sources == ["pyproject.toml"] and spec.warnings == []
+
+
+def test_uv_lock_is_exported_frozen_without_the_project(tmp_path, monkeypatch):
+    repo = write(tmp_path, {"uv.lock": "version = 1\n", "requirements.txt": "ignored\n"})
+    monkeypatch.setattr(env.shutil, "which", lambda name: "/usr/bin/uv")
+    run = FakeRun({"uv export": done(out="# header\nattrs==23.2.0\nidna==3.7\n")})
+    spec = env.detect(repo, run=run)
+    assert spec.requirements == ["attrs==23.2.0", "idna==3.7"] and spec.sources == ["uv.lock"]
+    uv = next(c for c in run.calls if c[0] == "uv")
+    assert {"--frozen", "--no-emit-project", "--all-groups"} <= set(uv)
+
+
+def test_pytest_pins_are_kept_out_and_reported(tmp_path):
+    repo = write(tmp_path, {"requirements.txt": "pytest==7.0\nattrs\n"})
+    spec = env.detect(repo, run=FakeRun())
+    assert spec.requirements == ["attrs"] and "pytest==7.0" in spec.warnings[0]
+
+
+def test_a_newer_python_requirement_is_warned(tmp_path):
+    repo = write(tmp_path, {"pyproject.toml": '[project]\nname="x"\nrequires-python=">=3.13"\ndependencies=["a"]\n'})
+    assert "3.12" in env.detect(repo, run=FakeRun()).warnings[0]
+
+
+def test_no_dependency_file_means_the_base_image(tmp_path):
+    repo = write(tmp_path, {"mod.py": "x = 1\n"})
+    spec, image = env.image_for(repo, run=FakeRun())
+    assert not spec.needed and image == env.BASE_IMAGE
+    assert "no dependency file" in spec.warnings[0]
+
+
+# -- the key and the image ---------------------------------------------------------------------
+
+def test_key_changes_with_requirements_and_with_the_base_recipe():
+    a = env.EnvSpec("/r", ["attrs==1"], ["requirements.txt"])
+    b = env.EnvSpec("/r", ["attrs==2"], ["requirements.txt"])
+    assert env.env_key(a, "s1") != env.env_key(b, "s1")
+    assert env.env_key(a, "s1") != env.env_key(a, "s2")  # a new base never reuses an old env image
+    assert env.env_key(a, "s1") == env.env_key(env.EnvSpec("/other", ["attrs==1"], []), "s1")
+
+
+def test_dockerfile_installs_wheels_only_and_returns_to_the_runner_user():
+    text = env.dockerfile("abc")
+    assert text.startswith(f"FROM {env.BASE_IMAGE}\n")
+    assert "--only-binary=:all:" in text and text.rstrip().splitlines()[-2] == "USER runner"
+
+
+def test_built_image_is_found_and_a_missing_one_is_none(tmp_path):
+    repo = write(tmp_path, {"requirements.txt": "attrs\n"})
+    spec, tag = env.image_for(repo, run=FakeRun())  # FakeRun answers inspect with rc 0
+    assert tag == env.image_tag(spec)
+    _, tag = env.image_for(repo, run=FakeRun({"image inspect": done(rc=1)}))
+    assert tag is None
+
+
+def test_build_writes_the_context_and_runs_docker_build(tmp_path):
+    spec = env.EnvSpec(str(tmp_path), ["attrs==23.2.0"], ["requirements.txt"])
+    run = FakeRun()
+    r = env.build(spec, run=run, cache=tmp_path / "cache")
+    assert r.ok and r.image == f"pca-env:{r.key}"
+    ctx = tmp_path / "cache" / r.key
+    assert (ctx / "requirements.txt").read_text() == "attrs==23.2.0\n"
+    assert any(c[:2] == ["docker", "build"] and c[-1] == str(ctx) for c in run.calls)
+    assert run.calls[0][0].endswith("run-in-container.sh")  # the base image is ensured first
+
+
+def test_a_failed_install_is_reported_with_its_log(tmp_path):
+    spec = env.EnvSpec(str(tmp_path), ["nonexistent-pkg-xyz"], ["requirements.txt"])
+    r = env.build(spec, run=FakeRun({"docker build": done(rc=1, err="No matching distribution")}), cache=tmp_path)
+    assert not r.ok and "No matching distribution" in r.log_tail
+
+
+# -- the bridge --------------------------------------------------------------------------------
+
+def test_bridge_refuses_a_repo_whose_environment_is_not_built(tmp_path, monkeypatch):
+    repo = write(tmp_path, {"requirements.txt": "attrs\n"})
+    monkeypatch.setattr(env, "image_exists", lambda tag, run=None: False)
+    with pytest.raises(VerifierUnavailable, match="pca env --repo"):
+        ContainerVerifier(repo)
+
+
+def test_bridge_uses_the_env_image_when_built(tmp_path, monkeypatch):
+    repo = write(tmp_path, {"requirements.txt": "attrs\n"})
+    monkeypatch.setattr(env, "image_exists", lambda tag, run=None: True)
+    v = ContainerVerifier(repo)
+    assert v.image.startswith("pca-env:")

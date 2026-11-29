@@ -221,14 +221,21 @@ def _apply(patch: str, tree: str) -> tuple[bool, str]:
 # ------------------------------------------------------------------------------- the tests
 
 
-def _env(home: str) -> dict[str, str]:
+def _env(home: str, tree: str) -> dict[str, str]:
     """An allowlist, for the same reason executor._scrubbed_env is one.
 
     Wider than the executor's, because pytest on a real project legitimately needs a usable
     PATH and a writable HOME. Still an allowlist: HF_TOKEN, WANDB_API_KEY and AWS credentials
     are not things a model's patch should be able to read out of the environment and print.
+
+    PYTHONPATH puts the SCRATCH COPY first -- and its src/ for src-layout projects -- because
+    the environment image (2.6) installs a project's dependencies and never the project itself.
+    If the package under test were importable from site-packages, a patch applied to the copy
+    would never be the code that runs: every verify would score the unpatched package, silently.
     """
+    path = [tree] + ([os.path.join(tree, "src")] if os.path.isdir(os.path.join(tree, "src")) else [])
     return {
+        "PYTHONPATH": os.pathsep.join(path),
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": home,
         "TMPDIR": home,
@@ -291,7 +298,7 @@ def _run_pytest(tree: str, home: str, selector: list[str], xml: str, wall_s: int
         argv,
         cwd=tree,
         preexec_fn=_limits(mem_mb, cpu_s, default_nproc(), fsize_mb),
-        env=_env(home),
+        env=_env(home, tree),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,

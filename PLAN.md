@@ -326,12 +326,25 @@ one JSON object**, the contract that keeps a later AI Workspace or MCP integrati
 human output in `README.md` is a rendering of that object, never a second code path. `pca explain`
 and `pca complete` move to phase 4, where the index and gateway they need exist.
 
+> ✅ **Built 2026-11-28.** `src/pca/cli.py`, run as `scripts/pca`; record in `results/08`. Commands
+> `fix`, `promote`, `revert`, `recover`, `status`, `env`, each with `--json`. Exit codes 0 done /
+> 1 not there / 2 could not run, so a Docker or model outage is never scored as "not fixed". Live:
+> fix → promote `verified` → revert, all exit 0.
+
 #### 2.6 · The offline environment — 6–8 h · *new, from notes §13.1*
 `verify()` runs tests with the network off, so the project's dependencies must already be inside
 the container. One separate, visible step **with network allowed** builds the environment from the
 lockfile (`uv sync`) into a per-project image layer, keyed by the lockfile's hash; at task time the
 network stays off. Without this the phase 2 gate can only pass on stdlib-only repositories —
 `results/06` already names it as the known limit.
+
+> ✅ **Built and run live 2026-11-28.** `src/pca/agent/env.py` and `pca env`; record in
+> `results/08`. Detects `uv.lock` / `requirements*.txt` / `pyproject.toml`, **never installs the
+> project itself**, builds `pca-env:<hash of requirements + base recipe>` with wheels only, and the
+> bridge refuses a repo whose env is not built. `verify()` now puts the scratch copy and its `src/`
+> first on `PYTHONPATH` — proven in the container (48/48). **Live:** a src-layout repo needing
+> `attrs` — `pca env` built it, then `pca fix` offline failed on an assertion (not an import), fixed
+> in 1 attempt, promoted `verified`, reverted.
 
 #### 2.7 · Dogfood it — ongoing
 Use it on this repository. The first real bug it fixes here is the first evidence that any of

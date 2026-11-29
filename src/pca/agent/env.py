@@ -1,0 +1,247 @@
+"""Per-project environments — phase 2.6. Dependencies installed once, with the network; tests
+run afterwards with it off.
+
+    detect(repo) -> EnvSpec          what the project depends on, read from its own files
+    env_key(spec) -> str             content hash: requirements + the base image's recipe
+    build(spec)                      `docker build` FROM pca-sandbox:dev — the ONE step with network
+    image_for(repo) -> str | None    the built image for this repo's current requirements, if any
+
+**Why this exists.** `verify()` runs with `--network none`, so a test suite that imports
+anything outside the standard library dies at import, and the loop would then try to "fix" an
+ImportError. Building the environment is therefore a separate, visible command (`pca env`) that is
+allowed the network; every task afterwards runs offline against the frozen image.
+
+**Never the project itself.** Only its dependencies are installed. If the package under test were
+in site-packages, a patch applied to the scratch copy would never be the code that runs, and every
+verify would score the unpatched package without an error. `verify()` puts the copy (and its
+`src/`) first on PYTHONPATH instead. Lines that would install the project — `-e .`, `.`, a path
+into the repo, or the project's own name — are dropped and reported.
+
+**Sources, in order:** `uv.lock` (exported with uv, frozen) · `requirements*.txt` files ·
+`pyproject.toml` (`[project].dependencies`, the `test`/`tests`/`dev` extras, and PEP 735
+`[dependency-groups]`). The first source found wins; what was read is recorded in the spec.
+
+**The key covers the base image too.** A change to `docker/Dockerfile` changes the key, so an env
+image built FROM an older base is never used — the lookup returns None and the bridge refuses with
+an instruction, rather than running tests against a stale stack.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+import shutil
+import subprocess
+import tomllib
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+BASE_IMAGE = "pca-sandbox:dev"
+IMAGE_PYTHON = (3, 12)  # docker/Dockerfile: FROM python:3.12-slim
+REQ_FILES = ("requirements.txt", "requirements-dev.txt", "requirements-test.txt", "dev-requirements.txt",
+             "test-requirements.txt", "requirements/dev.txt", "requirements/test.txt", "requirements/base.txt")
+TEST_EXTRAS = ("test", "tests", "testing", "dev")
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+@dataclass
+class EnvSpec:
+    repo: str
+    requirements: list[str]               # one pip requirement per entry, the project itself excluded
+    sources: list[str]                    # which files were read
+    dropped: list[str] = field(default_factory=list)   # lines that would have installed the project
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def needed(self) -> bool:
+        return bool(self.requirements)
+
+
+def base_stamp(root: Path = ROOT) -> str:
+    """The same recipe stamp `run-in-container.sh` labels the base image with."""
+    h = hashlib.sha256()
+    h.update((root / "docker" / "Dockerfile").read_bytes())
+    h.update((root / "docker" / "entrypoint.sh").read_bytes())
+    return h.hexdigest()[:16]
+
+
+def _norm(name: str) -> str:
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _req_name(line: str) -> str:
+    m = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", line)
+    return _norm(m.group(1)) if m else ""
+
+
+def _is_self(line: str, project: str) -> bool:
+    s = line.strip()
+    if s in (".", "-e .", "-e.", "--editable .") or s.startswith(("-e ./", "./", "file:", "-e file:")):
+        return True
+    return bool(project) and _req_name(s) == project
+
+
+def _read_req_file(path: Path, seen: set[Path]) -> list[str]:
+    """requirements.txt lines, following `-r other.txt` includes, comments and options dropped."""
+    if path in seen or not path.is_file():
+        return []
+    seen.add(path)
+    out = []
+    for raw in path.read_text().splitlines():
+        line = raw.split(" #", 1)[0].strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith(("-r ", "--requirement ")):
+            out += _read_req_file(path.parent / line.split(None, 1)[1], seen)
+        elif line.startswith(("-c ", "--constraint ", "--index-url", "--extra-index-url", "-i ", "--find-links", "-f ")):
+            continue  # an index or constraint line is not a requirement; offline builds use PyPI's default
+        else:
+            out.append(line)
+    return out
+
+
+def _pyproject(repo: Path) -> tuple[dict, str]:
+    p = repo / "pyproject.toml"
+    if not p.is_file():
+        return {}, ""
+    try:
+        data = tomllib.loads(p.read_text())
+    except tomllib.TOMLDecodeError:
+        return {}, ""
+    return data, _norm(data.get("project", {}).get("name", ""))
+
+
+def _python_warning(data: dict) -> list[str]:
+    spec = data.get("project", {}).get("requires-python", "")
+    m = re.search(r">=\s*3\.(\d+)", spec)
+    if m and int(m.group(1)) > IMAGE_PYTHON[1]:
+        return [f"requires-python is {spec!r} but the sandbox image is Python {IMAGE_PYTHON[0]}.{IMAGE_PYTHON[1]}"]
+    return []
+
+
+def detect(repo: str, *, run: Runner = subprocess.run) -> EnvSpec:
+    root = Path(repo).resolve()
+    data, project = _pyproject(root)
+    lines: list[str] = []
+    sources: list[str] = []
+
+    if (root / "uv.lock").is_file() and shutil.which("uv"):
+        # Frozen: the lockfile is the answer, never re-resolved. --no-emit-project keeps the project
+        # itself out; --all-groups brings in the test dependencies the suite needs.
+        r = run(["uv", "export", "--frozen", "--no-hashes", "--no-emit-project", "--all-groups",
+                 "--no-header", "--no-annotate"], cwd=root, capture_output=True, text=True, timeout=120)
+        if r.returncode == 0:
+            lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
+            sources = ["uv.lock"]
+    if not sources:
+        seen: set[Path] = set()
+        for rel in REQ_FILES:
+            got = _read_req_file(root / rel, seen)
+            if got:
+                lines += got
+                sources.append(rel)
+    if not sources and data:
+        proj = data.get("project", {})
+        lines += list(proj.get("dependencies", []))
+        for extra in TEST_EXTRAS:
+            lines += list(proj.get("optional-dependencies", {}).get(extra, []))
+        for group in data.get("dependency-groups", {}).values():
+            lines += [g for g in group if isinstance(g, str)]  # {include-group = ...} tables skipped
+        if lines:
+            sources = ["pyproject.toml"]
+
+    kept, dropped, seen_lines = [], [], set()
+    for ln in lines:
+        if _is_self(ln, project):
+            dropped.append(ln)
+        elif ln not in seen_lines:
+            seen_lines.add(ln)
+            kept.append(ln)
+    # pytest is in the base image; listing it again would let a project pin a version that
+    # breaks verify()'s junit parsing. Kept out, and said so.
+    pinned_pytest = [ln for ln in kept if _req_name(ln) in ("pytest", "pytest-timeout")]
+    kept = [ln for ln in kept if ln not in pinned_pytest]
+    warnings = _python_warning(data)
+    if pinned_pytest:
+        warnings.append(f"kept the sandbox's own pytest; ignored {pinned_pytest}")
+    if not sources:
+        warnings.append("no dependency file found; tests run with the standard library and pytest only")
+    return EnvSpec(str(root), kept, sources, dropped, warnings)
+
+
+def env_key(spec: EnvSpec, stamp: str | None = None) -> str:
+    h = hashlib.sha256()
+    h.update((stamp or base_stamp()).encode())
+    h.update("\n".join(sorted(spec.requirements)).encode())
+    return h.hexdigest()[:16]
+
+
+def image_tag(spec: EnvSpec, stamp: str | None = None) -> str:
+    return f"pca-env:{env_key(spec, stamp)}"
+
+
+def dockerfile(key: str) -> str:
+    return (
+        f"FROM {BASE_IMAGE}\n"
+        "USER root\n"
+        "COPY requirements.txt /tmp/pca-requirements.txt\n"
+        # --only-binary keeps the install free of compilers and build scripts the image lacks;
+        # a dependency with no wheel fails here, visibly, instead of half-installing.
+        "RUN pip install --no-cache-dir --root-user-action=ignore --only-binary=:all: "
+        "-r /tmp/pca-requirements.txt && rm /tmp/pca-requirements.txt\n"
+        "USER runner\n"
+        f'LABEL pca.env="{key}"\n'
+    )
+
+
+def image_exists(tag: str, *, run: Runner = subprocess.run) -> bool:
+    r = run(["docker", "image", "inspect", tag], capture_output=True, text=True)
+    return r.returncode == 0
+
+
+def image_for(repo: str, *, run: Runner = subprocess.run) -> tuple[EnvSpec, str | None]:
+    """(spec, tag) — tag is None when the repo needs an environment that has not been built."""
+    spec = detect(repo, run=run)
+    if not spec.needed:
+        return spec, BASE_IMAGE
+    tag = image_tag(spec)
+    return spec, tag if image_exists(tag, run=run) else None
+
+
+@dataclass
+class BuildResult:
+    ok: bool
+    image: str
+    key: str
+    detail: str = ""
+    log_tail: str = ""
+
+
+def build(spec: EnvSpec, *, run: Runner = subprocess.run, cache: Path | None = None) -> BuildResult:
+    if not spec.needed:
+        return BuildResult(True, BASE_IMAGE, "", "no dependencies to install; the base image is used")
+    # The base must exist and be current first; the gate script owns that rebuild.
+    r = run([str(ROOT / "scripts" / "run-in-container.sh"), "python", "-c", "pass"],
+            capture_output=True, text=True, timeout=900)
+    if r.returncode != 0:
+        return BuildResult(False, "", "", "the base sandbox image could not be built or run", (r.stderr or r.stdout)[-1500:])
+    key = env_key(spec)
+    tag = f"pca-env:{key}"
+    ctx = (cache or Path.home() / ".cache" / "pca" / "env") / key
+    ctx.mkdir(parents=True, exist_ok=True)
+    (ctx / "requirements.txt").write_text("\n".join(spec.requirements) + "\n")
+    (ctx / "Dockerfile").write_text(dockerfile(key))
+    # The network is allowed HERE and nowhere else: `docker build` uses the default build network.
+    r = run(["docker", "build", "-q", "-t", tag, str(ctx)], capture_output=True, text=True, timeout=1800)
+    if r.returncode != 0:
+        return BuildResult(False, tag, key, "dependency install failed", (r.stderr or r.stdout)[-1500:])
+    return BuildResult(True, tag, key, f"{len(spec.requirements)} requirement(s) installed")
+
+
+def describe(spec: EnvSpec) -> dict:
+    return {"repo": spec.repo, "sources": spec.sources, "requirements": spec.requirements,
+            "dropped": spec.dropped, "warnings": spec.warnings, "needed": spec.needed}
+
