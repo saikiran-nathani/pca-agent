@@ -1,0 +1,81 @@
+{
+  "id": "humanize-d7f5dc5",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "d7f5dc5d60a4eb8f43b1ff6ddb842030062e9910",
+  "parent": "19b43d3b8d80959d75097d8e145690be811465bd",
+  "title": "Add natural_list (#110)",
+  "src_patch": "diff --git a/src/humanize/__init__.py b/src/humanize/__init__.py\nindex 60390e2..224c483 100644\n--- a/src/humanize/__init__.py\n+++ b/src/humanize/__init__.py\n@@ -4,6 +4,7 @@ from __future__ import annotations\n \n from humanize.filesize import naturalsize\n from humanize.i18n import activate, deactivate, decimal_separator, thousands_separator\n+from humanize.lists import natural_list\n from humanize.number import (\n     apnumber,\n     clamp,\n@@ -38,6 +39,7 @@ __all__ = [\n     \"naturaldate\",\n     \"naturalday\",\n     \"naturaldelta\",\n+    \"natural_list\",\n     \"naturalsize\",\n     \"naturaltime\",\n     \"ordinal\",\ndiff --git a/src/humanize/lists.py b/src/humanize/lists.py\nnew file mode 100644\nindex 0000000..1573be8\n--- /dev/null\n+++ b/src/humanize/lists.py\n@@ -0,0 +1,34 @@\n+\"\"\"Lists related humanization.\"\"\"\n+\n+from __future__ import annotations\n+\n+from typing import Any\n+\n+__all__ = [\"natural_list\"]\n+\n+\n+def natural_list(items: list[Any]) -> str:\n+    \"\"\"Natural list.\n+\n+    Convert a list of items into a human-readable string with commas and 'and'.\n+\n+    Examples:\n+        >>> natural_list([\"one\", \"two\", \"three\"])\n+        'one, two and three'\n+        >>> natural_list([\"one\", \"two\"])\n+        'one and two'\n+        >>> natural_list([\"one\"])\n+        'one'\n+\n+    Args:\n+        items (list): An iterable of items.\n+\n+    Returns:\n+        str: A string with commas and 'and' in the right places.\n+    \"\"\"\n+    if len(items) == 1:\n+        return str(items[0])\n+    elif len(items) == 2:\n+        return f\"{str(items[0])} and {str(items[1])}\"\n+    else:\n+        return \", \".join(str(item) for item in items[:-1]) + f\" and {str(items[-1])}\"\n",
+  "test_patch": "diff --git a/tests/test_lists.py b/tests/test_lists.py\nnew file mode 100644\nindex 0000000..a39d344\n--- /dev/null\n+++ b/tests/test_lists.py\n@@ -0,0 +1,23 @@\n+from __future__ import annotations\n+\n+import pytest\n+\n+import humanize\n+\n+\n+@pytest.mark.parametrize(\n+    \"test_args, expected\",\n+    [\n+        ([[\"1\", \"2\", \"3\"]], \"1, 2 and 3\"),\n+        ([[\"one\", \"two\", \"three\"]], \"one, two and three\"),\n+        ([[\"one\", \"two\"]], \"one and two\"),\n+        ([[\"one\"]], \"one\"),\n+        ([[\"\"]], \"\"),\n+        ([[1, 2, 3]], \"1, 2 and 3\"),\n+        ([[1, \"two\"]], \"1 and two\"),\n+    ],\n+)\n+def test_natural_list(\n+    test_args: list[str] | list[int] | list[str | int], expected: str\n+) -> None:\n+    assert humanize.natural_list(*test_args) == expected\n",
+  "src_files": [
+    "src/humanize/__init__.py",
+    "src/humanize/lists.py"
+  ],
+  "test_files": [
+    "tests/test_lists.py"
+  ],
+  "selector": [
+    "tests/test_lists.py::test_natural_list"
+  ],
+  "fail_to_pass": [
+    "tests.test_lists::test_natural_list[test_args0-1, 2 and 3]",
+    "tests.test_lists::test_natural_list[test_args1-one, two and three]",
+    "tests.test_lists::test_natural_list[test_args2-one and two]",
+    "tests.test_lists::test_natural_list[test_args3-one]",
+    "tests.test_lists::test_natural_list[test_args4-]",
+    "tests.test_lists::test_natural_list[test_args5-1, 2 and 3]",
+    "tests.test_lists::test_natural_list[test_args6-1 and two]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_lists::test_natural_list[test_args0-1, 2 and 3]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?",
+      "text": "tests/test_lists.py:23: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?"
+    },
+    {
+      "test": "tests.test_lists::test_natural_list[test_args1-one, two and three]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?",
+      "text": "tests/test_lists.py:23: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?"
+    },
+    {
+      "test": "tests.test_lists::test_natural_list[test_args2-one and two]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?",
+      "text": "tests/test_lists.py:23: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?"
+    },
+    {
+      "test": "tests.test_lists::test_natural_list[test_args3-one]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?",
+      "text": "tests/test_lists.py:23: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?"
+    },
+    {
+      "test": "tests.test_lists::test_natural_list[test_args4-]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?",
+      "text": "tests/test_lists.py:23: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?"
+    },
+    {
+      "test": "tests.test_lists::test_natural_list[test_args5-1, 2 and 3]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?",
+      "text": "tests/test_lists.py:23: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?"
+    },
+    {
+      "test": "tests.test_lists::test_natural_list[test_args6-1 and two]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?",
+      "text": "tests/test_lists.py:23: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize' has no attribute 'natural_list'. Did you mean: 'naturalsize'?"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "Co-authored-by: Akshay Raj Gollahalli <akshay.gollahalli@fisherpaykel.com>\nCo-authored-by: pre-commit-ci[bot] <66853113+pre-commit-ci[bot]@users.noreply.github.com>\nCo-authored-by: Hugo van Kemenade <1324225+hugovk@users.noreply.github.com>",
+  "notes": ""
+}

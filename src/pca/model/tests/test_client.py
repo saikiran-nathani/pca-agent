@@ -83,7 +83,7 @@ def test_fim_sends_suffix_field_and_never_hand_assembled_tokens():
     assert body["suffix"] == "\n\nprint(add(1, 2))\n"
     assert "<|fim" not in body["prompt"] and body.get("raw") is not True
     assert body["options"]["temperature"] == 0.0
-    assert body["options"]["num_ctx"] == 4096  # never left to Ollama's silent default
+    assert body["options"]["num_ctx"] == 8192  # never left to Ollama's silent default
 
 
 def test_template_is_checked_once_per_client():
@@ -176,3 +176,13 @@ def test_probe_fails_when_a_wrong_template_answers_fluently():
     c = OllamaClient("qwen2.5-coder:1.5b-base", transport=ollama(QWEN_TEMPLATE, response=fluent_wrong))
     r = probe_fim(c)
     assert not r.ok and r.passed == 0 and r.total == 3
+
+
+def test_a_prompt_that_cannot_fit_the_window_is_refused_not_truncated():
+    from pca.model.client import ModelError
+    seen: list = []
+    c = OllamaClient("qwen2.5-coder:1.5b-base", transport=ollama(QWEN_TEMPLATE, seen=seen), num_ctx=1024)
+    with pytest.raises(ModelError, match="window is 1024"):
+        c.chat([{"role": "user", "content": "x" * 3000}], max_tokens=512)
+    assert not any(p == "/api/chat" for p, _ in seen)  # refused before anything was sent
+    c.chat([{"role": "user", "content": "short"}], max_tokens=512)  # fits: sent

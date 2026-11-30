@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-7dff08f",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "7dff08fcb7fb40d2772728bb8d8a76b5beff3200",
+  "parent": "2d30a962a0a104f340e1c69d62b8bba0558027a0",
+  "title": "Raise ValidationError (not ValueError) for NaN in TimeDelta (#3004)",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex c6e71f70..69e8dbb1 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -1581,7 +1581,9 @@ class TimeDelta(Field[dt.timedelta]):\n \n         try:\n             return dt.timedelta(**kwargs)\n-        except OverflowError as error:\n+        except (OverflowError, ValueError) as error:\n+            # OverflowError: value out of timedelta's range (e.g. infinity).\n+            # ValueError: value is NaN.\n             raise self.make_error(\"invalid\") from error\n \n \n",
+  "test_patch": "diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex eb7faa9a..b3d21b17 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -863,7 +863,9 @@ class TestFieldDeserialization:\n         unit_value = dt.timedelta(weeks=1).total_seconds()\n         assert math.isclose(result.total_seconds() / unit_value, total_weeks_value)\n \n-    @pytest.mark.parametrize(\"in_value\", [\"\", \"badvalue\", [], 9999999999])\n+    @pytest.mark.parametrize(\n+        \"in_value\", [\"\", \"badvalue\", [], 9999999999, \"nan\", \"inf\", \"-inf\"]\n+    )\n     def test_invalid_timedelta_field_deserialization(self, in_value):\n         field = fields.TimeDelta(fields.TimeDelta.DAYS)\n         with pytest.raises(ValidationError) as excinfo:\n",
+  "src_files": [
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/test_deserialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestFieldDeserialization::test_invalid_timedelta_field_deserialization"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestFieldDeserialization::test_invalid_timedelta_field_deserialization[nan]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_invalid_timedelta_field_deserialization[nan]",
+      "kind": "failure",
+      "message": "ValueError: cannot convert float NaN to integer",
+      "text": "tests/test_deserialization.py:872: in test_invalid_timedelta_field_deserialization\n    field.deserialize(in_value)\nsrc/marshmallow/fields.py:392: in deserialize\n    output = self._deserialize(value, attr, data, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:1583: in _deserialize\n    return dt.timedelta(**kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^\nE   ValueError: cannot convert float NaN to integer"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

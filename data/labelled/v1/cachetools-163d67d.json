@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-163d67d",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "163d67d7b16287fb30a2986fd35898092a4d475c",
+  "parent": "56e0fd5c73ecc8a203618290238431b2f4e79570",
+  "title": "Fix #479: Fix copying @cached wrappers of callables without __qualname__.",
+  "src_patch": "diff --git a/src/cachetools/_cached.py b/src/cachetools/_cached.py\nindex 4b8e2bb..85a2298 100644\n--- a/src/cachetools/_cached.py\n+++ b/src/cachetools/_cached.py\n@@ -35,10 +35,16 @@ class _WrapperBase:\n         self.cache_lock = lock\n         self.cache_condition = cond\n \n-    # descriptor and pickle support as for functools.lru_cache (C version)\n+    # descriptor, copy and pickle support as for functools.lru_cache (C version)\n     def __get__(self, obj, objtype=None):\n         return self if obj is None else types.MethodType(self, obj)\n \n+    def __copy__(self):\n+        return self\n+\n+    def __deepcopy__(self, memo):\n+        return self\n+\n     def __reduce__(self):\n         return self.__qualname__\n \n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex 1b8534e..c22e252 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -631,3 +631,15 @@ class PickleTest(unittest.TestCase):\n         func = self.pickled_func\n         self.assertIs(copy.copy(func), func)\n         self.assertIs(copy.deepcopy(func), func)\n+\n+    def test_copy_partial(self):\n+        import copy\n+        import functools\n+\n+        # a partial object has no __qualname__ to be copied by reference with\n+        partial = functools.partial(int, base=2)\n+        func = cachetools.cached(cachetools.LRUCache(maxsize=2))(partial)\n+        self.assertFalse(hasattr(func, \"__qualname__\"))\n+        self.assertIs(copy.copy(func), func)\n+        self.assertIs(copy.deepcopy(func), func)\n+        self.assertEqual(func(\"101\"), 5)\n",
+  "src_files": [
+    "src/cachetools/_cached.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::PickleTest::test_copy_partial"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.PickleTest::test_copy_partial"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.PickleTest::test_copy_partial",
+      "kind": "failure",
+      "message": "AttributeError: '_BasicWrapper' object has no attribute '__qualname__'",
+      "text": "tests/test_cached.py:643: in test_copy_partial\n    self.assertIs(copy.copy(func), func)\n                  ^^^^^^^^^^^^^^^\n/usr/local/lib/python3.12/copy.py:87: in copy\n    rv = reductor(4)\n         ^^^^^^^^^^^\nsrc/cachetools/_cached.py:43: in __reduce__\n    return self.__qualname__\n           ^^^^^^^^^^^^^^^^^\nE   AttributeError: '_BasicWrapper' object has no attribute '__qualname__'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>",
+  "notes": ""
+}

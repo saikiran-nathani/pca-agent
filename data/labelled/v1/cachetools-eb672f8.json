@@ -1,0 +1,45 @@
+{
+  "id": "cachetools-eb672f8",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "eb672f89970ef0cb0f0ff60c10250e0eaf82bf9f",
+  "parent": "1e07605f61ad26577bc9c5785feb108e0e99f359",
+  "title": "Add cachetools.keys.methodkey().",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 53bc978..2c0798e 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -22,11 +22,7 @@ import heapq\n import random\n import time\n \n-from .keys import hashkey as _defaultkey\n-\n-\n-def _methodkey(_, *args, **kwargs):\n-    return _defaultkey(*args, **kwargs)\n+from . import keys\n \n \n class _DefaultSize:\n@@ -619,7 +615,7 @@ class TLRUCache(_TimedCache):\n         return value\n \n \n-def cached(cache, key=_defaultkey, lock=None):\n+def cached(cache, key=keys.hashkey, lock=None):\n     \"\"\"Decorator to wrap a function with a memoizing callable that saves\n     results in a cache.\n \n@@ -672,7 +668,7 @@ def cached(cache, key=_defaultkey, lock=None):\n     return decorator\n \n \n-def cachedmethod(cache, key=_methodkey, lock=None):\n+def cachedmethod(cache, key=keys.methodkey, lock=None):\n     \"\"\"Decorator to wrap a class or instance method with a memoizing\n     callable that saves results in a cache.\n \ndiff --git a/src/cachetools/keys.py b/src/cachetools/keys.py\nindex 13630a4..f2feb41 100644\n--- a/src/cachetools/keys.py\n+++ b/src/cachetools/keys.py\n@@ -1,6 +1,6 @@\n \"\"\"Key functions for memoizing decorators.\"\"\"\n \n-__all__ = (\"hashkey\", \"typedkey\")\n+__all__ = (\"hashkey\", \"methodkey\", \"typedkey\")\n \n \n class _HashedTuple(tuple):\n@@ -43,6 +43,11 @@ def hashkey(*args, **kwargs):\n         return _HashedTuple(args)\n \n \n+def methodkey(self, *args, **kwargs):\n+    \"\"\"Return a cache key for use with cached methods.\"\"\"\n+    return hashkey(*args, **kwargs)\n+\n+\n def typedkey(*args, **kwargs):\n     \"\"\"Return a typed cache key for the specified hashable arguments.\"\"\"\n \n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 924b67f..22f73fc 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -1,7 +1,7 @@\n import operator\n import unittest\n \n-from cachetools import LRUCache, _methodkey, cachedmethod, keys\n+from cachetools import LRUCache, cachedmethod, keys\n \n \n class Cached:\n@@ -203,7 +203,7 @@ class CachedMethodTest(unittest.TestCase):\n         cached = Cached(cache)\n \n         self.assertIs(cached.get.cache(cached), cache)\n-        self.assertIs(cached.get.cache_key, _methodkey)\n+        self.assertIs(cached.get.cache_key, keys.methodkey)\n         self.assertIs(cached.get.cache_lock, None)\n \n     def test_attributes_lock(self):\n@@ -211,5 +211,5 @@ class CachedMethodTest(unittest.TestCase):\n         cached = Locked(cache)\n \n         self.assertIs(cached.get.cache(cached), cache)\n-        self.assertIs(cached.get.cache_key, _methodkey)\n+        self.assertIs(cached.get.cache_key, keys.methodkey)\n         self.assertIs(cached.get.cache_lock(cached), cached)\n",
+  "src_files": [
+    "src/cachetools/__init__.py",
+    "src/cachetools/keys.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::CachedMethodTest::test_attributes",
+    "tests/test_cachedmethod.py::CachedMethodTest::test_attributes_lock"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.CachedMethodTest::test_attributes",
+    "tests.test_cachedmethod.CachedMethodTest::test_attributes_lock"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_attributes",
+      "kind": "failure",
+      "message": "AttributeError: module 'cachetools.keys' has no attribute 'methodkey'",
+      "text": "tests/test_cachedmethod.py:206: in test_attributes\n    self.assertIs(cached.get.cache_key, keys.methodkey)\n                                        ^^^^^^^^^^^^^^\nE   AttributeError: module 'cachetools.keys' has no attribute 'methodkey'"
+    },
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_attributes_lock",
+      "kind": "failure",
+      "message": "AttributeError: module 'cachetools.keys' has no attribute 'methodkey'",
+      "text": "tests/test_cachedmethod.py:214: in test_attributes_lock\n    self.assertIs(cached.get.cache_key, keys.methodkey)\n                                        ^^^^^^^^^^^^^^\nE   AttributeError: module 'cachetools.keys' has no attribute 'methodkey'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

@@ -1,0 +1,44 @@
+{
+  "id": "cachetools-18e5930",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "18e5930ced2cf107c273b81d949dbab8ce3f48e1",
+  "parent": "98ec79ff8be24ce1346d6a96602f11ccbda4f76f",
+  "title": "Fix #218: Fix and properly document @cachedmethod.cache_key handling.",
+  "src_patch": "diff --git a/src/cachetools/_cachedmethod.py b/src/cachetools/_cachedmethod.py\nindex 9a7a20d..8fc8265 100644\n--- a/src/cachetools/_cachedmethod.py\n+++ b/src/cachetools/_cachedmethod.py\n@@ -48,7 +48,7 @@ class _WrapperBase:\n \n     @property\n     def cache_key(self):\n-        return self.__key\n+        return functools.partial(self.__key, self._obj)\n \n     @property\n     def cache_lock(self):\n@@ -153,7 +153,7 @@ def _condition_info(method, cache, key, lock, cond, info):\n                 cache = self.cache\n                 lock = self.cache_lock\n                 cond = self.cache_condition\n-                key = self.cache_key(self._obj, *args, **kwargs)\n+                key = self.cache_key(*args, **kwargs)\n \n                 with lock:\n                     cond.wait_for(lambda: key not in self.__pending)\n@@ -199,7 +199,7 @@ def _locked_info(method, cache, key, lock, info):\n             def __call__(self, *args, **kwargs):\n                 cache = self.cache\n                 lock = self.cache_lock\n-                key = self.cache_key(self._obj, *args, **kwargs)\n+                key = self.cache_key(*args, **kwargs)\n                 with lock:\n                     try:\n                         result = cache[key]\n@@ -238,7 +238,7 @@ def _unlocked_info(method, cache, key, info):\n \n             def __call__(self, *args, **kwargs):\n                 cache = self.cache\n-                key = self.cache_key(self._obj, *args, **kwargs)\n+                key = self.cache_key(*args, **kwargs)\n                 try:\n                     result = cache[key]\n                     self.__hits += 1\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex de7f5d8..ea0dec6 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -370,24 +370,26 @@ class MethodDecoratorTestMixin:\n         cached = Cached(cache)\n \n         self.assertIs(cached.get.cache, cache)\n-        self.assertIs(cached.get.cache_key, keys.methodkey)\n         self.assertIs(cached.get.cache_lock, None)\n         self.assertIs(cached.get.cache_condition, None)\n+        self.assertEqual(cached.get.cache_key(42), keys.methodkey(cached, 42))\n \n         self.assertIs(cached.get_lock.cache, cache)\n-        self.assertIs(cached.get_lock.cache_key, keys.methodkey)\n         self.assertIs(cached.get_lock.cache_lock, cached.lock)\n         self.assertIs(cached.get_lock.cache_condition, None)\n+        self.assertEqual(cached.get_lock.cache_key(42), keys.methodkey(cached, 42))\n \n         self.assertIs(cached.get_cond.cache, cache)\n-        self.assertIs(cached.get_cond.cache_key, keys.methodkey)\n         self.assertIs(cached.get_cond.cache_lock, cached.cond)\n         self.assertIs(cached.get_cond.cache_condition, cached.cond)\n+        self.assertEqual(cached.get_cond.cache_key(42), keys.methodkey(cached, 42))\n \n         self.assertIs(cached.get_lock_cond_info.cache, cache)\n-        self.assertIs(cached.get_lock_cond_info.cache_key, keys.methodkey)\n         self.assertIs(cached.get_lock_cond_info.cache_lock, cached.lock)\n         self.assertIs(cached.get_lock_cond_info.cache_condition, cached.cond)\n+        self.assertEqual(\n+            cached.get_lock_cond_info.cache_key(42), keys.methodkey(cached, 42)\n+        )\n \n     def test_decorator_clear(self):\n         cache = self.cache(2)\n@@ -603,15 +605,25 @@ class CacheMethodTest(unittest.TestCase, MethodDecoratorTestMixin):\n         self.assertEqual(cached1.get_info.cache_info(), (0, 0, 2, 0))\n         self.assertEqual(cached2.get_info.cache_info(), (0, 0, 2, 0))\n \n+        # hits/misses are counted by instance\n         self.assertEqual(cached1.get_info(0), 0)\n-\n         self.assertEqual(cached1.get_info.cache_info(), (0, 1, 2, 1))\n         self.assertEqual(cached2.get_info.cache_info(), (0, 0, 2, 1))\n \n+        # default methodkey discards \"self\", so results will be shared\n+        # across instances\n         self.assertEqual(cached2.get_info(0), 0)\n-\n         self.assertEqual(cached1.get_info.cache_info(), (0, 1, 2, 1))\n         self.assertEqual(cached2.get_info.cache_info(), (1, 0, 2, 1))\n+        self.assertEqual(cached1.get_info(0), 0)\n+        self.assertEqual(cached1.get_info.cache_info(), (1, 1, 2, 1))\n+        self.assertEqual(cached2.get_info.cache_info(), (1, 0, 2, 1))\n+        self.assertEqual(cached1.get_info(1), 1)\n+        self.assertEqual(cached1.get_info.cache_info(), (1, 2, 2, 2))\n+        self.assertEqual(cached2.get_info.cache_info(), (1, 0, 2, 2))\n+        self.assertEqual(cached2.get_info(1), 1)\n+        self.assertEqual(cached1.get_info.cache_info(), (1, 2, 2, 2))\n+        self.assertEqual(cached2.get_info.cache_info(), (2, 0, 2, 2))\n \n     def test_value_too_large(self):\n         cache = self.cache(1, getsizeof=lambda x: x)\n",
+  "src_files": [
+    "src/cachetools/_cachedmethod.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_attributes",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_attributes"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_attributes",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_attributes"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_attributes",
+      "kind": "failure",
+      "message": "AssertionError: () != (42,)",
+      "text": "tests/test_cachedmethod.py:375: in test_decorator_attributes\n    self.assertEqual(cached.get.cache_key(42), keys.methodkey(cached, 42))\nE   AssertionError: () != (42,)"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_attributes",
+      "kind": "failure",
+      "message": "AssertionError: () != (42,)",
+      "text": "tests/test_cachedmethod.py:375: in test_decorator_attributes\n    self.assertEqual(cached.get.cache_key(42), keys.methodkey(cached, 42))\nE   AssertionError: () != (42,)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

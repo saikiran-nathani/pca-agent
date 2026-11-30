@@ -1,0 +1,44 @@
+{
+  "id": "cachetools-bb4b37c",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "bb4b37cfc76ba42707db59a90220bf724393d263",
+  "parent": "726b0111e06f655c332ea4765a89d4669719649b",
+  "title": "Fix #292, fix #205, fix #103: TTLCache.expire() returns iterable of expired (key, value) pairs.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 5a9a042..6471a85 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -26,7 +26,6 @@ from . import keys\n \n \n class _DefaultSize:\n-\n     __slots__ = ()\n \n     def __getitem__(self, _):\n@@ -378,7 +377,6 @@ class TTLCache(_TimedCache):\n     \"\"\"LRU Cache implementation with per-item time-to-live (TTL) value.\"\"\"\n \n     class _Link:\n-\n         __slots__ = (\"key\", \"expires\", \"next\", \"prev\")\n \n         def __init__(self, key=None, expires=None):\n@@ -469,19 +467,26 @@ class TTLCache(_TimedCache):\n         return self.__ttl\n \n     def expire(self, time=None):\n-        \"\"\"Remove expired items from the cache.\"\"\"\n+        \"\"\"Remove expired items from the cache and return an iterable of the\n+        expired `(key, value)` pairs.\n+\n+        \"\"\"\n         if time is None:\n             time = self.timer()\n         root = self.__root\n         curr = root.next\n         links = self.__links\n+        expired = []\n         cache_delitem = Cache.__delitem__\n+        cache_getitem = Cache.__getitem__\n         while curr is not root and not (time < curr.expires):\n+            expired.append((curr.key, cache_getitem(self, curr.key)))\n             cache_delitem(self, curr.key)\n             del links[curr.key]\n             next = curr.next\n             curr.unlink()\n             curr = next\n+        return expired\n \n     def popitem(self):\n         \"\"\"Remove and return the `(key, value)` pair least recently used that\n@@ -508,7 +513,6 @@ class TLRUCache(_TimedCache):\n \n     @functools.total_ordering\n     class _Item:\n-\n         __slots__ = (\"key\", \"expires\", \"removed\")\n \n         def __init__(self, key=None, expires=None):\n",
+  "test_patch": "diff --git a/tests/test_ttl.py b/tests/test_ttl.py\nindex 9a33cc5..957b360 100644\n--- a/tests/test_ttl.py\n+++ b/tests/test_ttl.py\n@@ -26,7 +26,6 @@ class TTLTestCache(TTLCache):\n \n \n class TTLCacheTest(unittest.TestCase, CacheTestMixin):\n-\n     Cache = TTLTestCache\n \n     def test_ttl(self):\n@@ -132,28 +131,32 @@ class TTLCacheTest(unittest.TestCase, CacheTestMixin):\n         self.assertEqual(2, cache[2])\n         self.assertEqual(3, cache[3])\n \n-        cache.expire()\n+        items = cache.expire()\n+        self.assertEqual(set(), set(items))\n         self.assertEqual({1, 2, 3}, set(cache))\n         self.assertEqual(3, len(cache))\n         self.assertEqual(1, cache[1])\n         self.assertEqual(2, cache[2])\n         self.assertEqual(3, cache[3])\n \n-        cache.expire(3)\n+        items = cache.expire(3)\n+        self.assertEqual({(1, 1)}, set(items))\n         self.assertEqual({2, 3}, set(cache))\n         self.assertEqual(2, len(cache))\n         self.assertNotIn(1, cache)\n         self.assertEqual(2, cache[2])\n         self.assertEqual(3, cache[3])\n \n-        cache.expire(4)\n+        items = cache.expire(4)\n+        self.assertEqual({(2, 2)}, set(items))\n         self.assertEqual({3}, set(cache))\n         self.assertEqual(1, len(cache))\n         self.assertNotIn(1, cache)\n         self.assertNotIn(2, cache)\n         self.assertEqual(3, cache[3])\n \n-        cache.expire(5)\n+        items = cache.expire(5)\n+        self.assertEqual({(3, 3)}, set(items))\n         self.assertEqual(set(), set(cache))\n         self.assertEqual(0, len(cache))\n         self.assertNotIn(1, cache)\n@@ -192,7 +195,9 @@ class TTLCacheTest(unittest.TestCase, CacheTestMixin):\n \n         cache[1] = 1\n         self.assertEqual(1, len(cache))\n-        cache.expire(datetime.now())\n+        items = cache.expire(datetime.now())\n+        self.assertEqual([], list(items))\n         self.assertEqual(1, len(cache))\n-        cache.expire(datetime.now() + timedelta(days=1))\n+        items = cache.expire(datetime.now() + timedelta(days=1))\n+        self.assertEqual([(1, 1)], list(items))\n         self.assertEqual(0, len(cache))\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_ttl.py"
+  ],
+  "selector": [
+    "tests/test_ttl.py::TTLCacheTest::test_ttl_datetime",
+    "tests/test_ttl.py::TTLCacheTest::test_ttl_expire"
+  ],
+  "fail_to_pass": [
+    "tests.test_ttl.TTLCacheTest::test_ttl_datetime",
+    "tests.test_ttl.TTLCacheTest::test_ttl_expire"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_ttl_datetime",
+      "kind": "failure",
+      "message": "TypeError: 'NoneType' object is not iterable",
+      "text": "tests/test_ttl.py:199: in test_ttl_datetime\n    self.assertEqual([], list(items))\n                         ^^^^^^^^^^^\nE   TypeError: 'NoneType' object is not iterable"
+    },
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_ttl_expire",
+      "kind": "failure",
+      "message": "TypeError: 'NoneType' object is not iterable",
+      "text": "tests/test_ttl.py:135: in test_ttl_expire\n    self.assertEqual(set(), set(items))\n                            ^^^^^^^^^^\nE   TypeError: 'NoneType' object is not iterable"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

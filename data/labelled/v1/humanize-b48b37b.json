@@ -1,0 +1,45 @@
+{
+  "id": "humanize-b48b37b",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "b48b37b187682ccc55b28ed1b7cfaa853dbca72f",
+  "parent": "08cf2c3026cfd7c553e397e1d91ea069eb2a4978",
+  "title": "Return non-finite floats unchanged from naturaldelta (#334)",
+  "src_patch": "diff --git a/src/humanize/time.py b/src/humanize/time.py\nindex 4a07d52..975cc03 100644\n--- a/src/humanize/time.py\n+++ b/src/humanize/time.py\n@@ -153,6 +153,16 @@ def naturaldelta(\n             delta = dt.timedelta(seconds=value)\n         except (ValueError, TypeError):\n             return str(value)\n+        except OverflowError:\n+            # `int(value)` raises OverflowError for non-finite floats (inf/-inf),\n+            # which, like NaN, are returned unchanged. A too-large *finite* value\n+            # (whose OverflowError comes from `timedelta`) is still raised, per\n+            # the documented `OverflowError` contract.\n+            import math\n+\n+            if not math.isfinite(value):\n+                return str(value)\n+            raise\n \n     use_months = months\n \n",
+  "test_patch": "diff --git a/tests/test_time.py b/tests/test_time.py\nindex 7699770..c3743bb 100644\n--- a/tests/test_time.py\n+++ b/tests/test_time.py\n@@ -138,6 +138,25 @@ def test_naturaldelta(test_input: float | dt.timedelta, expected: str) -> None:\n         assert humanize.naturaldelta(-test_input) == expected\n \n \n+@pytest.mark.parametrize(\n+    \"value, expected\",\n+    [\n+        (float(\"nan\"), \"nan\"),\n+        (float(\"inf\"), \"inf\"),\n+        (float(\"-inf\"), \"-inf\"),\n+    ],\n+)\n+def test_naturaldelta_non_finite(value: float, expected: str) -> None:\n+    \"\"\"Non-finite floats are returned unchanged instead of raising.\"\"\"\n+    assert humanize.naturaldelta(value) == expected\n+\n+\n+def test_naturaldelta_too_large_value_raises() -> None:\n+    \"\"\"A too-large *finite* value still raises OverflowError (unlike inf).\"\"\"\n+    with pytest.raises(OverflowError):\n+        humanize.naturaldelta(1e30)\n+\n+\n @freeze_time(FROZEN_DATE)\n @pytest.mark.parametrize(\n     \"test_input, expected\",\n",
+  "src_files": [
+    "src/humanize/time.py"
+  ],
+  "test_files": [
+    "tests/test_time.py"
+  ],
+  "selector": [
+    "tests/test_time.py::test_naturaldelta_non_finite"
+  ],
+  "fail_to_pass": [
+    "tests.test_time::test_naturaldelta_non_finite[-inf--inf]",
+    "tests.test_time::test_naturaldelta_non_finite[inf-inf]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_time::test_naturaldelta_non_finite[inf-inf]",
+      "kind": "failure",
+      "message": "OverflowError: cannot convert float infinity to integer",
+      "text": "tests/test_time.py:151: in test_naturaldelta_non_finite\n    assert humanize.naturaldelta(value) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:151: in naturaldelta\n    int(value)  # Explicitly don't support string such as \"NaN\" or \"inf\"\n    ^^^^^^^^^^\nE   OverflowError: cannot convert float infinity to integer"
+    },
+    {
+      "test": "tests.test_time::test_naturaldelta_non_finite[-inf--inf]",
+      "kind": "failure",
+      "message": "OverflowError: cannot convert float infinity to integer",
+      "text": "tests/test_time.py:151: in test_naturaldelta_non_finite\n    assert humanize.naturaldelta(value) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:151: in naturaldelta\n    int(value)  # Explicitly don't support string such as \"NaN\" or \"inf\"\n    ^^^^^^^^^^\nE   OverflowError: cannot convert float infinity to integer"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "Co-authored-by: Hugo van Kemenade <1324225+hugovk@users.noreply.github.com>\nCo-authored-by: pre-commit-ci[bot] <66853113+pre-commit-ci[bot]@users.noreply.github.com>",
+  "notes": ""
+}

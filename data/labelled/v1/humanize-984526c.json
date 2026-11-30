@@ -1,0 +1,45 @@
+{
+  "id": "humanize-984526c",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "984526c02448110a8392dde3f5e26096dfd7c729",
+  "parent": "14965a74953eb5119859975e7c452a04b481cdae",
+  "title": "Fix intcomma overflow for large Python integers (#392)",
+  "src_patch": "diff --git a/src/humanize/number.py b/src/humanize/number.py\nindex 727435f..2dfeffe 100644\n--- a/src/humanize/number.py\n+++ b/src/humanize/number.py\n@@ -160,7 +160,7 @@ def intcomma(value: NumberOrString, ndigits: int | None = None) -> str:\n                 value = float(value)\n             else:\n                 value = int(value)\n-        else:\n+        elif not isinstance(value, int):\n             if not math.isfinite(float(value)):\n                 return _format_not_finite(float(value))\n             float(value)\n",
+  "test_patch": "diff --git a/tests/test_number.py b/tests/test_number.py\nindex cf55ee1..6f0a664 100644\n--- a/tests/test_number.py\n+++ b/tests/test_number.py\n@@ -83,6 +83,13 @@ def test_intcomma(\n     assert humanize.intcomma(*test_args) == expected\n \n \n+@pytest.mark.parametrize(\"sign\", [1, -1])\n+def test_intcomma_large_integer(sign: int) -> None:\n+    value = sign * (10**400 + 123)\n+    expected = (\"-\" if sign < 0 else \"\") + \"10\" + \",000\" * 132 + \",123\"\n+    assert humanize.intcomma(value) == expected\n+\n+\n def test_intword_powers() -> None:\n     # make sure that powers & human_powers have the same number of items\n     assert len(number.powers) == len(number.human_powers)\n",
+  "src_files": [
+    "src/humanize/number.py"
+  ],
+  "test_files": [
+    "tests/test_number.py"
+  ],
+  "selector": [
+    "tests/test_number.py::test_intcomma_large_integer"
+  ],
+  "fail_to_pass": [
+    "tests.test_number::test_intcomma_large_integer[-1]",
+    "tests.test_number::test_intcomma_large_integer[1]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_number::test_intcomma_large_integer[1]",
+      "kind": "failure",
+      "message": "OverflowError: int too large to convert to float",
+      "text": "tests/test_number.py:90: in test_intcomma_large_integer\n    assert humanize.intcomma(value) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/number.py:164: in intcomma\n    if not math.isfinite(float(value)):\n                         ^^^^^^^^^^^^\nE   OverflowError: int too large to convert to float"
+    },
+    {
+      "test": "tests.test_number::test_intcomma_large_integer[-1]",
+      "kind": "failure",
+      "message": "OverflowError: int too large to convert to float",
+      "text": "tests/test_number.py:90: in test_intcomma_large_integer\n    assert humanize.intcomma(value) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/number.py:164: in intcomma\n    if not math.isfinite(float(value)):\n                         ^^^^^^^^^^^^\nE   OverflowError: int too large to convert to float"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

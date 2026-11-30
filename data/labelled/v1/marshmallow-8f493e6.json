@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-8f493e6",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "8f493e66b38d71269a8388b120b537a7fbd60ca8",
+  "parent": "cd976d5d2220a5e2f553fec2082a5d254a7019da",
+  "title": "Fix error message (#2246)",
+  "src_patch": "diff --git a/src/marshmallow/schema.py b/src/marshmallow/schema.py\nindex faa924af..adb23f38 100644\n--- a/src/marshmallow/schema.py\n+++ b/src/marshmallow/schema.py\n@@ -1047,9 +1047,9 @@ class Schema(base.SchemaABC, metaclass=SchemaMeta):\n             # the type checker's perspective.\n             if isinstance(field_obj, type) and issubclass(field_obj, base.FieldABC):\n                 msg = (\n-                    'Field for \"{field_name}\" must be declared as a '\n+                    f'Field for \"{field_name}\" must be declared as a '\n                     \"Field instance, not a class. \"\n-                    'Did you mean \"fields.{field_obj.__name__}()\"?'\n+                    f'Did you mean \"fields.{field_obj.__name__}()\"?'  # type: ignore\n                 )\n                 raise TypeError(msg) from error\n             raise error\n",
+  "test_patch": "diff --git a/tests/test_schema.py b/tests/test_schema.py\nindex b9bc43d0..64d9144e 100644\n--- a/tests/test_schema.py\n+++ b/tests/test_schema.py\n@@ -553,7 +553,9 @@ def test_fields_must_be_declared_as_instances(user):\n     class BadUserSchema(Schema):\n         name = fields.String\n \n-    with pytest.raises(TypeError, match=\"must be declared as a Field instance\"):\n+    with pytest.raises(\n+        TypeError, match='Field for \"name\" must be declared as a Field instance'\n+    ):\n         BadUserSchema().dump(user)\n \n \n",
+  "src_files": [
+    "src/marshmallow/schema.py"
+  ],
+  "test_files": [
+    "tests/test_schema.py"
+  ],
+  "selector": [
+    "tests/test_schema.py::test_fields_must_be_declared_as_instances"
+  ],
+  "fail_to_pass": [
+    "tests.test_schema::test_fields_must_be_declared_as_instances"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_schema::test_fields_must_be_declared_as_instances",
+      "kind": "failure",
+      "message": "AssertionError: Regex pattern did not match.\n  Expected regex: 'Field for \"name\" must be declared as a Field instance'\n  Actual message: 'Field for \"{field_name}\" must be declared as a Field instance, not a class. Did you mean \"fields.{field_obj.__name__}()\"?'",
+      "text": "tests/test_schema.py:556: in test_fields_must_be_declared_as_instances\n    with pytest.raises(\nE   AssertionError: Regex pattern did not match.\nE     Expected regex: 'Field for \"name\" must be declared as a Field instance'\nE     Actual message: 'Field for \"{field_name}\" must be declared as a Field instance, not a class. Did you mean \"fields.{field_obj.__name__}()\"?'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "close #2245",
+  "notes": ""
+}

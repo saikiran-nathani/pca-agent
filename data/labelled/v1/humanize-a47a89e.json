@@ -1,0 +1,38 @@
+{
+  "id": "humanize-a47a89e",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "a47a89ea9111a5eaba138c391e8a564134a15c60",
+  "parent": "b172d67eac6a623db14020653cb311d29338d01f",
+  "title": "fix: handle tz-aware datetimes in naturalday and naturaldate (#297)",
+  "src_patch": "diff --git a/src/humanize/time.py b/src/humanize/time.py\nindex f0b24fa..9d43d00 100644\n--- a/src/humanize/time.py\n+++ b/src/humanize/time.py\n@@ -319,6 +319,12 @@ def naturalday(value: dt.date | dt.datetime, format: str = \"%b %d\") -> str:\n     import datetime as dt\n \n     try:\n+        # When value is a tz-aware datetime, compute \"today\" in that timezone\n+        # so the comparison uses the correct local date.\n+        if isinstance(value, dt.datetime) and value.tzinfo is not None:\n+            today = dt.datetime.now(value.tzinfo).date()\n+        else:\n+            today = dt.date.today()\n         value = dt.date(value.year, value.month, value.day)\n     except AttributeError:\n         # Passed value wasn't date-ish\n@@ -326,7 +332,7 @@ def naturalday(value: dt.date | dt.datetime, format: str = \"%b %d\") -> str:\n     except (OverflowError, ValueError):\n         # Date arguments out of range\n         return str(value)\n-    delta = value - dt.date.today()\n+    delta = value - today\n \n     if delta.days == 0:\n         return _(\"today\")\n@@ -344,7 +350,12 @@ def naturaldate(value: dt.date | dt.datetime) -> str:\n     \"\"\"Like `naturalday`, but append a year for dates more than ~five months away.\"\"\"\n     import datetime as dt\n \n+    original_value = value\n     try:\n+        if isinstance(value, dt.datetime) and value.tzinfo is not None:\n+            today = dt.datetime.now(value.tzinfo).date()\n+        else:\n+            today = dt.date.today()\n         value = dt.date(value.year, value.month, value.day)\n     except AttributeError:\n         # Passed value wasn't date-ish\n@@ -352,10 +363,10 @@ def naturaldate(value: dt.date | dt.datetime) -> str:\n     except (OverflowError, ValueError):\n         # Date arguments out of range\n         return str(value)\n-    delta = _abs_timedelta(value - dt.date.today())\n+    delta = _abs_timedelta(value - today)\n     if delta.days >= 5 * 365 / 12:\n-        return naturalday(value, \"%b %d %Y\")\n-    return naturalday(value)\n+        return naturalday(original_value, \"%b %d %Y\")\n+    return naturalday(original_value)\n \n \n def _quotient_and_remainder(\n",
+  "test_patch": "diff --git a/tests/test_time.py b/tests/test_time.py\nindex 63e171a..7699770 100644\n--- a/tests/test_time.py\n+++ b/tests/test_time.py\n@@ -300,6 +300,32 @@ def test_naturaldate(test_input: dt.date, expected: str) -> None:\n     assert humanize.naturaldate(test_input) == expected\n \n \n+@freeze_time(\"2023-10-15 23:00:00+00:00\")\n+def test_naturaldate_tz_aware() -> None:\n+    \"\"\"naturaldate should compare dates in the timezone of the given value.\"\"\"\n+    utc = dt.timezone.utc\n+    aedt = dt.timezone(dt.timedelta(hours=11))\n+    cest = dt.timezone(dt.timedelta(hours=2))\n+    edt = dt.timezone(dt.timedelta(hours=-4))\n+    pdt = dt.timezone(dt.timedelta(hours=-7))\n+    future = dt.datetime(2023, 10, 16, hour=6, tzinfo=utc)\n+\n+    # UTC: now is Oct 15, future is Oct 16 => tomorrow\n+    assert humanize.naturaldate(future) == \"tomorrow\"\n+\n+    # AEDT (+11): now is Oct 16 10:00, future is Oct 16 17:00 => today\n+    assert humanize.naturaldate(future.astimezone(aedt)) == \"today\"\n+\n+    # CEST (+2): now is Oct 16 01:00, future is Oct 16 08:00 => today\n+    assert humanize.naturaldate(future.astimezone(cest)) == \"today\"\n+\n+    # EDT (-4): now is Oct 15 19:00, future is Oct 16 02:00 => tomorrow\n+    assert humanize.naturaldate(future.astimezone(edt)) == \"tomorrow\"\n+\n+    # PDT (-7): now is Oct 15 16:00, future is Oct 15 23:00 => today\n+    assert humanize.naturaldate(future.astimezone(pdt)) == \"today\"\n+\n+\n @pytest.mark.parametrize(\n     \"seconds, expected\",\n     [\n",
+  "src_files": [
+    "src/humanize/time.py"
+  ],
+  "test_files": [
+    "tests/test_time.py"
+  ],
+  "selector": [
+    "tests/test_time.py::test_naturaldate_tz_aware"
+  ],
+  "fail_to_pass": [
+    "tests.test_time::test_naturaldate_tz_aware"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_time::test_naturaldate_tz_aware",
+      "kind": "failure",
+      "message": "AssertionError: assert 'tomorrow' == 'today'\n  \n  - today\n  + tomorrow",
+      "text": "tests/test_time.py:317: in test_naturaldate_tz_aware\n    assert humanize.naturaldate(future.astimezone(aedt)) == \"today\"\nE   AssertionError: assert 'tomorrow' == 'today'\nE     \nE     - today\nE     + tomorrow"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

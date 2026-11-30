@@ -1,0 +1,62 @@
+{
+  "id": "cachetools-e142483",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "e142483178d6bfe522b54ec4b1ed59c7c48adf68",
+  "parent": "5af4208d6c182176b7d620ec04632664ec6e30a2",
+  "title": "Fix #482: Fix modifying TTLCache and TLRUCache while iterating over them.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 9ac7f19..02f90ae 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -600,14 +600,15 @@ class TTLCache(_TimedCache):\n             raise KeyError(key)\n \n     def __iter__(self):\n-        root = self.__root\n-        curr = root.next\n-        while curr is not root:\n+        # Iterate over a snapshot of keys, in insertion order: Note that\n+        # changes/updates while iterating do not raise RuntimeError, since\n+        # items may also expire, so this seems to be the easier way.\n+        for key in list(Cache.__iter__(self)):\n             # \"freeze\" time for iterator access\n             with self.timer as time:\n-                if time < curr.expires:\n-                    yield curr.key\n-            curr = curr.next\n+                link = self.__links.get(key)\n+                if link is not None and time < link.expires:\n+                    yield key\n \n     def __copy__(self):\n         copy = super().__copy__()\n@@ -756,11 +757,15 @@ class TLRUCache(_TimedCache):\n             raise KeyError(key)\n \n     def __iter__(self):\n-        for curr in self.__order:\n+        # Iterate over a snapshot of keys, in insertion order: Note that\n+        # changes/updates while iterating do not raise RuntimeError, since\n+        # items may also expire, so this seems to be the easier way.\n+        for key in list(Cache.__iter__(self)):\n             # \"freeze\" time for iterator access\n             with self.timer as time:\n-                if time < curr.expires and not curr.removed:\n-                    yield curr.key\n+                item = self.__items.get(key)\n+                if item is not None and time < item.expires:\n+                    yield key\n \n     def __copy__(self):\n         copy = super().__copy__()\n",
+  "test_patch": "diff --git a/tests/__init__.py b/tests/__init__.py\nindex a4afce6..6a23e7f 100644\n--- a/tests/__init__.py\n+++ b/tests/__init__.py\n@@ -457,6 +457,18 @@ class CacheTestMixin(SimplifiedTestCaseProtocol):\n         self.assertEqual(1, len(cache))\n         self.assertEqual(4, cache.currsize)\n \n+    def test_iter_update(self):\n+        cache = self.Cache(maxsize=3)\n+        cache.update({1: 1, 2: 2, 3: 3})\n+\n+        # updating items while iterating visits each key once, in order\n+        keys = []\n+        for key in cache:\n+            keys.append(key)\n+            cache[key] = key * 10\n+        self.assertEqual([1, 2, 3], keys)\n+        self.assertEqual([10, 20, 30], list(cache.values()))\n+\n     def test_pickle(self):\n         import pickle\n \ndiff --git a/tests/test_tlru.py b/tests/test_tlru.py\nindex a3365b7..a204a9b 100644\n--- a/tests/test_tlru.py\n+++ b/tests/test_tlru.py\n@@ -468,3 +468,25 @@ class TLRUCacheTest(unittest.TestCase, CacheTestMixin):\n         cache.timer.tick()\n         self.assertEqual([], list(cache))\n         self.assertEqual([1], list(source))\n+\n+    def test_tlru_iter_modify(self):\n+        cache = TLRUCache[int, int, int](\n+            maxsize=6, ttu=lambda _, v, t: t + 2, timer=Timer()\n+        )\n+        cache.update({1: 1, 2: 2, 3: 3})\n+\n+        # items inserted while iterating are not visited\n+        keys = []\n+        for key in cache:\n+            keys.append(key)\n+            cache[key + 10] = key\n+        self.assertEqual([1, 2, 3], keys)\n+        self.assertEqual([1, 2, 3, 11, 12, 13], list(cache))\n+\n+        # items removed while iterating are skipped\n+        keys = []\n+        for key in cache:\n+            keys.append(key)\n+            cache.clear()\n+        self.assertEqual([1], keys)\n+        self.assertEqual([], list(cache))\ndiff --git a/tests/test_ttl.py b/tests/test_ttl.py\nindex 3e8afbe..59f9f07 100644\n--- a/tests/test_ttl.py\n+++ b/tests/test_ttl.py\n@@ -336,3 +336,23 @@ class TTLCacheTest(unittest.TestCase, CacheTestMixin):\n         cache.timer.tick()\n         self.assertEqual([], list(cache))\n         self.assertEqual([1], list(source))\n+\n+    def test_ttl_iter_modify(self):\n+        cache = TTLCache[int, int, int](maxsize=6, ttl=2, timer=Timer())\n+        cache.update({1: 1, 2: 2, 3: 3})\n+\n+        # items inserted while iterating are not visited\n+        keys = []\n+        for key in cache:\n+            keys.append(key)\n+            cache[key + 10] = key\n+        self.assertEqual([1, 2, 3], keys)\n+        self.assertEqual([1, 2, 3, 11, 12, 13], list(cache))\n+\n+        # items removed while iterating are skipped\n+        keys = []\n+        for key in cache:\n+            keys.append(key)\n+            cache.clear()\n+        self.assertEqual([1], keys)\n+        self.assertEqual([], list(cache))\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/__init__.py",
+    "tests/test_tlru.py",
+    "tests/test_ttl.py"
+  ],
+  "selector": [
+    "tests/test_tlru.py::TLRUCacheTest::test_iter_update",
+    "tests/test_tlru.py::TLRUCacheTest::test_tlru_iter_modify",
+    "tests/test_ttl.py::TTLCacheTest::test_iter_update",
+    "tests/test_ttl.py::TTLCacheTest::test_ttl_iter_modify"
+  ],
+  "fail_to_pass": [
+    "tests.test_tlru.TLRUCacheTest::test_iter_update",
+    "tests.test_tlru.TLRUCacheTest::test_tlru_iter_modify",
+    "tests.test_ttl.TTLCacheTest::test_iter_update",
+    "tests.test_ttl.TTLCacheTest::test_ttl_iter_modify"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_tlru.TLRUCacheTest::test_iter_update",
+      "kind": "failure",
+      "message": "AssertionError: Lists differ: [1, 2, 3] != [1, 2, 1, 2, 1, 2, 1]\n\nFirst differing element 2:\n3\n1\n\nSecond list contains 4 additional elements.\nFirst extra element 3:\n2\n\n- [1, 2, 3]\n+ [1, 2, 1, 2, 1, 2, 1]",
+      "text": "tests/__init__.py:469: in test_iter_update\n    self.assertEqual([1, 2, 3], keys)\nE   AssertionError: Lists differ: [1, 2, 3] != [1, 2, 1, 2, 1, 2, 1]\nE   \nE   First differing element 2:\nE   3\nE   1\nE   \nE   Second list contains 4 additional elements.\nE   First extra element 3:\nE   2\nE   \nE   - [1, 2, 3]\nE   + [1, 2, 1, 2, 1, 2, 1]"
+    },
+    {
+      "test": "tests.test_tlru.TLRUCacheTest::test_tlru_iter_modify",
+      "kind": "failure",
+      "message": "AssertionError: Lists differ: [1, 2, 3] != [1, 2, 3, 11, 12, 21, 22, 32, 42, 52]\n\nSecond list contains 7 additional elements.\nFirst extra element 3:\n11\n\n- [1, 2, 3]\n+ [1, 2, 3, 11, 12, 21, 22, 32, 42, 52]",
+      "text": "tests/test_tlru.py:483: in test_tlru_iter_modify\n    self.assertEqual([1, 2, 3], keys)\nE   AssertionError: Lists differ: [1, 2, 3] != [1, 2, 3, 11, 12, 21, 22, 32, 42, 52]\nE   \nE   Second list contains 7 additional elements.\nE   First extra element 3:\nE   11\nE   \nE   - [1, 2, 3]\nE   + [1, 2, 3, 11, 12, 21, 22, 32, 42, 52]"
+    },
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_iter_update",
+      "kind": "failure",
+      "message": "AssertionError: Lists differ: [1, 2, 3] != [1]\n\nFirst list contains 2 additional elements.\nFirst extra element 1:\n2\n\n- [1, 2, 3]\n+ [1]",
+      "text": "tests/__init__.py:469: in test_iter_update\n    self.assertEqual([1, 2, 3], keys)\nE   AssertionError: Lists differ: [1, 2, 3] != [1]\nE   \nE   First list contains 2 additional elements.\nE   First extra element 1:\nE   2\nE   \nE   - [1, 2, 3]\nE   + [1]"
+    },
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_ttl_iter_modify",
+      "kind": "failure",
+      "message": "MemoryError",
+      "text": "tests/test_ttl.py:347: in test_ttl_iter_modify\n    keys.append(key)\nE   MemoryError"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "Updating existing items in a loop over a timed cache ended a TTLCache\niteration after the first key (since v0.7.0) and made a TLRUCache\nvisit keys several times or not at all (since v5.0.0); inserting new\nitems could keep either loop going forever.\n\nIterate over a snapshot of the cache's keys instead, skipping those\nthat were removed or have expired in the meantime.  Items inserted\nwhile iterating are not visited.  Like the other cache classes, timed\ncaches now iterate in insertion order, where TTLCache moved an updated\nkey to the end and TLRUCache followed its internal heap.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>",
+  "notes": ""
+}

@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-7cfc812",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "7cfc8121722879e31fd82aa748f915690c336100",
+  "parent": "ec0b97b8a43dbd61fa83d702dadd2ff21131bd26",
+  "title": "Compute TTL expiration before changing cache state",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex ac02074..3b6d857 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -495,6 +495,7 @@ class TTLCache(_TimedCache):\n \n     def __setitem__(self, key, value, cache_setitem=Cache.__setitem__):\n         with self.timer as time:\n+            expires = time + self.__ttl\n             self.expire(time)\n             cache_setitem(self, key, value)\n         try:\n@@ -503,7 +504,7 @@ class TTLCache(_TimedCache):\n             self.__links[key] = link = TTLCache._Link(key)\n         else:\n             link.unlink()\n-        link.expires = time + self.__ttl\n+        link.expires = expires\n         link.next = root = self.__root\n         link.prev = prev = root.prev\n         prev.next = root.prev = link\n",
+  "test_patch": "diff --git a/tests/test_ttl.py b/tests/test_ttl.py\nindex e023173..ce96961 100644\n--- a/tests/test_ttl.py\n+++ b/tests/test_ttl.py\n@@ -1,5 +1,6 @@\n import math\n import unittest\n+from datetime import datetime, timedelta\n \n from cachetools import TTLCache\n \n@@ -98,6 +99,20 @@ class TTLCacheTest(unittest.TestCase, CacheTestMixin):\n         self.assertEqual(cache.timer.time, 2)\n         self.assertNotIn(1, cache)\n \n+    def test_ttl_expiration_overflow(self):\n+        cache = TTLCache[str, int, datetime](\n+            maxsize=1, ttl=timedelta(days=1), timer=lambda: datetime.max\n+        )\n+\n+        with self.assertRaises(OverflowError):\n+            cache[\"overflow\"] = 1\n+\n+        self.assertNotIn(\"overflow\", cache)\n+        self.assertEqual(0, len(cache))\n+        self.assertEqual(0, cache.currsize)\n+        self.assertEqual([], list(cache))\n+        self.assertEqual([], cache.expire())\n+\n     def test_ttl_lru(self):\n         cache = TTLCache[int, int, int](maxsize=2, ttl=1, timer=Timer())\n \n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_ttl.py"
+  ],
+  "selector": [
+    "tests/test_ttl.py::TTLCacheTest::test_ttl_expiration_overflow"
+  ],
+  "fail_to_pass": [
+    "tests.test_ttl.TTLCacheTest::test_ttl_expiration_overflow"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_ttl_expiration_overflow",
+      "kind": "failure",
+      "message": "TypeError: '<' not supported between instances of 'datetime.datetime' and 'NoneType'",
+      "text": "tests/test_ttl.py:110: in test_ttl_expiration_overflow\n    self.assertNotIn(\"overflow\", cache)\nsrc/cachetools/__init__.py:482: in __contains__\n    return self.timer() < link.expires\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: '<' not supported between instances of 'datetime.datetime' and 'NoneType'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

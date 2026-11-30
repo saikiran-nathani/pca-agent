@@ -247,6 +247,19 @@ def _env(home: str, tree: str) -> dict[str, str]:
     }
 
 
+def _clip_tail(text: str, limit: int = 2000) -> str:
+    """Keep the END of a traceback, where Python puts the raising line and the error.
+
+    `_clip` keeps the head, which suits stdout and is wrong for tracebacks: on humanize's
+    `intcomma` the first 2,000 characters were the function's docstring and the raising line was
+    the part cut off, so neither the model nor the context packer ever saw where it failed
+    (M0 gate, 2026-11-28).
+    """
+    if len(text) <= limit:
+        return text
+    return f"[... {len(text) - limit} chars clipped from the start ...]\n" + text[-limit:]
+
+
 def _parse_junit(path: str) -> tuple[dict[str, int], list[Failure]]:
     """Counts come from the XML, never from the exit code.
 
@@ -275,7 +288,7 @@ def _parse_junit(path: str) -> tuple[dict[str, int], list[Failure]]:
                         test=name,
                         kind=kind,
                         message=_clip(found.get("message", ""), 500),
-                        text=_clip(found.text or "", 2000),
+                        text=_clip_tail(found.text or "", 2000),
                     )
                 )
                 break
@@ -291,6 +304,10 @@ def _run_pytest(tree: str, home: str, selector: list[str], xml: str, wall_s: int
         sys.executable, "-m", "pytest",
         "-p", "no:cacheprovider",
         "--junitxml", xml,
+        # Short tracebacks: frames as `path:line: in func`, the source line, then the error. The
+        # default long form prints every function's full source first, docstrings included, and
+        # pushes the raising line past any sane clip limit.
+        "--tb=short",
         "-o", "addopts=",  # the project's own addopts may carry -q, -x or coverage flags
         *selector,
     ]

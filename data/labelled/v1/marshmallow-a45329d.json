@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-a45329d",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "a45329dfde2f46bcea67b384912b21ca39fcfbd6",
+  "parent": "880d87f6acc389aa80c223dae4013f7eed05ab13",
+  "title": "Fix case sensitivity in validator",
+  "src_patch": "diff --git a/src/marshmallow/validate.py b/src/marshmallow/validate.py\nindex ee89f765..5d36519a 100644\n--- a/src/marshmallow/validate.py\n+++ b/src/marshmallow/validate.py\n@@ -187,7 +187,7 @@ class URL(Validator):\n         self.relative = relative\n         self.absolute = absolute\n         self.error: str = error or self.default_message\n-        self.schemes = schemes or self.default_schemes\n+        self.schemes = {s.lower() for s in schemes} if schemes else self.default_schemes\n         self.require_tld = require_tld\n \n     def _repr_args(self) -> str:\n",
+  "test_patch": "diff --git a/tests/test_validate.py b/tests/test_validate.py\nindex 783e9006..d878b118 100644\n--- a/tests/test_validate.py\n+++ b/tests/test_validate.py\n@@ -205,6 +205,14 @@ def test_url_custom_scheme():\n     assert validator(url) == url\n \n \n+def test_url_custom_scheme_case_insensitive():\n+    validator = validate.URL(schemes={\"HTTP\"})\n+    assert validator(\"http://example.com\") == \"http://example.com\"\n+\n+    validator = validate.URL(schemes={\"HtTp\"})\n+    assert validator(\"hTtP://example.com\") == \"hTtP://example.com\"\n+\n+\n @pytest.mark.parametrize(\n     \"valid_url\",\n     (\n",
+  "src_files": [
+    "src/marshmallow/validate.py"
+  ],
+  "test_files": [
+    "tests/test_validate.py"
+  ],
+  "selector": [
+    "tests/test_validate.py::test_url_custom_scheme_case_insensitive"
+  ],
+  "fail_to_pass": [
+    "tests.test_validate::test_url_custom_scheme_case_insensitive"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_validate::test_url_custom_scheme_case_insensitive",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:210: in test_url_custom_scheme_case_insensitive\n    assert validator(\"http://example.com\") == \"http://example.com\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:209: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

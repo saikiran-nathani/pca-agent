@@ -1,0 +1,45 @@
+{
+  "id": "humanize-c2c410c",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "c2c410c1521a3b1eb3efef52f3b06c2e42f7b92b",
+  "parent": "976484a655df046aa6849f440a4f0cd44fc4918c",
+  "title": "Stop printing two minus signs in fractional for a negative mixed number (#320)",
+  "src_patch": "diff --git a/src/humanize/number.py b/src/humanize/number.py\nindex f4dcb05..1cbfc2b 100644\n--- a/src/humanize/number.py\n+++ b/src/humanize/number.py\n@@ -367,7 +367,12 @@ def fractional(value: NumberOrString) -> str:\n     if not whole_number:\n         return f\"{numerator:.0f}/{denominator:.0f}\"\n \n-    return f\"{whole_number:.0f} {numerator:.0f}/{denominator:.0f}\"\n+    # int() truncates toward zero, so for a negative number both\n+    # whole_number and numerator carry the minus sign, which prints as\n+    # \"-1 -3/10\". The sign already rides on the whole part; absorb it\n+    # from the fractional part so the result reads as a normal mixed\n+    # fraction.\n+    return f\"{whole_number:.0f} {abs(numerator):.0f}/{denominator:.0f}\"\n \n \n def scientific(value: NumberOrString, precision: int = 2) -> str:\n",
+  "test_patch": "diff --git a/tests/test_number.py b/tests/test_number.py\nindex cb74fcf..d8f9100 100644\n--- a/tests/test_number.py\n+++ b/tests/test_number.py\n@@ -183,6 +183,9 @@ def test_apnumber(test_input: int | str, expected: str) -> None:\n         (-math.inf, \"-Inf\"),\n         (\"nan\", \"NaN\"),\n         (\"-inf\", \"-Inf\"),\n+        (-1.3, \"-1 3/10\"),\n+        (-2.5, \"-2 1/2\"),\n+        (-0.5, \"-1/2\"),\n     ],\n )\n def test_fractional(test_input: float | str, expected: str) -> None:\n",
+  "src_files": [
+    "src/humanize/number.py"
+  ],
+  "test_files": [
+    "tests/test_number.py"
+  ],
+  "selector": [
+    "tests/test_number.py::test_fractional"
+  ],
+  "fail_to_pass": [
+    "tests.test_number::test_fractional[-1.3--1 3/10]",
+    "tests.test_number::test_fractional[-2.5--2 1/2]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_number::test_fractional[-1.3--1 3/10]",
+      "kind": "failure",
+      "message": "AssertionError: assert '-1 -3/10' == '-1 3/10'\n  \n  - -1 3/10\n  + -1 -3/10\n  ?    +",
+      "text": "tests/test_number.py:192: in test_fractional\n    assert humanize.fractional(test_input) == expected\nE   AssertionError: assert '-1 -3/10' == '-1 3/10'\nE     \nE     - -1 3/10\nE     + -1 -3/10\nE     ?    +"
+    },
+    {
+      "test": "tests.test_number::test_fractional[-2.5--2 1/2]",
+      "kind": "failure",
+      "message": "AssertionError: assert '-2 -1/2' == '-2 1/2'\n  \n  - -2 1/2\n  + -2 -1/2\n  ?    +",
+      "text": "tests/test_number.py:192: in test_fractional\n    assert humanize.fractional(test_input) == expected\nE   AssertionError: assert '-2 -1/2' == '-2 1/2'\nE     \nE     - -2 1/2\nE     + -2 -1/2\nE     ?    +"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "Signed-off-by: Charlie Tonneslan <cst0520@gmail.com>",
+  "notes": ""
+}

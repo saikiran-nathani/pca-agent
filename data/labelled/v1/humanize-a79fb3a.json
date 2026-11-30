@@ -1,0 +1,45 @@
+{
+  "id": "humanize-a79fb3a",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "a79fb3a6c8bbe52afe71cd278bbea3bda5241a41",
+  "parent": "8059ebe1732c89177709476165f6e87cc76fe1b7",
+  "title": "1.0 Byte should be displayed as 1 Byte",
+  "src_patch": "diff --git a/src/humanize/filesize.py b/src/humanize/filesize.py\nindex 5650d02..30ba135 100644\n--- a/src/humanize/filesize.py\n+++ b/src/humanize/filesize.py\n@@ -91,7 +91,7 @@ def naturalsize(\n     abs_bytes = abs(bytes_)\n \n     if abs_bytes == 1 and not gnu:\n-        return f\"{bytes_} Byte\"\n+        return f\"{int(bytes_)} Byte\"\n \n     if abs_bytes < base:\n         return f\"{int(bytes_)}B\" if gnu else f\"{int(bytes_)} Bytes\"\n",
+  "test_patch": "diff --git a/tests/test_filesize.py b/tests/test_filesize.py\nindex cf4a002..c3e7386 100644\n--- a/tests/test_filesize.py\n+++ b/tests/test_filesize.py\n@@ -69,6 +69,8 @@ import humanize\n         ([3000000, False, True], \"2.9M\"),\n         ([1024, False, True], \"1.0K\"),\n         ([1, False, False], \"1 Byte\"),\n+        ([1.0, False, False], \"1 Byte\"),\n+        ([\"1\", False, False], \"1 Byte\"),\n         ([3141592, False, False, \"%.2f\"], \"3.14 MB\"),\n         ([3000, False, True, \"%.3f\"], \"2.930K\"),\n         ([3000000000, False, True, \"%.0f\"], \"3G\"),\n",
+  "src_files": [
+    "src/humanize/filesize.py"
+  ],
+  "test_files": [
+    "tests/test_filesize.py"
+  ],
+  "selector": [
+    "tests/test_filesize.py::test_naturalsize"
+  ],
+  "fail_to_pass": [
+    "tests.test_filesize::test_naturalsize[test_args58-1 Byte]",
+    "tests.test_filesize::test_naturalsize[test_args59-1 Byte]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args58-1 Byte]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1.0 Byte' == '1 Byte'\n  \n  - 1 Byte\n  + 1.0 Byte\n  ?  ++",
+      "text": "tests/test_filesize.py:87: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1.0 Byte' == '1 Byte'\nE     \nE     - 1 Byte\nE     + 1.0 Byte\nE     ?  ++"
+    },
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args59-1 Byte]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1.0 Byte' == '1 Byte'\n  \n  - 1 Byte\n  + 1.0 Byte\n  ?  ++",
+      "text": "tests/test_filesize.py:87: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1.0 Byte' == '1 Byte'\nE     \nE     - 1 Byte\nE     + 1.0 Byte\nE     ?  ++"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

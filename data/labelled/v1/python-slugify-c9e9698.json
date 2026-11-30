@@ -1,0 +1,36 @@
+{
+  "id": "python-slugify-c9e9698",
+  "repo": "un33k/python-slugify",
+  "url": "https://github.com/un33k/python-slugify",
+  "licence": "MIT",
+  "commit": "c9e9698c70c8fe1ffe6e13158bb19a6251471b8b",
+  "parent": "b91081447b68517081089aeb758628036fd79222",
+  "title": "Preserve modern word-boundary replacement delimiters (#204)",
+  "src_patch": "diff --git a/slugify/slugify.py b/slugify/slugify.py\nindex f9539c1..27df54b 100644\n--- a/slugify/slugify.py\n+++ b/slugify/slugify.py\n@@ -81,17 +81,24 @@ def _modern_truncate(text: str, max_length: int, word_boundary: bool, separator:\n     if word_boundary:\n         words: list[str] = []\n         length = 0\n-        for word in tokens:\n+        previous_index = 0\n+        first_word = True\n+        for index, word in enumerate(tokens):\n             if not word:\n                 continue\n-            next_length = length + len(word) + (len(separator) if words else 0)\n+            # Keep the full delimiter run attached to each retained word.\n+            # Skipping an oversized first word must not add a leading delimiter.\n+            delimiter = separator * (index - previous_index) if words or first_word else ''\n+            previous_index = index\n+            first_word = False\n+            next_length = length + len(delimiter) + len(word)\n             if next_length <= max_length:\n-                words.append(word)\n+                words.append(delimiter + word)\n                 length = next_length\n             elif save_order:\n                 break\n         if words:\n-            return separator.join(words)\n+            return ''.join(words)\n     # A hard cut may shorten a word but must not emit a partial/trailing delimiter.\n     parts: list[str] = []\n     length = 0\n",
+  "test_patch": "diff --git a/tests/test_modern_word_boundary.py b/tests/test_modern_word_boundary.py\nnew file mode 100644\nindex 0000000..6a26293\n--- /dev/null\n+++ b/tests/test_modern_word_boundary.py\n@@ -0,0 +1,39 @@\n+import unittest\n+\n+from slugify import slugify\n+\n+\n+class ModernWordBoundaryTests(unittest.TestCase):\n+    def test_replacement_delimiters_are_budgeted_and_preserved(self):\n+        cases = (\n+            ('one--two--three', '-', 13, 'one--two'),\n+            ('one--two--three', '::', 17, 'one::::two'),\n+            ('one---two--three', '-', 14, 'one---two'),\n+            ('--one--two', '-', 8, '--one'),\n+            ('--one--two', '::', 12, '::::one'),\n+            ('one--two--three', '', 8, 'onetwo'),\n+        )\n+        for replacement, separator, limit, expected in cases:\n+            for save_order in (False, True):\n+                with self.subTest(replacement=replacement, separator=separator,\n+                                  limit=limit, save_order=save_order):\n+                    actual = slugify(\n+                        'value', algorithm='modern', allow_unicode=True,\n+                        replacements=[('value', replacement)],\n+                        replacement_stage='post', separator=separator,\n+                        max_length=limit, word_boundary=True,\n+                        save_order=save_order)\n+                    self.assertEqual(actual, expected)\n+                    self.assertLessEqual(len(actual), limit)\n+\n+    def test_skipped_words_keep_the_existing_order_policy(self):\n+        for separator in ('-', '::', ''):\n+            with self.subTest(separator=separator):\n+                actual = slugify(\n+                    'oversized a b', algorithm='modern', allow_unicode=True,\n+                    separator=separator, max_length=2 + len(separator),\n+                    word_boundary=True)\n+                self.assertEqual(actual, separator.join(('a', 'b')))\n+        self.assertEqual(slugify(\n+            'oversized a b', algorithm='modern', max_length=3,\n+            word_boundary=True, save_order=True), 'ove')\n",
+  "src_files": [
+    "slugify/slugify.py"
+  ],
+  "test_files": [
+    "tests/test_modern_word_boundary.py"
+  ],
+  "selector": [
+    "tests/test_modern_word_boundary.py::ModernWordBoundaryTests::test_replacement_delimiters_are_budgeted_and_preserved"
+  ],
+  "fail_to_pass": [
+    "tests.test_modern_word_boundary.ModernWordBoundaryTests::test_replacement_delimiters_are_budgeted_and_preserved"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_modern_word_boundary.ModernWordBoundaryTests::test_replacement_delimiters_are_budgeted_and_preserved",
+      "kind": "failure",
+      "message": "AssertionError: 'one-two-three' != 'one--two'\n- one-two-three\n+ one--two",
+      "text": "tests/test_modern_word_boundary.py:26: in test_replacement_delimiters_are_budgeted_and_preserved\n    self.assertEqual(actual, expected)\nE   AssertionError: 'one-two-three' != 'one--two'\nE   - one-two-three\nE   + one--two"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

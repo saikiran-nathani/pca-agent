@@ -1,0 +1,259 @@
+{
+  "id": "humanize-6d89dfa",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "6d89dfa96779eeca96654c48a3d6106942cf1a6c",
+  "parent": "38c99686b9c9e211a3e27c5e1ad99bfdc8e82f04",
+  "title": "naturaldelta rounds the value to the nearest unit that makes sense",
+  "src_patch": "diff --git a/src/humanize/time.py b/src/humanize/time.py\nindex 0ea316d..3e7c2dd 100644\n--- a/src/humanize/time.py\n+++ b/src/humanize/time.py\n@@ -101,6 +101,8 @@ def naturaldelta(\n \n     This is similar to `naturaltime`, but does not add tense to the result.\n \n+    The timedelta will be rounded to the nearest unit that makes sense.\n+\n     Args:\n         value (datetime.timedelta, int or float): A timedelta or a number of seconds.\n         months (bool): If `True`, then a number of months (based on 30.5 days) will be\n@@ -155,9 +157,9 @@ def naturaldelta(\n     delta = abs(delta)\n     years = delta.days // 365\n     days = delta.days % 365\n-    num_months = int(days // 30.5)\n+    num_months = round(days / 30.5)\n \n-    if not years and days < 1:\n+    if years == 0 and days < 1:\n         if delta.seconds == 0:\n             if min_unit == Unit.MICROSECONDS and delta.microseconds < 1000:\n                 return (\n@@ -181,18 +183,24 @@ def naturaldelta(\n         if delta.seconds < 60:\n             return _ngettext(\"%d second\", \"%d seconds\", delta.seconds) % delta.seconds\n \n-        if 60 <= delta.seconds < 120:\n-            return _(\"a minute\")\n+        if 60 <= delta.seconds < 3600:\n+            minutes = round(delta.seconds / 60)\n+            if minutes == 1:\n+                return _(\"a minute\")\n+\n+            if minutes == 60:\n+                return _(\"an hour\")\n \n-        if 120 <= delta.seconds < 3600:\n-            minutes = delta.seconds // 60\n             return _ngettext(\"%d minute\", \"%d minutes\", minutes) % minutes\n \n-        if 3600 <= delta.seconds < 3600 * 2:\n-            return _(\"an hour\")\n+        if 3600 <= delta.seconds:\n+            hours = round(delta.seconds / 3600)\n+            if hours == 1:\n+                return _(\"an hour\")\n+\n+            if hours == 24:\n+                return _(\"a day\")\n \n-        if 3600 < delta.seconds:\n-            hours = delta.seconds // 3600\n             return _ngettext(\"%d hour\", \"%d hours\", hours) % hours\n \n     elif years == 0:\n@@ -202,25 +210,32 @@ def naturaldelta(\n         if not use_months:\n             return _ngettext(\"%d day\", \"%d days\", days) % days\n \n-        if not num_months:\n+        if num_months == 0:\n             return _ngettext(\"%d day\", \"%d days\", days) % days\n \n         if num_months == 1:\n             return _(\"a month\")\n \n+        if num_months == 12:\n+            return _(\"a year\")\n+\n         return _ngettext(\"%d month\", \"%d months\", num_months) % num_months\n \n     elif years == 1:\n-        if not num_months and not days:\n+        if num_months == 0 and days == 0:\n             return _(\"a year\")\n \n-        if not num_months:\n+        if num_months == 0:\n             return _ngettext(\"1 year, %d day\", \"1 year, %d days\", days) % days\n \n         if use_months:\n             if num_months == 1:\n                 return _(\"1 year, 1 month\")\n \n+            if num_months == 12:\n+                years += 1\n+                return _ngettext(\"%d year\", \"%d years\", years) % years\n+\n             return (\n                 _ngettext(\"1 year, %d month\", \"1 year, %d months\", num_months)\n                 % num_months\n@@ -242,6 +257,8 @@ def naturaltime(\n \n     This is more or less compatible with Django's `naturaltime` filter.\n \n+    The time will be rounded to the nearest unit that makes sense.\n+\n     Args:\n         value (datetime.datetime, datetime.timedelta, int or float): A `datetime`, a\n             `timedelta`, or a number of seconds.\n",
+  "test_patch": "diff --git a/tests/test_time.py b/tests/test_time.py\nindex 70c2bd5..ae77b68 100644\n--- a/tests/test_time.py\n+++ b/tests/test_time.py\n@@ -97,15 +97,26 @@ def test_naturaldelta_nomonths(test_input: dt.timedelta, expected: str) -> None:\n         (23.5, \"23 seconds\"),\n         (30, \"30 seconds\"),\n         (dt.timedelta(microseconds=13), \"a moment\"),\n-        (dt.timedelta(minutes=1, seconds=30), \"a minute\"),\n+        (dt.timedelta(minutes=1, seconds=29), \"a minute\"),\n+        (dt.timedelta(minutes=1, seconds=30), \"2 minutes\"),\n+        (dt.timedelta(minutes=1, seconds=59), \"2 minutes\"),\n         (dt.timedelta(minutes=2), \"2 minutes\"),\n-        (dt.timedelta(hours=1, minutes=30, seconds=30), \"an hour\"),\n-        (dt.timedelta(hours=23, minutes=50, seconds=50), \"23 hours\"),\n+        (dt.timedelta(minutes=59), \"59 minutes\"),\n+        (dt.timedelta(minutes=59, seconds=30), \"an hour\"),\n+        (dt.timedelta(hours=1, minutes=29), \"an hour\"),\n+        # Round to nearest, ties away from zero.\n+        # See https://en.wikipedia.org/wiki/IEEE_754#Rounding_rules\n+        (dt.timedelta(hours=1, minutes=30), \"2 hours\"),\n+        (dt.timedelta(hours=2, minutes=30), \"2 hours\"),\n+        (dt.timedelta(hours=3, minutes=30), \"4 hours\"),\n+        (dt.timedelta(hours=23, minutes=50, seconds=50), \"a day\"),\n         (dt.timedelta(days=1), \"a day\"),\n         (dt.timedelta(days=500), \"1 year, 4 months\"),\n         (dt.timedelta(days=365 * 2 + 35), \"2 years\"),\n         (dt.timedelta(seconds=1), \"a second\"),\n         (dt.timedelta(seconds=30), \"30 seconds\"),\n+        (dt.timedelta(days=364), \"a year\"),\n+        (dt.timedelta(days=365 + 364), \"2 years\"),\n         # regression tests for bugs in post-release humanize\n         (dt.timedelta(days=10000), \"27 years\"),\n         (dt.timedelta(days=365 + 35), \"1 year, 1 month\"),\n@@ -134,19 +145,25 @@ def test_naturaldelta(test_input: float | dt.timedelta, expected: str) -> None:\n         (NOW, \"now\"),\n         (NOW - dt.timedelta(seconds=1), \"a second ago\"),\n         (NOW - dt.timedelta(seconds=30), \"30 seconds ago\"),\n-        (NOW - dt.timedelta(minutes=1, seconds=30), \"a minute ago\"),\n+        (NOW - dt.timedelta(minutes=1, seconds=29), \"a minute ago\"),\n+        (NOW - dt.timedelta(minutes=1, seconds=30), \"2 minutes ago\"),\n         (NOW - dt.timedelta(minutes=2), \"2 minutes ago\"),\n-        (NOW - dt.timedelta(hours=1, minutes=30, seconds=30), \"an hour ago\"),\n-        (NOW - dt.timedelta(hours=23, minutes=50, seconds=50), \"23 hours ago\"),\n+        (NOW - dt.timedelta(hours=1, minutes=29, seconds=30), \"an hour ago\"),\n+        (NOW - dt.timedelta(hours=1, minutes=30, seconds=30), \"2 hours ago\"),\n+        (NOW - dt.timedelta(hours=23, minutes=29, seconds=50), \"23 hours ago\"),\n+        (NOW - dt.timedelta(hours=23, minutes=50, seconds=50), \"a day ago\"),\n         (NOW - dt.timedelta(days=1), \"a day ago\"),\n         (NOW - dt.timedelta(days=500), \"1 year, 4 months ago\"),\n         (NOW - dt.timedelta(days=365 * 2 + 35), \"2 years ago\"),\n         (NOW + dt.timedelta(seconds=1), \"a second from now\"),\n         (NOW + dt.timedelta(seconds=30), \"30 seconds from now\"),\n-        (NOW + dt.timedelta(minutes=1, seconds=30), \"a minute from now\"),\n+        (NOW + dt.timedelta(minutes=1, seconds=29), \"a minute from now\"),\n+        (NOW + dt.timedelta(minutes=1, seconds=30), \"2 minutes from now\"),\n         (NOW + dt.timedelta(minutes=2), \"2 minutes from now\"),\n-        (NOW + dt.timedelta(hours=1, minutes=30, seconds=30), \"an hour from now\"),\n-        (NOW + dt.timedelta(hours=23, minutes=50, seconds=50), \"23 hours from now\"),\n+        (NOW + dt.timedelta(hours=1, minutes=29, seconds=30), \"an hour from now\"),\n+        (NOW + dt.timedelta(hours=1, minutes=30, seconds=30), \"2 hours from now\"),\n+        (NOW + dt.timedelta(hours=23, minutes=29, seconds=50), \"23 hours from now\"),\n+        (NOW + dt.timedelta(hours=23, minutes=50, seconds=50), \"a day from now\"),\n         (NOW + dt.timedelta(days=1), \"a day from now\"),\n         (NOW + dt.timedelta(days=500), \"1 year, 4 months from now\"),\n         (NOW + dt.timedelta(days=365 * 2 + 35), \"2 years from now\"),\n@@ -156,6 +173,7 @@ def test_naturaldelta(test_input: float | dt.timedelta, expected: str) -> None:\n         (dt.timedelta(days=-10000), \"27 years from now\"),\n         (dt.timedelta(days=365 + 35), \"1 year, 1 month ago\"),\n         (23.5, \"23 seconds ago\"),\n+        # (23.9, \"24 seconds ago\"),\n         (30, \"30 seconds ago\"),\n         (NOW - dt.timedelta(days=365 * 2 + 65), \"2 years ago\"),\n         (NOW - dt.timedelta(days=365 + 4), \"1 year, 4 days ago\"),\n@@ -175,10 +193,12 @@ def test_naturaltime(\n         (NOW, \"now\"),\n         (NOW - dt.timedelta(seconds=1), \"a second ago\"),\n         (NOW - dt.timedelta(seconds=30), \"30 seconds ago\"),\n-        (NOW - dt.timedelta(minutes=1, seconds=30), \"a minute ago\"),\n+        (NOW - dt.timedelta(minutes=1, seconds=29), \"a minute ago\"),\n+        (NOW - dt.timedelta(minutes=1, seconds=30), \"2 minutes ago\"),\n         (NOW - dt.timedelta(minutes=2), \"2 minutes ago\"),\n-        (NOW - dt.timedelta(hours=1, minutes=30, seconds=30), \"an hour ago\"),\n-        (NOW - dt.timedelta(hours=23, minutes=50, seconds=50), \"23 hours ago\"),\n+        (NOW - dt.timedelta(hours=1, minutes=29, seconds=30), \"an hour ago\"),\n+        (NOW - dt.timedelta(hours=1, minutes=30, seconds=30), \"2 hours ago\"),\n+        (NOW - dt.timedelta(hours=23, minutes=50, seconds=50), \"a day ago\"),\n         (NOW - dt.timedelta(days=1), \"a day ago\"),\n         (NOW - dt.timedelta(days=17), \"17 days ago\"),\n         (NOW - dt.timedelta(days=47), \"47 days ago\"),\n@@ -186,10 +206,13 @@ def test_naturaltime(\n         (NOW - dt.timedelta(days=365 * 2 + 35), \"2 years ago\"),\n         (NOW + dt.timedelta(seconds=1), \"a second from now\"),\n         (NOW + dt.timedelta(seconds=30), \"30 seconds from now\"),\n-        (NOW + dt.timedelta(minutes=1, seconds=30), \"a minute from now\"),\n+        (NOW + dt.timedelta(minutes=1, seconds=29), \"a minute from now\"),\n+        (NOW + dt.timedelta(minutes=1, seconds=30), \"2 minutes from now\"),\n         (NOW + dt.timedelta(minutes=2), \"2 minutes from now\"),\n-        (NOW + dt.timedelta(hours=1, minutes=30, seconds=30), \"an hour from now\"),\n-        (NOW + dt.timedelta(hours=23, minutes=50, seconds=50), \"23 hours from now\"),\n+        (NOW + dt.timedelta(hours=1, minutes=29, seconds=30), \"an hour from now\"),\n+        (NOW + dt.timedelta(hours=1, minutes=30, seconds=30), \"2 hours from now\"),\n+        (NOW + dt.timedelta(hours=23, minutes=29, seconds=50), \"23 hours from now\"),\n+        (NOW + dt.timedelta(hours=23, minutes=50, seconds=50), \"a day from now\"),\n         (NOW + dt.timedelta(days=1), \"a day from now\"),\n         (NOW + dt.timedelta(days=500), \"1 year, 135 days from now\"),\n         (NOW + dt.timedelta(days=365 * 2 + 35), \"2 years from now\"),\n@@ -419,19 +442,25 @@ def test_naturaltime_minimum_unit_explicit(\n         (NOW_UTC, \"now\"),\n         (NOW_UTC - dt.timedelta(seconds=1), \"a second ago\"),\n         (NOW_UTC - dt.timedelta(seconds=30), \"30 seconds ago\"),\n-        (NOW_UTC - dt.timedelta(minutes=1, seconds=30), \"a minute ago\"),\n+        (NOW_UTC - dt.timedelta(minutes=1, seconds=29), \"a minute ago\"),\n+        (NOW_UTC - dt.timedelta(minutes=1, seconds=30), \"2 minutes ago\"),\n         (NOW_UTC - dt.timedelta(minutes=2), \"2 minutes ago\"),\n-        (NOW_UTC - dt.timedelta(hours=1, minutes=30, seconds=30), \"an hour ago\"),\n-        (NOW_UTC - dt.timedelta(hours=23, minutes=50, seconds=50), \"23 hours ago\"),\n+        (NOW_UTC - dt.timedelta(hours=1, minutes=29, seconds=30), \"an hour ago\"),\n+        (NOW_UTC - dt.timedelta(hours=1, minutes=30, seconds=30), \"2 hours ago\"),\n+        (NOW_UTC - dt.timedelta(hours=23, minutes=29, seconds=50), \"23 hours ago\"),\n+        (NOW_UTC - dt.timedelta(hours=23, minutes=50, seconds=50), \"a day ago\"),\n         (NOW_UTC - dt.timedelta(days=1), \"a day ago\"),\n         (NOW_UTC - dt.timedelta(days=500), \"1 year, 4 months ago\"),\n         (NOW_UTC - dt.timedelta(days=365 * 2 + 35), \"2 years ago\"),\n         (NOW_UTC + dt.timedelta(seconds=1), \"a second from now\"),\n         (NOW_UTC + dt.timedelta(seconds=30), \"30 seconds from now\"),\n-        (NOW_UTC + dt.timedelta(minutes=1, seconds=30), \"a minute from now\"),\n+        (NOW_UTC + dt.timedelta(minutes=1, seconds=29), \"a minute from now\"),\n+        (NOW_UTC + dt.timedelta(minutes=1, seconds=30), \"2 minutes from now\"),\n         (NOW_UTC + dt.timedelta(minutes=2), \"2 minutes from now\"),\n-        (NOW_UTC + dt.timedelta(hours=1, minutes=30, seconds=30), \"an hour from now\"),\n-        (NOW_UTC + dt.timedelta(hours=23, minutes=50, seconds=50), \"23 hours from now\"),\n+        (NOW_UTC + dt.timedelta(hours=1, minutes=29, seconds=30), \"an hour from now\"),\n+        (NOW_UTC + dt.timedelta(hours=1, minutes=30, seconds=30), \"2 hours from now\"),\n+        (NOW_UTC + dt.timedelta(hours=23, minutes=29, seconds=50), \"23 hours from now\"),\n+        (NOW_UTC + dt.timedelta(hours=23, minutes=50, seconds=50), \"a day from now\"),\n         (NOW_UTC + dt.timedelta(days=1), \"a day from now\"),\n         (NOW_UTC + dt.timedelta(days=500), \"1 year, 4 months from now\"),\n         (NOW_UTC + dt.timedelta(days=365 * 2 + 35), \"2 years from now\"),\n@@ -453,19 +482,25 @@ def test_naturaltime_timezone(test_input: dt.datetime, expected: str) -> None:\n         (NOW_UTC, \"now\"),\n         (NOW_UTC - dt.timedelta(seconds=1), \"a second ago\"),\n         (NOW_UTC - dt.timedelta(seconds=30), \"30 seconds ago\"),\n-        (NOW_UTC - dt.timedelta(minutes=1, seconds=30), \"a minute ago\"),\n+        (NOW_UTC - dt.timedelta(minutes=1, seconds=29), \"a minute ago\"),\n+        (NOW_UTC - dt.timedelta(minutes=1, seconds=30), \"2 minutes ago\"),\n         (NOW_UTC - dt.timedelta(minutes=2), \"2 minutes ago\"),\n-        (NOW_UTC - dt.timedelta(hours=1, minutes=30, seconds=30), \"an hour ago\"),\n-        (NOW_UTC - dt.timedelta(hours=23, minutes=50, seconds=50), \"23 hours ago\"),\n+        (NOW_UTC - dt.timedelta(hours=1, minutes=29, seconds=30), \"an hour ago\"),\n+        (NOW_UTC - dt.timedelta(hours=1, minutes=30, seconds=30), \"2 hours ago\"),\n+        (NOW_UTC - dt.timedelta(hours=23, minutes=29, seconds=50), \"23 hours ago\"),\n+        (NOW_UTC - dt.timedelta(hours=23, minutes=50, seconds=50), \"a day ago\"),\n         (NOW_UTC - dt.timedelta(days=1), \"a day ago\"),\n         (NOW_UTC - dt.timedelta(days=500), \"1 year, 4 months ago\"),\n         (NOW_UTC - dt.timedelta(days=365 * 2 + 35), \"2 years ago\"),\n         (NOW_UTC + dt.timedelta(seconds=1), \"a second from now\"),\n         (NOW_UTC + dt.timedelta(seconds=30), \"30 seconds from now\"),\n-        (NOW_UTC + dt.timedelta(minutes=1, seconds=30), \"a minute from now\"),\n+        (NOW_UTC + dt.timedelta(minutes=1, seconds=29), \"a minute from now\"),\n+        (NOW_UTC + dt.timedelta(minutes=1, seconds=30), \"2 minutes from now\"),\n         (NOW_UTC + dt.timedelta(minutes=2), \"2 minutes from now\"),\n-        (NOW_UTC + dt.timedelta(hours=1, minutes=30, seconds=30), \"an hour from now\"),\n-        (NOW_UTC + dt.timedelta(hours=23, minutes=50, seconds=50), \"23 hours from now\"),\n+        (NOW_UTC + dt.timedelta(hours=1, minutes=29, seconds=30), \"an hour from now\"),\n+        (NOW_UTC + dt.timedelta(hours=1, minutes=30, seconds=30), \"2 hours from now\"),\n+        (NOW_UTC + dt.timedelta(hours=23, minutes=29, seconds=50), \"23 hours from now\"),\n+        (NOW_UTC + dt.timedelta(hours=23, minutes=50, seconds=50), \"a day from now\"),\n         (NOW_UTC + dt.timedelta(days=1), \"a day from now\"),\n         (NOW_UTC + dt.timedelta(days=500), \"1 year, 4 months from now\"),\n         (NOW_UTC + dt.timedelta(days=365 * 2 + 35), \"2 years from now\"),\n",
+  "src_files": [
+    "src/humanize/time.py"
+  ],
+  "test_files": [
+    "tests/test_time.py"
+  ],
+  "selector": [
+    "tests/test_time.py::test_naturaldelta",
+    "tests/test_time.py::test_naturaltime",
+    "tests/test_time.py::test_naturaltime_nomonths",
+    "tests/test_time.py::test_naturaltime_timezone",
+    "tests/test_time.py::test_naturaltime_timezone_when"
+  ],
+  "fail_to_pass": [
+    "tests.test_time::test_naturaldelta[test_input10-an hour]",
+    "tests.test_time::test_naturaldelta[test_input12-2 hours]",
+    "tests.test_time::test_naturaldelta[test_input14-4 hours]",
+    "tests.test_time::test_naturaldelta[test_input15-a day]",
+    "tests.test_time::test_naturaldelta[test_input21-a year]",
+    "tests.test_time::test_naturaldelta[test_input22-2 years]",
+    "tests.test_time::test_naturaldelta[test_input6-2 minutes]",
+    "tests.test_time::test_naturaldelta[test_input7-2 minutes]",
+    "tests.test_time::test_naturaltime[test_input16-2 minutes from now]",
+    "tests.test_time::test_naturaltime[test_input19-2 hours from now]",
+    "tests.test_time::test_naturaltime[test_input21-a day from now]",
+    "tests.test_time::test_naturaltime[test_input4-2 minutes ago]",
+    "tests.test_time::test_naturaltime[test_input7-2 hours ago]",
+    "tests.test_time::test_naturaltime[test_input9-a day ago]",
+    "tests.test_time::test_naturaltime_nomonths[test_input17-2 minutes from now]",
+    "tests.test_time::test_naturaltime_nomonths[test_input20-2 hours from now]",
+    "tests.test_time::test_naturaltime_nomonths[test_input22-a day from now]",
+    "tests.test_time::test_naturaltime_nomonths[test_input4-2 minutes ago]",
+    "tests.test_time::test_naturaltime_nomonths[test_input7-2 hours ago]",
+    "tests.test_time::test_naturaltime_nomonths[test_input8-a day ago]",
+    "tests.test_time::test_naturaltime_timezone[test_input16-2 minutes from now]",
+    "tests.test_time::test_naturaltime_timezone[test_input19-2 hours from now]",
+    "tests.test_time::test_naturaltime_timezone[test_input21-a day from now]",
+    "tests.test_time::test_naturaltime_timezone[test_input4-2 minutes ago]",
+    "tests.test_time::test_naturaltime_timezone[test_input7-2 hours ago]",
+    "tests.test_time::test_naturaltime_timezone[test_input9-a day ago]",
+    "tests.test_time::test_naturaltime_timezone_when[test_input16-2 minutes from now]",
+    "tests.test_time::test_naturaltime_timezone_when[test_input19-2 hours from now]",
+    "tests.test_time::test_naturaltime_timezone_when[test_input21-a day from now]",
+    "tests.test_time::test_naturaltime_timezone_when[test_input4-2 minutes ago]",
+    "tests.test_time::test_naturaltime_timezone_when[test_input7-2 hours ago]",
+    "tests.test_time::test_naturaltime_timezone_when[test_input9-a day ago]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input6-2 minutes]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute' == '2 minutes'\n  \n  - 2 minutes\n  ? ^       -\n  + a minute\n  ? ^",
+      "text": "tests/test_time.py:136: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert 'a minute' == '2 minutes'\nE     \nE     - 2 minutes\nE     ? ^       -\nE     + a minute\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input7-2 minutes]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute' == '2 minutes'\n  \n  - 2 minutes\n  ? ^       -\n  + a minute\n  ? ^",
+      "text": "tests/test_time.py:136: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert 'a minute' == '2 minutes'\nE     \nE     - 2 minutes\nE     ? ^       -\nE     + a minute\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input10-an hour]",
+      "kind": "failure",
+      "message": "AssertionError: assert '59 minutes' == 'an hour'\n  \n  - an hour\n  + 59 minutes",
+      "text": "tests/test_time.py:136: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert '59 minutes' == 'an hour'\nE     \nE     - an hour\nE     + 59 minutes"
+    },
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input12-2 hours]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'an hour' == '2 hours'\n  \n  - 2 hours\n  + an hour",
+      "text": "tests/test_time.py:136: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert 'an hour' == '2 hours'\nE     \nE     - 2 hours\nE     + an hour"
+    },
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input14-4 hours]",
+      "kind": "failure",
+      "message": "AssertionError: assert '3 hours' == '4 hours'\n  \n  - 4 hours\n  ? ^\n  + 3 hours\n  ? ^",
+      "text": "tests/test_time.py:136: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert '3 hours' == '4 hours'\nE     \nE     - 4 hours\nE     ? ^\nE     + 3 hours\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input15-a day]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours' == 'a day'\n  \n  - a day\n  + 23 hours",
+      "text": "tests/test_time.py:136: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert '23 hours' == 'a day'\nE     \nE     - a day\nE     + 23 hours"
+    },
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input21-a year]",
+      "kind": "failure",
+      "message": "AssertionError: assert '11 months' == 'a year'\n  \n  - a year\n  + 11 months",
+      "text": "tests/test_time.py:136: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert '11 months' == 'a year'\nE     \nE     - a year\nE     + 11 months"
+    },
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input22-2 years]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 year, 11 months' == '2 years'\n  \n  - 2 years\n  + 1 year, 11 months",
+      "text": "tests/test_time.py:136: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert '1 year, 11 months' == '2 years'\nE     \nE     - 2 years\nE     + 1 year, 11 months"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime[test_input4-2 minutes ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute ago' == '2 minutes ago'\n  \n  - 2 minutes ago\n  ? ^       -\n  + a minute ago\n  ? ^",
+      "text": "tests/test_time.py:186: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert 'a minute ago' == '2 minutes ago'\nE     \nE     - 2 minutes ago\nE     ? ^       -\nE     + a minute ago\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime[test_input7-2 hours ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'an hour ago' == '2 hours ago'\n  \n  - 2 hours ago\n  ? ^     -\n  + an hour ago\n  ? ^^",
+      "text": "tests/test_time.py:186: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert 'an hour ago' == '2 hours ago'\nE     \nE     - 2 hours ago\nE     ? ^     -\nE     + an hour ago\nE     ? ^^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime[test_input9-a day ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours ago' == 'a day ago'\n  \n  - a day ago\n  + 23 hours ago",
+      "text": "tests/test_time.py:186: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert '23 hours ago' == 'a day ago'\nE     \nE     - a day ago\nE     + 23 hours ago"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime[test_input16-2 minutes from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute from now' == '2 minutes from now'\n  \n  - 2 minutes from now\n  ? ^       -\n  + a minute from now\n  ? ^",
+      "text": "tests/test_time.py:186: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert 'a minute from now' == '2 minutes from now'\nE     \nE     - 2 minutes from now\nE     ? ^       -\nE     + a minute from now\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime[test_input19-2 hours from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'an hour from now' == '2 hours from now'\n  \n  - 2 hours from now\n  ? ^     -\n  + an hour from now\n  ? ^^",
+      "text": "tests/test_time.py:186: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert 'an hour from now' == '2 hours from now'\nE     \nE     - 2 hours from now\nE     ? ^     -\nE     + an hour from now\nE     ? ^^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime[test_input21-a day from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours from now' == 'a day from now'\n  \n  - a day from now\n  + 23 hours from now",
+      "text": "tests/test_time.py:186: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert '23 hours from now' == 'a day from now'\nE     \nE     - a day from now\nE     + 23 hours from now"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_nomonths[test_input4-2 minutes ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute ago' == '2 minutes ago'\n  \n  - 2 minutes ago\n  ? ^       -\n  + a minute ago\n  ? ^",
+      "text": "tests/test_time.py:234: in test_naturaltime_nomonths\n    assert humanize.naturaltime(test_input, months=False) == expected\nE   AssertionError: assert 'a minute ago' == '2 minutes ago'\nE     \nE     - 2 minutes ago\nE     ? ^       -\nE     + a minute ago\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_nomonths[test_input7-2 hours ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'an hour ago' == '2 hours ago'\n  \n  - 2 hours ago\n  ? ^     -\n  + an hour ago\n  ? ^^",
+      "text": "tests/test_time.py:234: in test_naturaltime_nomonths\n    assert humanize.naturaltime(test_input, months=False) == expected\nE   AssertionError: assert 'an hour ago' == '2 hours ago'\nE     \nE     - 2 hours ago\nE     ? ^     -\nE     + an hour ago\nE     ? ^^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_nomonths[test_input8-a day ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours ago' == 'a day ago'\n  \n  - a day ago\n  + 23 hours ago",
+      "text": "tests/test_time.py:234: in test_naturaltime_nomonths\n    assert humanize.naturaltime(test_input, months=False) == expected\nE   AssertionError: assert '23 hours ago' == 'a day ago'\nE     \nE     - a day ago\nE     + 23 hours ago"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_nomonths[test_input17-2 minutes from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute from now' == '2 minutes from now'\n  \n  - 2 minutes from now\n  ? ^       -\n  + a minute from now\n  ? ^",
+      "text": "tests/test_time.py:234: in test_naturaltime_nomonths\n    assert humanize.naturaltime(test_input, months=False) == expected\nE   AssertionError: assert 'a minute from now' == '2 minutes from now'\nE     \nE     - 2 minutes from now\nE     ? ^       -\nE     + a minute from now\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_nomonths[test_input20-2 hours from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'an hour from now' == '2 hours from now'\n  \n  - 2 hours from now\n  ? ^     -\n  + an hour from now\n  ? ^^",
+      "text": "tests/test_time.py:234: in test_naturaltime_nomonths\n    assert humanize.naturaltime(test_input, months=False) == expected\nE   AssertionError: assert 'an hour from now' == '2 hours from now'\nE     \nE     - 2 hours from now\nE     ? ^     -\nE     + an hour from now\nE     ? ^^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_nomonths[test_input22-a day from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours from now' == 'a day from now'\n  \n  - a day from now\n  + 23 hours from now",
+      "text": "tests/test_time.py:234: in test_naturaltime_nomonths\n    assert humanize.naturaltime(test_input, months=False) == expected\nE   AssertionError: assert '23 hours from now' == 'a day from now'\nE     \nE     - a day from now\nE     + 23 hours from now"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone[test_input4-2 minutes ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute ago' == '2 minutes ago'\n  \n  - 2 minutes ago\n  ? ^       -\n  + a minute ago\n  ? ^",
+      "text": "tests/test_time.py:475: in test_naturaltime_timezone\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert 'a minute ago' == '2 minutes ago'\nE     \nE     - 2 minutes ago\nE     ? ^       -\nE     + a minute ago\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone[test_input7-2 hours ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'an hour ago' == '2 hours ago'\n  \n  - 2 hours ago\n  ? ^     -\n  + an hour ago\n  ? ^^",
+      "text": "tests/test_time.py:475: in test_naturaltime_timezone\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert 'an hour ago' == '2 hours ago'\nE     \nE     - 2 hours ago\nE     ? ^     -\nE     + an hour ago\nE     ? ^^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone[test_input9-a day ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours ago' == 'a day ago'\n  \n  - a day ago\n  + 23 hours ago",
+      "text": "tests/test_time.py:475: in test_naturaltime_timezone\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert '23 hours ago' == 'a day ago'\nE     \nE     - a day ago\nE     + 23 hours ago"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone[test_input16-2 minutes from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute from now' == '2 minutes from now'\n  \n  - 2 minutes from now\n  ? ^       -\n  + a minute from now\n  ? ^",
+      "text": "tests/test_time.py:475: in test_naturaltime_timezone\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert 'a minute from now' == '2 minutes from now'\nE     \nE     - 2 minutes from now\nE     ? ^       -\nE     + a minute from now\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone[test_input19-2 hours from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'an hour from now' == '2 hours from now'\n  \n  - 2 hours from now\n  ? ^     -\n  + an hour from now\n  ? ^^",
+      "text": "tests/test_time.py:475: in test_naturaltime_timezone\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert 'an hour from now' == '2 hours from now'\nE     \nE     - 2 hours from now\nE     ? ^     -\nE     + an hour from now\nE     ? ^^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone[test_input21-a day from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours from now' == 'a day from now'\n  \n  - a day from now\n  + 23 hours from now",
+      "text": "tests/test_time.py:475: in test_naturaltime_timezone\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert '23 hours from now' == 'a day from now'\nE     \nE     - a day from now\nE     + 23 hours from now"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone_when[test_input4-2 minutes ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute ago' == '2 minutes ago'\n  \n  - 2 minutes ago\n  ? ^       -\n  + a minute ago\n  ? ^",
+      "text": "tests/test_time.py:515: in test_naturaltime_timezone_when\n    assert humanize.naturaltime(test_input, when=NOW_UTC) == expected\nE   AssertionError: assert 'a minute ago' == '2 minutes ago'\nE     \nE     - 2 minutes ago\nE     ? ^       -\nE     + a minute ago\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone_when[test_input7-2 hours ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'an hour ago' == '2 hours ago'\n  \n  - 2 hours ago\n  ? ^     -\n  + an hour ago\n  ? ^^",
+      "text": "tests/test_time.py:515: in test_naturaltime_timezone_when\n    assert humanize.naturaltime(test_input, when=NOW_UTC) == expected\nE   AssertionError: assert 'an hour ago' == '2 hours ago'\nE     \nE     - 2 hours ago\nE     ? ^     -\nE     + an hour ago\nE     ? ^^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone_when[test_input9-a day ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours ago' == 'a day ago'\n  \n  - a day ago\n  + 23 hours ago",
+      "text": "tests/test_time.py:515: in test_naturaltime_timezone_when\n    assert humanize.naturaltime(test_input, when=NOW_UTC) == expected\nE   AssertionError: assert '23 hours ago' == 'a day ago'\nE     \nE     - a day ago\nE     + 23 hours ago"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone_when[test_input16-2 minutes from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'a minute from now' == '2 minutes from now'\n  \n  - 2 minutes from now\n  ? ^       -\n  + a minute from now\n  ? ^",
+      "text": "tests/test_time.py:515: in test_naturaltime_timezone_when\n    assert humanize.naturaltime(test_input, when=NOW_UTC) == expected\nE   AssertionError: assert 'a minute from now' == '2 minutes from now'\nE     \nE     - 2 minutes from now\nE     ? ^       -\nE     + a minute from now\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone_when[test_input19-2 hours from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert 'an hour from now' == '2 hours from now'\n  \n  - 2 hours from now\n  ? ^     -\n  + an hour from now\n  ? ^^",
+      "text": "tests/test_time.py:515: in test_naturaltime_timezone_when\n    assert humanize.naturaltime(test_input, when=NOW_UTC) == expected\nE   AssertionError: assert 'an hour from now' == '2 hours from now'\nE     \nE     - 2 hours from now\nE     ? ^     -\nE     + an hour from now\nE     ? ^^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_timezone_when[test_input21-a day from now]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours from now' == 'a day from now'\n  \n  - a day from now\n  + 23 hours from now",
+      "text": "tests/test_time.py:515: in test_naturaltime_timezone_when\n    assert humanize.naturaltime(test_input, when=NOW_UTC) == expected\nE   AssertionError: assert '23 hours from now' == 'a day from now'\nE     \nE     - a day from now\nE     + 23 hours from now"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "naturaldelta used to always round down. We want instead to round to the\nnearest unit that makes sense.\n\nfix #174",
+  "notes": ""
+}

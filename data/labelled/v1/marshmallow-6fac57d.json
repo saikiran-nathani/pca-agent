@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-6fac57d",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "6fac57d41cc86fd960cbd92daca9c32181a21aed",
+  "parent": "feffc2e805a448b5729d4c82f412ecab365da277",
+  "title": "Allow passing a default to Context.get",
+  "src_patch": "diff --git a/src/marshmallow/context.py b/src/marshmallow/context.py\nindex a21a027c..45c03e49 100644\n--- a/src/marshmallow/context.py\n+++ b/src/marshmallow/context.py\n@@ -17,5 +17,7 @@ class Context(contextlib.AbstractContextManager):\n         self._current_context.reset(self.token)\n \n     @classmethod\n-    def get(cls):\n+    def get(cls, default=...):\n+        if default is not ...:\n+            return cls._current_context.get(default)\n         return cls._current_context.get()\n",
+  "test_patch": "diff --git a/tests/test_schema.py b/tests/test_schema.py\nindex d97cfa83..d6241c72 100644\n--- a/tests/test_schema.py\n+++ b/tests/test_schema.py\n@@ -2167,21 +2167,13 @@ class TestContext:\n     def test_context_load_dump(self):\n         class ContextField(fields.Integer):\n             def _serialize(self, value, attr, obj, **kwargs):\n-                try:\n-                    context = Context.get()\n-                except LookupError:\n-                    pass\n-                else:\n+                if (context := Context.get(None)) is not None:\n                     value *= context.get(\"factor\", 1)\n                 return super()._serialize(value, attr, obj, **kwargs)\n \n             def _deserialize(self, value, attr, data, **kwargs):\n                 val = super()._deserialize(value, attr, data, **kwargs)\n-                try:\n-                    context = Context.get()\n-                except LookupError:\n-                    pass\n-                else:\n+                if (context := Context.get(None)) is not None:\n                     val *= context.get(\"factor\", 1)\n                 return val\n \n",
+  "src_files": [
+    "src/marshmallow/context.py"
+  ],
+  "test_files": [
+    "tests/test_schema.py"
+  ],
+  "selector": [
+    "tests/test_schema.py::TestContext::test_context_load_dump"
+  ],
+  "fail_to_pass": [
+    "tests.test_schema.TestContext::test_context_load_dump"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_schema.TestContext::test_context_load_dump",
+      "kind": "failure",
+      "message": "TypeError: Context.get() takes 1 positional argument but 2 were given",
+      "text": "tests/test_schema.py:2185: in test_context_load_dump\n    assert ctx_schema.load({\"ctx_fld\": 1}) == {\"ctx_fld\": 1}\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/schema.py:696: in load\n    return self._do_load(\nsrc/marshmallow/schema.py:835: in _do_load\n    result = self._deserialize(\nsrc/marshmallow/schema.py:638: in _deserialize\n    value = self._call_and_store(\nsrc/marshmallow/schema.py:471: in _call_and_store\n    value = getter_func(data)\n            ^^^^^^^^^^^^^^^^^\nsrc/marshmallow/schema.py:631: in getter\n    return field_obj.deserialize(\nsrc/marshmallow/fields.py:334: in deserialize\n    output = self._deserialize(value, attr, data, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_schema.py:2176: in _deserialize\n    if (context := Context.get(None)) is not None:\n                   ^^^^^^^^^^^^^^^^^\nE   TypeError: Context.get() takes 1 positional argument but 2 were given"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

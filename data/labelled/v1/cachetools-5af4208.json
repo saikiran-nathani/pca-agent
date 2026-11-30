@@ -1,0 +1,45 @@
+{
+  "id": "cachetools-5af4208",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "5af4208d6c182176b7d620ec04632664ec6e30a2",
+  "parent": "498bd83c1938d9dd5d9aaf4dab3043fb15fb1e42",
+  "title": "Fix #481: Fix deep-copying timed caches whose timer defines __deepcopy__.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 4d6aedc..9ac7f19 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -462,6 +462,12 @@ class _TimedCache(Cache):\n         def __copy__(self):\n             return _TimedCache._Timer(self.__timer)\n \n+        def __deepcopy__(self, memo):\n+            # otherwise __getattr__ forwards to the timer's own __deepcopy__\n+            import copy\n+\n+            return _TimedCache._Timer(copy.deepcopy(self.__timer, memo))\n+\n         def __reduce__(self):\n             return _TimedCache._Timer, (self.__timer,)\n \n",
+  "test_patch": "diff --git a/tests/test_tlru.py b/tests/test_tlru.py\nindex 5869a52..a3365b7 100644\n--- a/tests/test_tlru.py\n+++ b/tests/test_tlru.py\n@@ -447,3 +447,24 @@ class TLRUCacheTest(unittest.TestCase, CacheTestMixin):\n         source.timer.tick()\n         self.assertEqual([], list(source))\n         self.assertEqual([4], list(cache))\n+\n+    def test_tlru_deepcopy_timer(self):\n+        import copy\n+\n+        class DeepCopyTimer(Timer):\n+            def __deepcopy__(self, memo):\n+                return copy.copy(self)\n+\n+        source = TLRUCache[int, int, int](\n+            maxsize=2, ttu=lambda _, v, t: t + v, timer=DeepCopyTimer()\n+        )\n+        source[1] = 1\n+\n+        # a timer may define __deepcopy__ itself\n+        cache = copy.deepcopy(source)\n+        self.assertEqual([1], list(cache))\n+\n+        # the copy has a timer of its own\n+        cache.timer.tick()\n+        self.assertEqual([], list(cache))\n+        self.assertEqual([1], list(source))\ndiff --git a/tests/test_ttl.py b/tests/test_ttl.py\nindex 7479ac0..3e8afbe 100644\n--- a/tests/test_ttl.py\n+++ b/tests/test_ttl.py\n@@ -317,3 +317,22 @@ class TTLCacheTest(unittest.TestCase, CacheTestMixin):\n         # items expire in the copy as in its source\n         self.assertEqual([3, 4], list(cache))\n         self.assertEqual([3], list(source))\n+\n+    def test_ttl_deepcopy_timer(self):\n+        import copy\n+\n+        class DeepCopyTimer(Timer):\n+            def __deepcopy__(self, memo):\n+                return copy.copy(self)\n+\n+        source = TTLCache[int, int, int](maxsize=2, ttl=1, timer=DeepCopyTimer())\n+        source[1] = 1\n+\n+        # a timer may define __deepcopy__ itself\n+        cache = copy.deepcopy(source)\n+        self.assertEqual([1], list(cache))\n+\n+        # the copy has a timer of its own\n+        cache.timer.tick()\n+        self.assertEqual([], list(cache))\n+        self.assertEqual([1], list(source))\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_tlru.py",
+    "tests/test_ttl.py"
+  ],
+  "selector": [
+    "tests/test_tlru.py::TLRUCacheTest::test_tlru_deepcopy_timer",
+    "tests/test_ttl.py::TTLCacheTest::test_ttl_deepcopy_timer"
+  ],
+  "fail_to_pass": [
+    "tests.test_tlru.TLRUCacheTest::test_tlru_deepcopy_timer",
+    "tests.test_ttl.TTLCacheTest::test_ttl_deepcopy_timer"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_tlru.TLRUCacheTest::test_tlru_deepcopy_timer",
+      "kind": "failure",
+      "message": "TypeError: 'DeepCopyTimer' object does not support the context manager protocol",
+      "text": "tests/test_tlru.py:465: in test_tlru_deepcopy_timer\n    self.assertEqual([1], list(cache))\n                          ^^^^^^^^^^^\nsrc/cachetools/__init__.py:755: in __iter__\n    with self.timer as time:\n         ^^^^^^^^^^\nE   TypeError: 'DeepCopyTimer' object does not support the context manager protocol"
+    },
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_ttl_deepcopy_timer",
+      "kind": "failure",
+      "message": "TypeError: 'DeepCopyTimer' object does not support the context manager protocol",
+      "text": "tests/test_ttl.py:333: in test_ttl_deepcopy_timer\n    self.assertEqual([1], list(cache))\n                          ^^^^^^^^^^^\nsrc/cachetools/__init__.py:601: in __iter__\n    with self.timer as time:\n         ^^^^^^^^^^\nE   TypeError: 'DeepCopyTimer' object does not support the context manager protocol"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>",
+  "notes": ""
+}

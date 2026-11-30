@@ -1,0 +1,93 @@
+{
+  "id": "cachetools-6ddbca1",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "6ddbca188419c26e6d938b0da4685d23bbe956e6",
+  "parent": "eb672f89970ef0cb0f0ff60c10250e0eaf82bf9f",
+  "title": "Add cache_clear() function to decorators.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 2c0798e..9baf0c8 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -627,6 +627,9 @@ def cached(cache, key=keys.hashkey, lock=None):\n             def wrapper(*args, **kwargs):\n                 return func(*args, **kwargs)\n \n+            def clear():\n+                pass\n+\n         elif lock is None:\n \n             def wrapper(*args, **kwargs):\n@@ -642,6 +645,9 @@ def cached(cache, key=keys.hashkey, lock=None):\n                     pass  # value too large\n                 return v\n \n+            def clear():\n+                cache.clear()\n+\n         else:\n \n             def wrapper(*args, **kwargs):\n@@ -659,9 +665,14 @@ def cached(cache, key=keys.hashkey, lock=None):\n                 except ValueError:\n                     return v  # value too large\n \n+            def clear():\n+                with lock:\n+                    cache.clear()\n+\n         wrapper.cache = cache\n         wrapper.cache_key = key\n         wrapper.cache_lock = lock\n+        wrapper.cache_clear = clear\n \n         return functools.update_wrapper(wrapper, func)\n \n@@ -693,6 +704,11 @@ def cachedmethod(cache, key=keys.methodkey, lock=None):\n                     pass  # value too large\n                 return v\n \n+            def clear(self):\n+                c = cache(self)\n+                if c is not None:\n+                    c.clear()\n+\n         else:\n \n             def wrapper(self, *args, **kwargs):\n@@ -713,9 +729,16 @@ def cachedmethod(cache, key=keys.methodkey, lock=None):\n                 except ValueError:\n                     return v  # value too large\n \n+            def clear(self):\n+                c = cache(self)\n+                if c is not None:\n+                    with lock(self):\n+                        c.clear()\n+\n         wrapper.cache = cache\n         wrapper.cache_key = key\n         wrapper.cache_lock = lock\n+        wrapper.cache_clear = clear\n \n         return functools.update_wrapper(wrapper, method)\n \n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex 046cd2c..4841c6b 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -1,10 +1,20 @@\n-import contextlib\n import unittest\n \n import cachetools\n import cachetools.keys\n \n \n+class CountedLock:\n+    def __init__(self):\n+        self.count = 0\n+\n+    def __enter__(self):\n+        self.count += 1\n+\n+    def __exit__(self, *exc):\n+        pass\n+\n+\n class DecoratorTestMixin:\n     def cache(self, minsize):\n         raise NotImplementedError\n@@ -73,26 +83,17 @@ class DecoratorTestMixin:\n         self.assertEqual(len(cache), 3)\n \n     def test_decorator_lock(self):\n-        class Lock:\n-\n-            count = 0\n-\n-            def __enter__(self):\n-                Lock.count += 1\n-\n-            def __exit__(self, *exc):\n-                pass\n-\n         cache = self.cache(2)\n-        wrapper = cachetools.cached(cache, lock=Lock())(self.func)\n+        lock = CountedLock()\n+        wrapper = cachetools.cached(cache, lock=lock)(self.func)\n \n         self.assertEqual(len(cache), 0)\n         self.assertEqual(wrapper(0), 0)\n-        self.assertEqual(Lock.count, 2)\n+        self.assertEqual(lock.count, 2)\n         self.assertEqual(wrapper(1), 1)\n-        self.assertEqual(Lock.count, 4)\n+        self.assertEqual(lock.count, 4)\n         self.assertEqual(wrapper(1), 1)\n-        self.assertEqual(Lock.count, 5)\n+        self.assertEqual(lock.count, 5)\n \n     def test_decorator_wrapped(self):\n         cache = self.cache(2)\n@@ -118,13 +119,37 @@ class DecoratorTestMixin:\n \n     def test_decorator_attributes_lock(self):\n         cache = self.cache(2)\n-        lock = contextlib.nullcontext()\n+        lock = CountedLock()\n         wrapper = cachetools.cached(cache, lock=lock)(self.func)\n \n         self.assertIs(wrapper.cache, cache)\n         self.assertIs(wrapper.cache_key, cachetools.keys.hashkey)\n         self.assertIs(wrapper.cache_lock, lock)\n \n+    def test_decorator_clear(self):\n+        cache = self.cache(2)\n+        wrapper = cachetools.cached(cache)(self.func)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(len(cache), 1)\n+        wrapper.cache_clear()\n+        self.assertEqual(len(cache), 0)\n+\n+    def test_decorator_clear_lock(self):\n+        cache = self.cache(2)\n+        lock = CountedLock()\n+        wrapper = cachetools.cached(cache, lock=lock)(self.func)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(len(cache), 1)\n+        self.assertEqual(lock.count, 2)\n+        wrapper.cache_clear()\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(lock.count, 3)\n+\n+    def test_decorator_clear_none(self):\n+        cache = None\n+        wrapper = cachetools.cached(cache)(self.func)\n+        wrapper.cache_clear()  # no-op\n+\n \n class CacheWrapperTest(unittest.TestCase, DecoratorTestMixin):\n     def cache(self, minsize):\n@@ -139,23 +164,14 @@ class CacheWrapperTest(unittest.TestCase, DecoratorTestMixin):\n         self.assertEqual(len(cache), 0)\n \n     def test_zero_size_cache_decorator_lock(self):\n-        class Lock:\n-\n-            count = 0\n-\n-            def __enter__(self):\n-                Lock.count += 1\n-\n-            def __exit__(self, *exc):\n-                pass\n-\n         cache = self.cache(0)\n-        wrapper = cachetools.cached(cache, lock=Lock())(self.func)\n+        lock = CountedLock()\n+        wrapper = cachetools.cached(cache, lock=lock)(self.func)\n \n         self.assertEqual(len(cache), 0)\n         self.assertEqual(wrapper(0), 0)\n         self.assertEqual(len(cache), 0)\n-        self.assertEqual(Lock.count, 2)\n+        self.assertEqual(lock.count, 2)\n \n \n class DictWrapperTest(unittest.TestCase, DecoratorTestMixin):\ndiff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 22f73fc..fcf9b33 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -213,3 +213,23 @@ class CachedMethodTest(unittest.TestCase):\n         self.assertIs(cached.get.cache(cached), cache)\n         self.assertIs(cached.get.cache_key, keys.methodkey)\n         self.assertIs(cached.get.cache_lock(cached), cached)\n+\n+    def test_clear(self):\n+        cache = {}\n+        cached = Cached(cache)\n+\n+        self.assertEqual(cached.get(0), 0)\n+        self.assertEqual(len(cache), 1)\n+        cached.get.cache_clear(cached)\n+        self.assertEqual(len(cache), 0)\n+\n+    def test_clear_locked(self):\n+        cache = {}\n+        cached = Locked(cache)\n+\n+        self.assertEqual(cached.get(0), 1)\n+        self.assertEqual(len(cache), 1)\n+        self.assertEqual(cached.count, 2)\n+        cached.get.cache_clear(cached)\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(cached.count, 3)\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py",
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_clear",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_clear_lock",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_clear_none",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_clear",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_clear_lock",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_clear_none",
+    "tests/test_cachedmethod.py::CachedMethodTest::test_clear",
+    "tests/test_cachedmethod.py::CachedMethodTest::test_clear_locked"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.CacheWrapperTest::test_decorator_clear",
+    "tests.test_cached.CacheWrapperTest::test_decorator_clear_lock",
+    "tests.test_cached.CacheWrapperTest::test_decorator_clear_none",
+    "tests.test_cached.DictWrapperTest::test_decorator_clear",
+    "tests.test_cached.DictWrapperTest::test_decorator_clear_lock",
+    "tests.test_cached.DictWrapperTest::test_decorator_clear_none",
+    "tests.test_cachedmethod.CachedMethodTest::test_clear",
+    "tests.test_cachedmethod.CachedMethodTest::test_clear_locked"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_clear",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?",
+      "text": "tests/test_cached.py:134: in test_decorator_clear\n    wrapper.cache_clear()\n    ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_clear_lock",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?",
+      "text": "tests/test_cached.py:144: in test_decorator_clear_lock\n    wrapper.cache_clear()\n    ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_clear_none",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?",
+      "text": "tests/test_cached.py:151: in test_decorator_clear_none\n    wrapper.cache_clear()  # no-op\n    ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_clear",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?",
+      "text": "tests/test_cached.py:134: in test_decorator_clear\n    wrapper.cache_clear()\n    ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_clear_lock",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?",
+      "text": "tests/test_cached.py:144: in test_decorator_clear_lock\n    wrapper.cache_clear()\n    ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_clear_none",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?",
+      "text": "tests/test_cached.py:151: in test_decorator_clear_none\n    wrapper.cache_clear()  # no-op\n    ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?"
+    },
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_clear",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?",
+      "text": "tests/test_cachedmethod.py:223: in test_clear\n    cached.get.cache_clear(cached)\n    ^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?"
+    },
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_clear_locked",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?",
+      "text": "tests/test_cachedmethod.py:233: in test_clear_locked\n    cached.get.cache_clear(cached)\n    ^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_clear'. Did you mean: 'cache_lock'?"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

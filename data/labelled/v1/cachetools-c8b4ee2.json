@@ -1,0 +1,45 @@
+{
+  "id": "cachetools-c8b4ee2",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "c8b4ee2f6ce9237e2c6e50ebf61e1f4b3bd88780",
+  "parent": "f80675486fa7abafb50816cbd80393b031976c96",
+  "title": "Make \"self\" positional-only in @cachedmethod decorators and keys.",
+  "src_patch": "diff --git a/src/cachetools/_cachedmethod.py b/src/cachetools/_cachedmethod.py\nindex 58f7a85..487efc8 100644\n--- a/src/cachetools/_cachedmethod.py\n+++ b/src/cachetools/_cachedmethod.py\n@@ -35,7 +35,7 @@ class _WrapperBase:\n         # wrappers\n         return (self.__descriptor.__get__, (self._obj,))\n \n-    def __call__(self, *args, **kwargs):\n+    def __call__(self, /, *args, **kwargs):\n         raise NotImplementedError()  # pragma: no cover\n \n     def cache_clear(self):\n@@ -72,7 +72,7 @@ def _condition_info(method, cache, key, lock, cond, info):\n                 self.__hits = self.__misses = 0\n                 self.__pending = set()\n \n-            def __call__(self, *args, **kwargs):\n+            def __call__(self, /, *args, **kwargs):\n                 cache = self.cache\n                 lock = self.cache_lock\n                 cond = self.cache_condition\n@@ -121,7 +121,7 @@ def _locked_info(method, cache, key, lock, info):\n                 super().__init__(obj, descriptor, method, cache, key, lock)\n                 self.__hits = self.__misses = 0\n \n-            def __call__(self, *args, **kwargs):\n+            def __call__(self, /, *args, **kwargs):\n                 cache = self.cache\n                 lock = self.cache_lock\n                 key = self.cache_key(*args, **kwargs)\n@@ -161,7 +161,7 @@ def _unlocked_info(method, cache, key, info):\n                 super().__init__(obj, descriptor, method, cache, key)\n                 self.__hits = self.__misses = 0\n \n-            def __call__(self, *args, **kwargs):\n+            def __call__(self, /, *args, **kwargs):\n                 cache = self.cache\n                 key = self.cache_key(*args, **kwargs)\n                 try:\n@@ -220,7 +220,7 @@ def _condition(method, cache, key, lock, cond):\n         with lock(self):\n             c.clear()\n \n-    def classmethod_wrapper(self, *args, **kwargs):\n+    def classmethod_wrapper(self, /, *args, **kwargs):\n         p = pending.setdefault(self, set())\n         return wrapper(self, p, *args, **kwargs)\n \n@@ -230,7 +230,7 @@ def _condition(method, cache, key, lock, cond):\n                 super().__init__(obj, descriptor, method, cache, key, lock, cond)\n                 self.__pending = set()\n \n-            def __call__(self, *args, **kwargs):\n+            def __call__(self, /, *args, **kwargs):\n                 return wrapper(self._obj, self.__pending, *args, **kwargs)\n \n             # objtype: backward-compatible @classmethod handling with Python < 3.13\n@@ -241,7 +241,7 @@ def _condition(method, cache, key, lock, cond):\n \n \n def _locked(method, cache, key, lock):\n-    def wrapper(self, *args, **kwargs):\n+    def wrapper(self, /, *args, **kwargs):\n         c = cache(self)\n         k = key(self, *args, **kwargs)\n         with lock(self):\n@@ -269,7 +269,7 @@ def _locked(method, cache, key, lock):\n             def __init__(self, obj, descriptor):\n                 super().__init__(obj, descriptor, method, cache, key, lock)\n \n-            def __call__(self, *args, **kwargs):\n+            def __call__(self, /, *args, **kwargs):\n                 return wrapper(self._obj, *args, **kwargs)\n \n             # objtype: backward-compatible @classmethod handling with Python < 3.13\n@@ -280,7 +280,7 @@ def _locked(method, cache, key, lock):\n \n \n def _unlocked(method, cache, key):\n-    def wrapper(self, *args, **kwargs):\n+    def wrapper(self, /, *args, **kwargs):\n         c = cache(self)\n         k = key(self, *args, **kwargs)\n         try:\n@@ -303,7 +303,7 @@ def _unlocked(method, cache, key):\n             def __init__(self, obj, descriptor):\n                 super().__init__(obj, descriptor, method, cache, key)\n \n-            def __call__(self, *args, **kwargs):\n+            def __call__(self, /, *args, **kwargs):\n                 return wrapper(self._obj, *args, **kwargs)\n \n             # objtype: backward-compatible @classmethod handling with Python < 3.13\ndiff --git a/src/cachetools/keys.py b/src/cachetools/keys.py\nindex 8234427..bdaff52 100644\n--- a/src/cachetools/keys.py\n+++ b/src/cachetools/keys.py\n@@ -54,7 +54,7 @@ def hashkey(*args, **kwargs):\n         return _HashedTuple(args)\n \n \n-def methodkey(self, *args, **kwargs):\n+def methodkey(self, /, *args, **kwargs):\n     \"\"\"Return a cache key for use with cached methods.\"\"\"\n     return hashkey(*args, **kwargs)\n \n@@ -72,6 +72,6 @@ def typedkey(*args, **kwargs):\n     return key\n \n \n-def typedmethodkey(self, *args, **kwargs):\n+def typedmethodkey(self, /, *args, **kwargs):\n     \"\"\"Return a typed cache key for use with cached methods.\"\"\"\n     return typedkey(*args, **kwargs)\n",
+  "test_patch": "diff --git a/tests/test_keys.py b/tests/test_keys.py\nindex 902a928..edd0f30 100644\n--- a/tests/test_keys.py\n+++ b/tests/test_keys.py\n@@ -38,6 +38,9 @@ class CacheKeysTest(unittest.TestCase):\n         # untyped keys compare equal\n         self.assertEqual(key(\"x\", 1, 2, 3), key(\"y\", 1.0, 2.0, 3.0))\n         self.assertEqual(hash(key(\"x\", 1, 2, 3)), hash(key(\"y\", 1.0, 2.0, 3.0)))\n+        # \"self\" is positional-only, so it may also be a keyword argument\n+        self.assertEqual(key(\"x\", self=1), key(\"y\", self=1))\n+        self.assertNotEqual(key(\"x\", self=1), key(\"x\"))\n \n     def test_typedkey(self, key=cachetools.keys.typedkey):\n         self.assertEqual(key(), key())\n@@ -75,6 +78,9 @@ class CacheKeysTest(unittest.TestCase):\n         self.assertNotEqual(key(\"x\", 1, 2, 3), key(\"x\", 1.0, 2.0, 3.0))\n         self.assertNotEqual(key(\"x\", 1, 2, 3, x=0), key(\"x\", 1, 2, 3, x=0.0))\n         self.assertNotEqual(key(\"x\", 1, 2, 3, x=0), key(\"x\", 1, 2, 3, x=False))\n+        # \"self\" is positional-only, so it may also be a keyword argument\n+        self.assertEqual(key(\"x\", self=1), key(\"y\", self=1))\n+        self.assertNotEqual(key(\"x\", self=1), key(\"x\", self=1.0))\n \n     def test_addkeys(self, key=cachetools.keys.hashkey):\n         self.assertIsInstance(key(), tuple)\n",
+  "src_files": [
+    "src/cachetools/_cachedmethod.py",
+    "src/cachetools/keys.py"
+  ],
+  "test_files": [
+    "tests/test_keys.py"
+  ],
+  "selector": [
+    "tests/test_keys.py::CacheKeysTest::test_methodkey",
+    "tests/test_keys.py::CacheKeysTest::test_typedmethodkey"
+  ],
+  "fail_to_pass": [
+    "tests.test_keys.CacheKeysTest::test_methodkey",
+    "tests.test_keys.CacheKeysTest::test_typedmethodkey"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_keys.CacheKeysTest::test_methodkey",
+      "kind": "failure",
+      "message": "TypeError: methodkey() got multiple values for argument 'self'",
+      "text": "tests/test_keys.py:42: in test_methodkey\n    self.assertEqual(key(\"x\", self=1), key(\"y\", self=1))\n                     ^^^^^^^^^^^^^^^^\nE   TypeError: methodkey() got multiple values for argument 'self'"
+    },
+    {
+      "test": "tests.test_keys.CacheKeysTest::test_typedmethodkey",
+      "kind": "failure",
+      "message": "TypeError: typedmethodkey() got multiple values for argument 'self'",
+      "text": "tests/test_keys.py:82: in test_typedmethodkey\n    self.assertEqual(key(\"x\", self=1), key(\"y\", self=1))\n                     ^^^^^^^^^^^^^^^^\nE   TypeError: typedmethodkey() got multiple values for argument 'self'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

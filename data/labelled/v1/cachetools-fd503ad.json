@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-fd503ad",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "fd503adb7d1da7aa600230ffd7340ae2f23b0cd2",
+  "parent": "77ae12cea3a4f883fd118274ac64a2c09046b568",
+  "title": "Reject None as the receiver of unbound @cachedmethod calls.",
+  "src_patch": "diff --git a/src/cachetools/_descriptor.py b/src/cachetools/_descriptor.py\nindex 5739b0c..dd17741 100644\n--- a/src/cachetools/_descriptor.py\n+++ b/src/cachetools/_descriptor.py\n@@ -144,6 +144,9 @@ class _Unbound:\n             obj, *args = args\n         else:\n             obj = self.__pop_receiver(kwargs)\n+        if obj is None:\n+            msg = \"Cannot call @cachedmethod through the class without an instance\"\n+            raise TypeError(msg)\n         return self.__descriptor.__get__(obj)(*args, **kwargs)\n \n     def __pop_receiver(self, kwargs):\n@@ -159,8 +162,4 @@ class _Unbound:\n             else:\n                 if param.kind is param.POSITIONAL_OR_KEYWORD:\n                     self.__receiver = param.name\n-        try:\n-            return kwargs.pop(self.__receiver)\n-        except KeyError:\n-            msg = \"Cannot call @cachedmethod through the class without an instance\"\n-            raise TypeError(msg) from None\n+        return kwargs.pop(self.__receiver, None)\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 57f5274..97615ce 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -1056,8 +1056,15 @@ class UnboundMethodTest(unittest.TestCase):\n         self.assertEqual(cached.count, 1)\n \n     def test_class_call_without_instance(self):\n+        cached = Cached(Cache(2))\n         with self.assertRaises(TypeError):\n             Cached.get()  # type: ignore\n+        with self.assertRaises(TypeError):\n+            Cached.get(None, cached, 1)  # type: ignore\n+        with self.assertRaises(TypeError):\n+            Cached.get(self=None, value=1)  # type: ignore\n+        self.assertEqual(cached.count, 0)\n+        self.assertFalse(cached.cache)\n \n     def test_class_call_keyword_receiver(self):\n         cached = Cached(Cache(2))\n",
+  "src_files": [
+    "src/cachetools/_descriptor.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::UnboundMethodTest::test_class_call_without_instance"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.UnboundMethodTest::test_class_call_without_instance"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.UnboundMethodTest::test_class_call_without_instance",
+      "kind": "failure",
+      "message": "AssertionError: TypeError not raised",
+      "text": "tests/test_cachedmethod.py:1062: in test_class_call_without_instance\n    with self.assertRaises(TypeError):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: TypeError not raised"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

@@ -1,0 +1,238 @@
+"""The results store — phase 3.5. One append-only file; every report regenerates from it.
+
+    record(kind, item, payload)   one JSON line: when, which PCA commit, which dataset, what was measured
+    load()                        every record
+    latest()                      the newest record per (kind, item, budget) -- what a report shows
+    cmd_report                    results/phase3-report.md, rebuilt from the store alone
+
+**Why a store and not a results table typed by hand:** from the first stored number, this
+repository holds measurements that cannot be re-derived without re-running the work. Every number
+in the report is traceable to a record, and every record says which commit of PCA produced it --
+including whether the tree was dirty, because a number from uncommitted code is a number nobody
+can reproduce.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import time
+from pathlib import Path
+
+from pca.eval.labelled import DATASET
+
+ROOT = Path(__file__).resolve().parents[3]
+STORE = ROOT / "results" / "store" / "records.jsonl"
+REPORT = ROOT / "results" / "phase3-report.md"
+
+
+def pca_commit() -> str:
+    try:
+        head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True,
+                              text=True, timeout=10).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=no"],
+                               capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return f"{head}{'-dirty' if dirty else ''}" if head else "unknown"
+
+
+_CODE: str | None = None
+
+
+def code_hash(fresh: bool = False) -> str:
+    """A fingerprint of the source that produced a number: every non-test .py file a run executes.
+    The git commit alone says `-dirty` for every uncommitted change, so two records from different
+    uncommitted code would look the same; with runs queued while development continues, that is
+    how a number gets attributed to the wrong code.
+
+    Taken ONCE per process, when this module is imported -- next to the moment the run's own code
+    was imported. Hashing at each record() read the files on disk at write time, so an edit made
+    while a 15-minute batch was running stamped the batch's later records with code it never ran."""
+    global _CODE
+    if _CODE is None or fresh:
+        _CODE = _hash_run_files()
+    return _CODE
+
+
+def _hash_run_files() -> str:
+    import hashlib
+    h = hashlib.sha256()
+    src = ROOT / "src" / "pca"
+    # The code a measured run executes. New packages (phase 4's index, gateway, check, intent, plan)
+    # join this list when the loop starts importing them -- until then, building them must not make
+    # two identical runs look different.
+    files = [f for d in RUN_PACKAGES for f in (src / d).rglob("*.py")] + [src / f for f in RUN_FILES]
+    for f in sorted(set(files)):
+        if "/tests/" in f.as_posix() or not f.exists():
+            continue
+        h.update(f.relative_to(ROOT).as_posix().encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()[:12]
+
+
+# The code a measured number depends on: what the run executes, and what scores it. Scorers joined on
+# 2026-11-29 -- before then a change to eval/recall.py's rule re-scored items under an unchanged
+# fingerprint. The phase 4 packages joined when `pca eval sites`/`candidates` started importing them.
+RUN_PACKAGES = ("agent", "context", "model", "sandbox", "plan", "index")
+RUN_FILES = ("cli.py", "eval/commands.py", "eval/labelled.py", "eval/recall.py", "eval/oracle.py",
+             "eval/sites.py", "eval/candidates.py")
+code_hash()  # at import: the code this process loaded, whatever happens on disk afterwards
+
+
+def record(kind: str, item: str, payload: dict, store: Path | None = None) -> dict:
+    store = store or STORE
+    from pca.agent.features import active
+    # The opt-in features that were on: a number is never attributed to the wrong code.
+    rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "commit": pca_commit(), "code": code_hash(),
+           "dataset": DATASET, "features": active(), "kind": kind, "item": item, **payload}
+    store.parent.mkdir(parents=True, exist_ok=True)
+    with open(store, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec) + "\n")
+    return rec
+
+
+def load(store: Path | None = None) -> list[dict]:
+    store = store or STORE
+    if not store.exists():
+        return []
+    return [json.loads(ln) for ln in store.read_text().splitlines() if ln.strip()]
+
+
+def latest(records: list[dict]) -> list[dict]:
+    """The newest record per measurement. A model run is also keyed by the code that produced it: those
+    runs cost minutes each and compare code versions (before and after a promotion, results/13), so a new
+    run never hides an older one. Cheap, re-runnable measurements show only their newest number."""
+    keep: dict[tuple, dict] = {}
+    for r in records:  # file order is time order
+        code = r.get("code", "?") if r["kind"] == "model" else None
+        keep[(r["kind"], r["item"], r.get("budget"), r.get("model"), ",".join(r.get("features", [])),
+              r.get("cap"), r.get("query"), code)] = r
+    return list(keep.values())
+
+
+def render(records: list[dict]) -> str:
+    now = latest(records)
+    lines = ["# Measurement report: phases 3 and 4", "",
+             f"Regenerated from `results/store/records.jsonl` ({len(records)} records). Do not edit by hand.", ""]
+    def feats(r) -> str:
+        return ",".join(r.get("features", []))
+
+    # Recall and oracle tables show the DEFAULT code (no opt-in features); feature runs are listed apart.
+    recall = [r for r in now if r["kind"] == "recall" and not feats(r)]
+    if recall:
+        lines += ["## Context recall at budget", "",
+                  "Share of items whose context shows every line the human fix changes, visible and editable.", "",
+                  "| Budget | Items | Full recall | Hunks covered | Mean context tokens |", "|---|---|---|---|---|"]
+        for b in sorted({r["budget"] for r in recall}):
+            at = [r for r in recall if r["budget"] == b]
+            lines.append(f"| {b} | {len(at)} | {sum(r['full'] for r in at)} | {sum(r['covered'] for r in at)}/"
+                         f"{sum(r['hunks'] for r in at)} | {round(sum(r['tokens'] for r in at) / len(at))} |")
+        top = max(r["budget"] for r in recall)
+        misses = [m for r in recall if r["budget"] == top for m in r["missed"]]
+        if misses:
+            lines += ["", f"Misses at {top} tokens, with the layer that lost them:", ""]
+            lines += [f"- `{r['item']}` {m}" for r in recall if r["budget"] == top for m in r["missed"]]
+        lines.append("")
+    oracle = [r for r in now if r["kind"] == "oracle" and not feats(r)]
+    if oracle:
+        lines += ["## The oracle, end to end", "",
+                  "A model that answers with the real fix whenever its context shows the lines the fix changes. "
+                  "Anything but `fixed` is an infrastructure fault.", "",
+                  "| Item | Status | Attempts | Layer | Detail |", "|---|---|---|---|---|"]
+        for r in sorted(oracle, key=lambda r: r["item"]):
+            lines.append(f"| `{r['item']}` | {r['status']} | {r['attempts']} | {r['layer']} | {r['detail'][:90]} |")
+        by_layer: dict[str, int] = {}
+        for r in oracle:
+            by_layer[r["layer"]] = by_layer.get(r["layer"], 0) + 1
+        lines += ["", "Where fixes are lost, by layer:", ""]
+        lines += [f"- **{k}**: {v}" for k, v in sorted(by_layer.items(), key=lambda kv: -kv[1])]
+        lines.append("")
+    model = [r for r in now if r["kind"] == "model"]
+    for r in model:
+        r["label"] = r["model"] + (f" + {feats(r)}" if feats(r) else "") + f" @{r.get('code', '?')[:6]}"
+    if model:
+        lines += ["## Real models, the real loop", "",
+                  "Each item: the loop with the model below, whole-suite check on. One run per item per model.", "",
+                  "| Model | Items | Fixed | Mean attempts | Mean seconds |", "|---|---|---|---|---|"]
+        for m in sorted({r["label"] for r in model}):
+            at = [r for r in model if r["label"] == m]
+            lines.append(f"| `{m}` | {len(at)} | **{sum(r['status'] == 'fixed' for r in at)}** | "
+                         f"{sum(r['attempts'] for r in at) / len(at):.1f} | {sum(r['seconds'] for r in at) / len(at):.0f} |")
+        labels = sorted({r["label"] for r in model})
+        lines += ["", "| Item | " + " | ".join(f"`{m}`" for m in labels) + " |", "|---|" + "---|" * len(labels)]
+        for it in sorted({r["item"] for r in model}):
+            cells = []
+            for m in labels:
+                hit = next((r for r in model if r["item"] == it and r["label"] == m), None)
+                cells.append("—" if hit is None else ("**fixed**" if hit["status"] == "fixed" else hit["status"]))
+            lines.append(f"| `{it}` | " + " | ".join(cells) + " |")
+        lines.append("")
+    lines += _phase4(now)
+    extra = sorted({feats(r) for r in now if r["kind"] in ("recall", "oracle") and feats(r)})
+    if extra:
+        lines += [f"Recall and oracle runs with opt-in features are in the store too ({'; '.join(extra)}); "
+                  "the tables above show the default code.", ""]
+    commits = sorted({r["commit"] for r in now})
+    lines += [f"PCA commit(s) behind these numbers: {', '.join(f'`{c}`' for c in commits)}."]
+    if any(c.endswith("-dirty") for c in commits):
+        lines.append("A `-dirty` commit means uncommitted code produced the number; re-run after committing.")
+    return "\n".join(lines) + "\n"
+
+
+def _phase4(now: list[dict]) -> list[str]:
+    """Phase 4's measurements: the gate's floor, site and candidate recall, and the plan runner."""
+    out: list[str] = []
+    floor = [r for r in now if r["kind"] == "floor"]
+    if floor:
+        f = max(floor, key=lambda r: r["ts"])
+        cr = f["context_recall"]
+        out += ["## The phase 4 floor", "",
+                f"Written {f['ts']} (code `{f.get('code', '?')}`), before the project index joined the loop. "
+                "The gate: context recall and site recall above it.", "",
+                "| Budget | Context recall |", "|---|---|"]
+        out += [f"| {b} | {v[0]}/{v[1]} |" for b, v in sorted(cr.items(), key=lambda kv: int(kv[0]))]
+        out += ["", f"Site recall: {f['site_recall']} ({f.get('note', '')})", ""]
+    sites = [r for r in now if r["kind"] == "sites"]
+    if sites:
+        out += ["## Site recall: the plan's nodes against the real fix's edit sites", "",
+                "| Node cap | Items | Sites covered | Items complete | Mean nodes |", "|---|---|---|---|---|"]
+        for cap in sorted({r["cap"] for r in sites}):
+            at = [r for r in sites if r["cap"] == cap]
+            out.append(f"| {cap} | {len(at)} | {sum(r['matched'] for r in at)}/{sum(r['sites'] for r in at)} | "
+                       f"{sum(r['matched'] == r['sites'] for r in at)} | {sum(r['nodes'] for r in at) / len(at):.1f} |")
+        top = max(r["cap"] for r in sites)
+        out += ["", f"Missed at a cap of {top}:", ""]
+        out += [f"- `{r['item']}` {m}" for r in sites if r["cap"] == top for m in r["missed"]] or ["- none"]
+        out.append("")
+    cands = [r for r in now if r["kind"] == "candidates"]
+    if cands:
+        ks = sorted({int(k) for r in cands for k in r["found_at"]})
+        out += ["## Candidate recall: the fix's code among the index's top hits for the requirement", "",
+                "| Query | Items | " + " | ".join(f"Top {k}" for k in ks) + " |", "|---|---|" + "---|" * len(ks)]
+        for q in sorted({r["query"] for r in cands}):
+            at = [r for r in cands if r["query"] == q]
+            out.append(f"| {q} | {len(at)} | " + " | ".join(
+                f"{sum(1 for r in at if r['first_hit'] and r['first_hit'] <= k)}" for k in ks) + " |")
+        out.append("")
+    runner = [r for r in now if r["kind"] == "runner"]
+    if runner:
+        r = max(runner, key=lambda r: r["ts"])
+        t = r["tasks_per_hour"]
+        out += ["## The plan runner (fixed-speed fake model)", "",
+                f"{t.get('model', '')}. Work lost after {r['trials']} random SIGKILLs: **{r['work_lost_nodes']} "
+                f"finished nodes run again** (target 0); files identical to a run never killed: "
+                f"{r['files_match']}; in-flight steps re-run: {r['in_flight_steps_rerun']}.", "",
+                "| Mode | Tasks/hour |", "|---|---|"]
+        out += [f"| {k} | {v} |" for k, v in t.items() if k != "model"]
+        out.append("")
+    return out
+
+
+def cmd_report(a: argparse.Namespace, log) -> tuple[dict, int]:
+    records = load()
+    if not records:
+        return {"error": f"the store is empty: {STORE}"}, 2
+    REPORT.write_text(render(records))
+    return {"report": str(REPORT), "records": len(records)}, 0

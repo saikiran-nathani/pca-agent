@@ -1,0 +1,44 @@
+{
+  "id": "cachetools-aa73a19",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "aa73a19299432530eb9b1c0f9acecde6ad96c9e0",
+  "parent": "0985ec0d8fefdce90bcbba2dfe88117dad9bb6f6",
+  "title": "Fix #435: Restore class access to cached instance methods (#436)",
+  "src_patch": "diff --git a/src/cachetools/_cachedmethod.py b/src/cachetools/_cachedmethod.py\nindex 2a626ab..4e4f940 100644\n--- a/src/cachetools/_cachedmethod.py\n+++ b/src/cachetools/_cachedmethod.py\n@@ -84,10 +84,14 @@ class _DescriptorBase:\n     def __get__(self, obj, objtype=None):\n         wrapper = self.Wrapper(obj)  # type: ignore\n         if obj is None:\n-            # Return the wrapper itself without modification when accessed\n-            # through the class to support class-level introspection, such\n-            # as for mocking with autospec=True in unittest.mock.\n-            pass\n+            descriptor = self\n+\n+            # As in the previous function wrapper, the receiver is named self.\n+            @functools.wraps(wrapper.__wrapped__)\n+            def unbound(self, *args, **kwargs):\n+                return descriptor.__get__(self, objtype)(*args, **kwargs)\n+\n+            return unbound\n         elif self.__attrname is not None:\n             # replace descriptor instance with wrapper in instance dict\n             try:\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 8d519f6..727a317 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -1,6 +1,7 @@\n import unittest\n import unittest.mock\n import warnings\n+from typing import Any\n \n from cachetools import Cache, cachedmethod, keys\n \n@@ -683,6 +684,50 @@ class NoneMethodTest(unittest.TestCase):\n             wrapper.cache_info()\n \n \n+class UnboundMethodTest(unittest.TestCase):\n+    def test_class_call(self):\n+        for name in (\n+            \"get\",\n+            \"get_typed\",\n+            \"get_info\",\n+            \"get_lock\",\n+            \"get_lock_info\",\n+            \"get_cond\",\n+            \"get_cond_info\",\n+            \"get_lock_cond\",\n+            \"get_lock_cond_info\",\n+        ):\n+            with self.subTest(name=name):\n+                cached = Cached(Cache(2))\n+                unbound = getattr(Cached, name)\n+                self.assertEqual(unbound(cached, 1), 0)\n+                bound = getattr(cached, name)\n+                self.assertEqual(bound(1), 0)\n+                self.assertEqual(unbound(self=cached, value=2), 1)\n+                self.assertEqual(bound(value=2), 1)\n+                self.assertEqual(cached.count, 2)\n+                if name.endswith(\"info\"):\n+                    self.assertEqual(bound.cache_info(), (2, 2, 2, 2))\n+                other = Cached(Cache(2), count=10)\n+                self.assertEqual(unbound(other, 1), 10)\n+                self.assertEqual(bound(1), 0)\n+\n+    def test_base_class_call(self):\n+        cached = Unhashable(Cache(2))\n+        unbound: Any = Cached.get\n+        self.assertEqual(unbound(cached, 1), 0)\n+        self.assertEqual(cached.get(1), 0)\n+        self.assertEqual(cached.count, 1)\n+\n+    def test_wrapped_method(self):\n+        cached = Cached(Cache(2))\n+        unbound = Cached.get\n+        self.assertIs(unbound.__wrapped__, cached.get.__wrapped__)\n+        self.assertEqual(unbound.__wrapped__(cached, 1), 0)\n+        self.assertEqual(unbound.__wrapped__(cached, 1), 1)\n+        self.assertEqual(len(cached.cache), 0)\n+\n+\n class AutospecTest(unittest.TestCase):\n     def test_autospec_no_warnings(self):\n \n",
+  "src_files": [
+    "src/cachetools/_cachedmethod.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::UnboundMethodTest::test_base_class_call",
+    "tests/test_cachedmethod.py::UnboundMethodTest::test_class_call"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.UnboundMethodTest::test_base_class_call",
+    "tests.test_cachedmethod.UnboundMethodTest::test_class_call"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.UnboundMethodTest::test_base_class_call",
+      "kind": "failure",
+      "message": "AttributeError: 'NoneType' object has no attribute 'cache'",
+      "text": "tests/test_cachedmethod.py:718: in test_base_class_call\n    self.assertEqual(unbound(cached, 1), 0)\n                     ^^^^^^^^^^^^^^^^^^\nsrc/cachetools/_cachedmethod.py:386: in __call__\n    return wrapper(self._obj, *args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/cachetools/_cachedmethod.py:363: in wrapper\n    c = cache(self)\n        ^^^^^^^^^^^\ntests/test_cachedmethod.py:23: in <lambda>\n    @cachedmethod(lambda self: self.cache)\n                               ^^^^^^^^^^\nE   AttributeError: 'NoneType' object has no attribute 'cache'"
+    },
+    {
+      "test": "tests.test_cachedmethod.UnboundMethodTest::test_class_call",
+      "kind": "failure",
+      "message": "AttributeError: 'NoneType' object has no attribute 'cache'",
+      "text": "tests/test_cachedmethod.py:703: in test_class_call\n    self.assertEqual(unbound(cached, 1), 0)\n                     ^^^^^^^^^^^^^^^^^^\nsrc/cachetools/_cachedmethod.py:386: in __call__\n    return wrapper(self._obj, *args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/cachetools/_cachedmethod.py:363: in wrapper\n    c = cache(self)\n        ^^^^^^^^^^^\ntests/test_cachedmethod.py:23: in <lambda>\n    @cachedmethod(lambda self: self.cache)\n                               ^^^^^^^^^^\nE   AttributeError: 'NoneType' object has no attribute 'cache'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Restore unbound calls to cached instance methods",
+  "notes": ""
+}

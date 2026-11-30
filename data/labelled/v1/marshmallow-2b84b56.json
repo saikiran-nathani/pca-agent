@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-2b84b56",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "2b84b56e9a80d07b65d74811673e8e5cf46cd0f1",
+  "parent": "fc8726244820b9f08fb7d02e007ed8d378a46c7b",
+  "title": "(fix) missing constant with len validation (#2861)",
+  "src_patch": "diff --git a/src/marshmallow/constants.py b/src/marshmallow/constants.py\nindex 5b4c948a..4a2e2311 100644\n--- a/src/marshmallow/constants.py\n+++ b/src/marshmallow/constants.py\n@@ -18,5 +18,8 @@ class _Missing:\n     def __repr__(self):\n         return \"<marshmallow.missing>\"\n \n+    def __len__(self):\n+        return 0\n+\n \n missing: typing.Final = _Missing()\n",
+  "test_patch": "diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex c3a970db..6d5b465d 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -14,6 +14,7 @@ from marshmallow import (\n     RAISE,\n     Schema,\n     fields,\n+    missing,\n     validate,\n )\n from marshmallow.exceptions import ValidationError\n@@ -1005,6 +1006,13 @@ class TestFieldDeserialization:\n         field = fields.Function(lambda x: None, deserialize=lambda val: val.upper())\n         assert field.deserialize(\"foo\") == \"FOO\"\n \n+    def test_function_field_deserialization_missing_with_length_validator(self):\n+        field = fields.Function(\n+            deserialize=lambda value: value.get(\"some-key\", missing),\n+            validate=validate.Length(min=0),\n+        )\n+        assert field.deserialize({}) is missing\n+\n     def test_function_field_passed_deserialize_only_is_load_only(self):\n         field = fields.Function(deserialize=lambda val: val.upper())\n         assert field.load_only is True\n",
+  "src_files": [
+    "src/marshmallow/constants.py"
+  ],
+  "test_files": [
+    "tests/test_deserialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestFieldDeserialization::test_function_field_deserialization_missing_with_length_validator"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestFieldDeserialization::test_function_field_deserialization_missing_with_length_validator"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_function_field_deserialization_missing_with_length_validator",
+      "kind": "failure",
+      "message": "TypeError: object of type '_Missing' has no len()",
+      "text": "tests/test_deserialization.py:1014: in test_function_field_deserialization_missing_with_length_validator\n    assert field.deserialize({}) is missing\n           ^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:375: in deserialize\n    self._validate(output)\nsrc/marshmallow/fields.py:270: in _validate\n    self._validate_all(value)\nsrc/marshmallow/validate.py:76: in __call__\n    validator(value)\nsrc/marshmallow/validate.py:416: in __call__\n    length = len(value)\n             ^^^^^^^^^^\nE   TypeError: object of type '_Missing' has no len()"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* (fix) missing constant with len validation\n\n* [pre-commit.ci] auto fixes from pre-commit.com hooks\n\nfor more information, see https://pre-commit.ci\n\n* Add test case\n\n* Update authors and changelog\n\n---------\n\nCo-authored-by: pre-commit-ci[bot] <66853113+pre-commit-ci[bot]@users.noreply.github.com>\nCo-authored-by: Steven Loria <git@stevenloria.com>",
+  "notes": ""
+}

@@ -44,6 +44,11 @@ class ModelUnavailable(ModelError):
     """The server could not be reached or the model is not present. Never an empty completion."""
 
 
+class PromptTooLong(ModelError):
+    """The prompt plus the answer cannot fit the model's window. The caller's problem to shrink, not
+    an outage: the loop retries with less context instead of ending a batch over it."""
+
+
 class FimUnsupported(ModelError):
     """The model's template cannot do fill-in-the-middle the way its family requires."""
 
@@ -103,6 +108,10 @@ class Completion:
     model: str = ""
     raw_text: str = ""  # before the run-on cut; kept so a transcript can show what was removed
     flags: list[str] = field(default_factory=list)
+    # The server's own timings (Ollama reports them; 0 when a backend does not): prompt processing,
+    # which a reused cache prefix makes cheap, and generation.
+    prompt_ms: int = 0
+    gen_ms: int = 0
 
     @property
     def empty(self) -> bool:
@@ -151,13 +160,17 @@ def _post(client: httpx.Client, url: str, body: dict) -> dict:
 class OllamaClient:
     """`/api/generate` with `suffix` for FIM, `/api/chat` for chat. Temperature 0 by default."""
 
-    def __init__(self, model: str, base_url: str = OLLAMA_URL, timeout_s: float = 120.0,
-                 transport: httpx.BaseTransport | None = None, num_ctx: int = 4096) -> None:
+    def __init__(self, model: str, base_url: str = OLLAMA_URL, timeout_s: float = 600.0,
+                 transport: httpx.BaseTransport | None = None, num_ctx: int = 8192) -> None:
         self.model = model
-        # Always sent. Ollama's default window is small and it truncates an over-long prompt
-        # from the front WITHOUT an error -- the same silent failure the token estimate in
-        # pca.context guards against, one layer down. 4096 holds a 1,024-token context, the
-        # instructions, two attempts of history and a 512-token answer.
+        # 600 s: a non-streamed answer arrives all at once, so the whole generation must finish inside
+        # the read timeout. At 2,048 answer tokens a 32B model at ~15 tok/s needs ~140 s; the old 120 s
+        # would abort a batch as "model unavailable" -- a harness fault, not a model result.
+        # Always sent, and checked before every call (`_fits`). Ollama's default window is small
+        # and it truncates an over-long prompt from the front WITHOUT an error -- the same silent
+        # failure the token estimate in pca.context guards against, one layer down. 8192 holds a
+        # 2,048-token context, the instructions, every failing case, history and a 2,048-token
+        # answer. KV cache at 8k: ~2 GB for qwen2.5-coder:32b, ~0.8 GB for qwen3-coder:30b.
         self.num_ctx = num_ctx
         self.base_url = base_url.rstrip("/")
         self._http = httpx.Client(timeout=timeout_s, transport=transport)
@@ -199,9 +212,21 @@ class OllamaClient:
             opts["stop"] = stop
         return opts
 
+    def _fits(self, text: str, max_tokens: int) -> None:
+        """Refuse a call whose prompt plus answer cannot fit the window, instead of letting the
+        server cut the start of the prompt -- the instructions -- without saying so."""
+        from pca.context.spans import estimate_tokens  # the one measured bytes-per-token constant
+        need = estimate_tokens(text) + max_tokens + 64  # 64: the chat template's own tokens
+        if need > self.num_ctx:
+            raise PromptTooLong(
+                f"prompt + answer need ~{need} tokens but the window is {self.num_ctx}; "
+                "lower --budget or --answer-tokens, or raise num_ctx"
+            )
+
     def fim(self, prefix: str, suffix: str, *, max_tokens: int = 64, temperature: float = 0.0,
             seed: int | None = 0, stop: list[str] | None = None) -> Completion:
         self.check_fim()
+        self._fits(prefix + suffix, max_tokens)
         body = {
             "model": self.model,
             "prompt": prefix,
@@ -223,6 +248,7 @@ class OllamaClient:
 
     def chat(self, messages: list[dict], *, max_tokens: int = 512, temperature: float = 0.0,
              seed: int | None = 0, stop: list[str] | None = None) -> Completion:
+        self._fits("".join(str(m.get("content", "")) for m in messages), max_tokens)
         body = {
             "model": self.model,
             "messages": messages,
@@ -237,6 +263,7 @@ class OllamaClient:
             stop="length" if d.get("done_reason") == "length" else "stop",
             prompt_tokens=d.get("prompt_eval_count", 0), completion_tokens=d.get("eval_count", 0),
             wall_ms=int((time.monotonic() - t0) * 1000),
+            prompt_ms=int(d.get("prompt_eval_duration", 0) / 1e6), gen_ms=int(d.get("eval_duration", 0) / 1e6),
         )
 
 

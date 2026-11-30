@@ -1,0 +1,70 @@
+{
+  "id": "marshmallow-71ab95a",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "71ab95a9c33ecac7f86cb9bdc9351461cbf95f6a",
+  "parent": "a3049aa8295d497a0c5e14b8d14c775911a68547",
+  "title": "Deprecate context (#2731)",
+  "src_patch": "diff --git a/src/marshmallow/schema.py b/src/marshmallow/schema.py\nindex 9a134fb4..72b6a040 100644\n--- a/src/marshmallow/schema.py\n+++ b/src/marshmallow/schema.py\n@@ -390,6 +390,13 @@ class Schema(metaclass=SchemaMeta):\n             if unknown is None\n             else validate_unknown_parameter_value(unknown)\n         )\n+        if context:\n+            warnings.warn(\n+                \"The `context` parameter is deprecated and will be removed in marshmallow 4.0. \"\n+                \"Use `contextvars.ContextVar` to pass context instead.\",\n+                RemovedInMarshmallow4Warning,\n+                stacklevel=2,\n+            )\n         self.context = context or {}\n         self._normalize_nested_options()\n         #: Dictionary mapping field_names -> :class:`Field` objects\n",
+  "test_patch": "diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex 80d44272..8816efeb 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -10,6 +10,7 @@ import pytest\n from marshmallow import EXCLUDE, INCLUDE, RAISE, Schema, fields, validate\n from marshmallow.exceptions import ValidationError\n from marshmallow.validate import Equal\n+from marshmallow.warnings import RemovedInMarshmallow4Warning\n from tests.base import (\n     ALL_FIELDS,\n     DateEnum,\n@@ -992,7 +993,8 @@ class TestFieldDeserialization:\n             lambda x: None,\n             deserialize=lambda val, context: val.upper() + context[\"key\"],\n         )\n-        field.parent = Parent(context={\"key\": \"BAR\"})\n+        with pytest.warns(RemovedInMarshmallow4Warning):\n+            field.parent = Parent(context={\"key\": \"BAR\"})\n         assert field.deserialize(\"foo\") == \"FOOBAR\"\n \n     def test_function_field_passed_deserialize_only_is_load_only(self):\ndiff --git a/tests/test_schema.py b/tests/test_schema.py\nindex 443aa300..06edc405 100644\n--- a/tests/test_schema.py\n+++ b/tests/test_schema.py\n@@ -23,6 +23,7 @@ from marshmallow.exceptions import (\n     StringNotCollectionError,\n     ValidationError,\n )\n+from marshmallow.warnings import RemovedInMarshmallow4Warning\n from tests.base import (\n     Blog,\n     BlogOnlySchema,\n@@ -364,11 +365,12 @@ def test_nested_on_bind_field_hook():\n \n         foo = fields.Nested(NestedSchema)\n \n-    schema1 = MySchema(context={\"fname\": \"foobar\"})\n-    schema2 = MySchema(context={\"fname\": \"quxquux\"})\n+    with pytest.warns(RemovedInMarshmallow4Warning):\n+        schema1 = MySchema(context={\"fname\": \"foobar\"})\n+        schema2 = MySchema(context={\"fname\": \"quxquux\"})\n \n-    assert schema1.fields[\"foo\"].schema.fields[\"bar\"].metadata[\"fname\"] == \"foobar\"\n-    assert schema2.fields[\"foo\"].schema.fields[\"bar\"].metadata[\"fname\"] == \"quxquux\"\n+        assert schema1.fields[\"foo\"].schema.fields[\"bar\"].metadata[\"fname\"] == \"foobar\"\n+        assert schema2.fields[\"foo\"].schema.fields[\"bar\"].metadata[\"fname\"] == \"quxquux\"\n \n \n class TestValidate:\n@@ -2518,7 +2520,8 @@ class TestContext:\n         ser = CSchema()\n         ser.context[\"info\"] = \"i like bikes\"\n         obj = {\"inner\": {}}\n-        result = ser.dump(obj)\n+        with pytest.warns(RemovedInMarshmallow4Warning):\n+            result = ser.dump(obj)\n         assert result[\"inner\"][\"likes_bikes\"] is True\n \n     # Regression test for https://github.com/marshmallow-code/marshmallow/issues/820\n@@ -2572,8 +2575,10 @@ class TestContext:\n         class InnerSchema(Schema):\n             foo = fields.Field()\n \n-        class OuterSchema(Schema):\n-            inner = fields.Nested(InnerSchema(context={\"unp\": Unpicklable()}))\n+        with pytest.warns(RemovedInMarshmallow4Warning):\n+\n+            class OuterSchema(Schema):\n+                inner = fields.Nested(InnerSchema(context={\"unp\": Unpicklable()}))\n \n         outer = OuterSchema()\n         obj = {\"inner\": {\"foo\": 42}}\ndiff --git a/tests/test_serialization.py b/tests/test_serialization.py\nindex df778ce8..d519c676 100644\n--- a/tests/test_serialization.py\n+++ b/tests/test_serialization.py\n@@ -12,6 +12,7 @@ import pytest\n \n from marshmallow import Schema, fields\n from marshmallow import missing as missing_\n+from marshmallow.warnings import RemovedInMarshmallow4Warning\n from tests.base import ALL_FIELDS, DateEnum, GenderEnum, HairColorEnum, User, central\n \n \n@@ -110,7 +111,8 @@ class TestFieldSerialization:\n         field = fields.Function(\n             serialize=lambda obj, context: obj.name.upper() + context[\"key\"]\n         )\n-        field.parent = Parent(context={\"key\": \"BAR\"})\n+        with pytest.warns(RemovedInMarshmallow4Warning):\n+            field.parent = Parent(context={\"key\": \"BAR\"})\n         assert \"FOOBAR\" == field.serialize(\"key\", user)\n \n     def test_function_field_passed_uncallable_object(self):\n",
+  "src_files": [
+    "src/marshmallow/schema.py"
+  ],
+  "test_files": [
+    "tests/test_deserialization.py",
+    "tests/test_schema.py",
+    "tests/test_serialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestFieldDeserialization::test_function_field_deserialization_with_context",
+    "tests/test_schema.py::TestContext::test_nested_field_with_unpicklable_object_in_context",
+    "tests/test_schema.py::TestContext::test_nested_fields_inherit_context",
+    "tests/test_schema.py::test_nested_on_bind_field_hook",
+    "tests/test_serialization.py::TestFieldSerialization::test_function_field_passed_serialize_with_context"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestFieldDeserialization::test_function_field_deserialization_with_context",
+    "tests.test_schema.TestContext::test_nested_field_with_unpicklable_object_in_context",
+    "tests.test_schema.TestContext::test_nested_fields_inherit_context",
+    "tests.test_schema::test_nested_on_bind_field_hook",
+    "tests.test_serialization.TestFieldSerialization::test_function_field_passed_serialize_with_context"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_function_field_deserialization_with_context",
+      "kind": "failure",
+      "message": "Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\n Emitted warnings: [].",
+      "text": "tests/test_deserialization.py:996: in test_function_field_deserialization_with_context\n    with pytest.warns(RemovedInMarshmallow4Warning):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\nE    Emitted warnings: []."
+    },
+    {
+      "test": "tests.test_schema.TestContext::test_nested_field_with_unpicklable_object_in_context",
+      "kind": "failure",
+      "message": "Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\n Emitted warnings: [].",
+      "text": "tests/test_schema.py:2578: in test_nested_field_with_unpicklable_object_in_context\n    with pytest.warns(RemovedInMarshmallow4Warning):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\nE    Emitted warnings: []."
+    },
+    {
+      "test": "tests.test_schema.TestContext::test_nested_fields_inherit_context",
+      "kind": "failure",
+      "message": "Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\n Emitted warnings: [].",
+      "text": "tests/test_schema.py:2523: in test_nested_fields_inherit_context\n    with pytest.warns(RemovedInMarshmallow4Warning):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\nE    Emitted warnings: []."
+    },
+    {
+      "test": "tests.test_schema::test_nested_on_bind_field_hook",
+      "kind": "failure",
+      "message": "Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\n Emitted warnings: [].",
+      "text": "tests/test_schema.py:368: in test_nested_on_bind_field_hook\n    with pytest.warns(RemovedInMarshmallow4Warning):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\nE    Emitted warnings: []."
+    },
+    {
+      "test": "tests.test_serialization.TestFieldSerialization::test_function_field_passed_serialize_with_context",
+      "kind": "failure",
+      "message": "Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\n Emitted warnings: [].",
+      "text": "tests/test_serialization.py:114: in test_function_field_passed_serialize_with_context\n    with pytest.warns(RemovedInMarshmallow4Warning):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\nE    Emitted warnings: []."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

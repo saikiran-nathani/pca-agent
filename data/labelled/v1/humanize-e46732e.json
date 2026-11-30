@@ -1,0 +1,66 @@
+{
+  "id": "humanize-e46732e",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "e46732ed235019682b7bfc6c44443e247b332e95",
+  "parent": "984526c02448110a8392dde3f5e26096dfd7c729",
+  "title": "Fix `metric()` showing an extra significant digit on rounding carry (#359)",
+  "src_patch": "diff --git a/src/humanize/number.py b/src/humanize/number.py\nindex 2dfeffe..b169fc2 100644\n--- a/src/humanize/number.py\n+++ b/src/humanize/number.py\n@@ -550,8 +550,9 @@ def metric(value: float, unit: str = \"\", precision: int = 3) -> str:\n     old_bucket = exponent // 3 * 3\n     value /= 10**old_bucket\n     digits = int(max(0, precision - exponent % 3 - 1))\n-    if exponent < 30 and round(abs(value), digits) >= 1000:\n-        exponent += 3 - exponent % 3\n+    # Absorb a rounding carry (9.999 -> 10.0) by bumping the exponent.\n+    if exponent < 30 and round(abs(value), digits) >= 10 ** (exponent % 3 + 1):\n+        exponent += 1\n         new_bucket = exponent // 3 * 3\n         value /= 10 ** (new_bucket - old_bucket)\n         digits = int(max(0, precision - exponent % 3 - 1))\n",
+  "test_patch": "diff --git a/tests/test_number.py b/tests/test_number.py\nindex 6f0a664..755e29e 100644\n--- a/tests/test_number.py\n+++ b/tests/test_number.py\n@@ -270,6 +270,15 @@ def test_clamp(test_args: list[typing.Any], expected: str) -> None:\n         ([1234.56], \"1.23 k\"),\n         ([12345, \"\", 6], \"12.3450 k\"),\n         ([200_000], \"200 k\"),\n+        # Rounding that carries the mantissa up a power of ten within a\n+        # bucket must not add an extra significant figure (issue: metric\n+        # showed one digit too many for e.g. 9999 -> \"10.00 k\").\n+        ([9999], \"10.0 k\"),\n+        ([99999], \"100 k\"),\n+        ([9.99999], \"10.0\"),\n+        ([-9999], \"-10.0 k\"),\n+        ([9.999, \"\", 2], \"10\"),\n+        ([999.4], \"999\"),\n         ([999.9, \"V\"], \"1.00 kV\"),\n         ([999.99, \"V\"], \"1.00 kV\"),\n         ([999_999, \"V\"], \"1.00 MV\"),\n",
+  "src_files": [
+    "src/humanize/number.py"
+  ],
+  "test_files": [
+    "tests/test_number.py"
+  ],
+  "selector": [
+    "tests/test_number.py::test_metric"
+  ],
+  "fail_to_pass": [
+    "tests.test_number::test_metric[[-9999]--10.0 k]",
+    "tests.test_number::test_metric[[9.999, '', 2]-10]",
+    "tests.test_number::test_metric[[9.99999]-10.0]",
+    "tests.test_number::test_metric[[99999]-100 k]",
+    "tests.test_number::test_metric[[9999]-10.0 k]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_number::test_metric[[9999]-10.0 k]",
+      "kind": "failure",
+      "message": "AssertionError: assert '10.00 k' == '10.0 k'\n  \n  - 10.0 k\n  + 10.00 k\n  ?     +",
+      "text": "tests/test_number.py:338: in test_metric\n    assert humanize.metric(*test_args) == expected\nE   AssertionError: assert '10.00 k' == '10.0 k'\nE     \nE     - 10.0 k\nE     + 10.00 k\nE     ?     +"
+    },
+    {
+      "test": "tests.test_number::test_metric[[99999]-100 k]",
+      "kind": "failure",
+      "message": "AssertionError: assert '100.0 k' == '100 k'\n  \n  - 100 k\n  + 100.0 k\n  ?    ++",
+      "text": "tests/test_number.py:338: in test_metric\n    assert humanize.metric(*test_args) == expected\nE   AssertionError: assert '100.0 k' == '100 k'\nE     \nE     - 100 k\nE     + 100.0 k\nE     ?    ++"
+    },
+    {
+      "test": "tests.test_number::test_metric[[9.99999]-10.0]",
+      "kind": "failure",
+      "message": "AssertionError: assert '10.00' == '10.0'\n  \n  - 10.0\n  + 10.00\n  ?     +",
+      "text": "tests/test_number.py:338: in test_metric\n    assert humanize.metric(*test_args) == expected\nE   AssertionError: assert '10.00' == '10.0'\nE     \nE     - 10.0\nE     + 10.00\nE     ?     +"
+    },
+    {
+      "test": "tests.test_number::test_metric[[-9999]--10.0 k]",
+      "kind": "failure",
+      "message": "AssertionError: assert '-10.00 k' == '-10.0 k'\n  \n  - -10.0 k\n  + -10.00 k\n  ?      +",
+      "text": "tests/test_number.py:338: in test_metric\n    assert humanize.metric(*test_args) == expected\nE   AssertionError: assert '-10.00 k' == '-10.0 k'\nE     \nE     - -10.0 k\nE     + -10.00 k\nE     ?      +"
+    },
+    {
+      "test": "tests.test_number::test_metric[[9.999, '', 2]-10]",
+      "kind": "failure",
+      "message": "AssertionError: assert '10.0' == '10'\n  \n  - 10\n  + 10.0",
+      "text": "tests/test_number.py:338: in test_metric\n    assert humanize.metric(*test_args) == expected\nE   AssertionError: assert '10.0' == '10'\nE     \nE     - 10\nE     + 10.0"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "Co-authored-by: Hugo van Kemenade <1324225+hugovk@users.noreply.github.com>",
+  "notes": ""
+}

@@ -1,0 +1,64 @@
+{
+  "id": "marshmallow-b047565",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "b047565aec9a76a877197f0edd2c62cc5ec9b236",
+  "parent": "e28da9afd4249f00bfb568bf69cbdf30110c93b5",
+  "title": "Allow fields to accept their internal value types (#2730)",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex 3a96aa04..1c86e67c 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -1233,6 +1233,9 @@ class _TemporalField(Field[_D], metaclass=abc.ABCMeta):\n         return value.strftime(data_format)\n \n     def _deserialize(self, value, attr, data, **kwargs) -> _D:\n+        internal_type: type[_D] = getattr(dt, self.OBJ_TYPE)\n+        if isinstance(value, internal_type):\n+            return value\n         data_format = self.format or self.DEFAULT_FORMAT\n         func = self.DESERIALIZATION_FUNCS.get(data_format)\n         try:\n@@ -1506,6 +1509,8 @@ class TimeDelta(Field[dt.timedelta]):\n         return microseconds / microseconds_per_unit\n \n     def _deserialize(self, value, attr, data, **kwargs) -> dt.timedelta:\n+        if isinstance(value, dt.timedelta):\n+            return value\n         try:\n             value = float(value)\n         except (TypeError, ValueError) as error:\n@@ -1853,7 +1858,7 @@ class Enum(Field[_EnumType]):\n         or Field class or instance to use to (de)serialize by value. Defaults to False.\n \n     If `by_value` is `False` (default), enum members are (de)serialized by symbol (name).\n-    If it is `True`, they are (de)serialized by value using :class:`Field`.\n+    If it is `True`, they are (de)serialized by value using `marshmallow.fields.Raw`.\n     If it is a field instance or class, they are (de)serialized by value using this field.\n \n     .. versionadded:: 3.18.0\n@@ -1883,7 +1888,7 @@ class Enum(Field[_EnumType]):\n         # Serialization by value\n         else:\n             if by_value is True:\n-                self.field = Field()\n+                self.field = Raw()\n             else:\n                 try:\n                     self.field = _resolve_field_instance(by_value)\n@@ -1908,6 +1913,8 @@ class Enum(Field[_EnumType]):\n         return self.field._serialize(val, attr, obj, **kwargs)\n \n     def _deserialize(self, value, attr, data, **kwargs) -> _EnumType:\n+        if isinstance(value, self.enum):\n+            return value\n         val = self.field._deserialize(value, attr, data, **kwargs)\n         if self.by_value:\n             try:\n",
+  "test_patch": "diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex 6ba50c42..01c10b50 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -586,7 +586,7 @@ class TestFieldDeserialization:\n     @pytest.mark.parametrize(\"fmt\", [\"timestamp\", \"timestamp_ms\"])\n     @pytest.mark.parametrize(\n         \"in_value\",\n-        [\"\", \"!@#\", -1, dt.datetime(2013, 11, 10, 1, 23, 45)],\n+        [\"\", \"!@#\", -1],\n     )\n     def test_invalid_timestamp_field_deserialization(self, fmt, in_value):\n         field = fields.DateTime(format=fmt)\n@@ -1458,6 +1458,43 @@ class TestFieldDeserialization:\n             with pytest.raises(ValidationError, match=\"Invalid value.\"):\n                 field.deserialize(\"invalid\")\n \n+    @pytest.mark.parametrize(\n+        (\"field\", \"value\"),\n+        (\n+            pytest.param(fields.List(fields.String()), [\"foo\", \"bar\"], id=\"List\"),\n+            pytest.param(\n+                fields.Tuple((fields.String(), fields.Integer())),\n+                (\"foo\", 42),\n+                id=\"Tuple\",\n+            ),\n+            pytest.param(fields.String(), \"valid\", id=\"String\"),\n+            pytest.param(fields.UUID(), uuid.uuid4(), id=\"UUID\"),\n+            pytest.param(fields.Integer(), 42, id=\"Integer\"),\n+            pytest.param(fields.Float(), 42.3, id=\"Float\"),\n+            pytest.param(fields.Decimal(), decimal.Decimal(\"42.3\"), id=\"Decimal\"),\n+            pytest.param(fields.Boolean(), True, id=\"Boolean\"),\n+            pytest.param(fields.DateTime(), dt.datetime(2014, 8, 21), id=\"DateTime\"),\n+            pytest.param(fields.Time(), dt.time(10, 15), id=\"Time\"),\n+            pytest.param(fields.Date(), dt.date(2014, 8, 21), id=\"Date\"),\n+            pytest.param(fields.TimeDelta(), dt.timedelta(days=1), id=\"TimeDelta\"),\n+            pytest.param(fields.Dict(), {\"foo\": \"bar\"}, id=\"Dict\"),\n+            pytest.param(fields.Url(), \"https://mallow.com\", id=\"Url\"),\n+            pytest.param(fields.Email(), \"barbara37@example.net\", id=\"Email\"),\n+            pytest.param(fields.IP(), ipaddress.IPv4Address(\"67.60.134.65\"), id=\"IP\"),\n+            pytest.param(\n+                fields.IPv4(), ipaddress.IPv4Address(\"55.81.158.106\"), id=\"IPv4\"\n+            ),\n+            pytest.param(\n+                fields.IPv6(),\n+                ipaddress.IPv6Address(\"89f4:41b6:b97e:ad48:8480:1fda:a811:d1a5\"),\n+                id=\"IPv6\",\n+            ),\n+            pytest.param(fields.Enum(GenderEnum), GenderEnum.non_binary, id=\"Enum\"),\n+        ),\n+    )\n+    def test_fields_accept_internal_types(self, field, value):\n+        assert field.deserialize(value) == value\n+\n \n # No custom deserialization behavior, so a dict is returned\n class SimpleUserSchema(Schema):\n",
+  "src_files": [
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/test_deserialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestFieldDeserialization::test_fields_accept_internal_types"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[DateTime]",
+    "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[Date]",
+    "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[Enum]",
+    "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[TimeDelta]",
+    "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[Time]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[DateTime]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid datetime.",
+      "text": "src/marshmallow/fields.py:1240: in _deserialize\n    return func(value)\n           ^^^^^^^^^^^\nE   TypeError: fromisoformat: argument must be str\n\nThe above exception was the direct cause of the following exception:\ntests/test_deserialization.py:1496: in test_fields_accept_internal_types\n    assert field.deserialize(value) == value\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:386: in deserialize\n    output = self._deserialize(value, attr, data, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:1243: in _deserialize\n    raise self.make_error(\nE   marshmallow.exceptions.ValidationError: Not a valid datetime."
+    },
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[Time]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid time.",
+      "text": "src/marshmallow/fields.py:1240: in _deserialize\n    return func(value)\n           ^^^^^^^^^^^\nE   TypeError: fromisoformat: argument must be str\n\nThe above exception was the direct cause of the following exception:\ntests/test_deserialization.py:1496: in test_fields_accept_internal_types\n    assert field.deserialize(value) == value\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:386: in deserialize\n    output = self._deserialize(value, attr, data, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:1243: in _deserialize\n    raise self.make_error(\nE   marshmallow.exceptions.ValidationError: Not a valid time."
+    },
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[Date]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid date.",
+      "text": "src/marshmallow/fields.py:1240: in _deserialize\n    return func(value)\n           ^^^^^^^^^^^\nE   TypeError: fromisoformat: argument must be str\n\nThe above exception was the direct cause of the following exception:\ntests/test_deserialization.py:1496: in test_fields_accept_internal_types\n    assert field.deserialize(value) == value\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:386: in deserialize\n    output = self._deserialize(value, attr, data, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:1243: in _deserialize\n    raise self.make_error(\nE   marshmallow.exceptions.ValidationError: Not a valid date."
+    },
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[TimeDelta]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid period of time.",
+      "text": "src/marshmallow/fields.py:1510: in _deserialize\n    value = float(value)\n            ^^^^^^^^^^^^\nE   TypeError: float() argument must be a string or a real number, not 'datetime.timedelta'\n\nThe above exception was the direct cause of the following exception:\ntests/test_deserialization.py:1496: in test_fields_accept_internal_types\n    assert field.deserialize(value) == value\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:386: in deserialize\n    output = self._deserialize(value, attr, data, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:1512: in _deserialize\n    raise self.make_error(\"invalid\") from error\nE   marshmallow.exceptions.ValidationError: Not a valid period of time."
+    },
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_fields_accept_internal_types[Enum]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid string.",
+      "text": "tests/test_deserialization.py:1496: in test_fields_accept_internal_types\n    assert field.deserialize(value) == value\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:386: in deserialize\n    output = self._deserialize(value, attr, data, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:1911: in _deserialize\n    val = self.field._deserialize(value, attr, data, **kwargs)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:869: in _deserialize\n    raise self.make_error(\"invalid\")\nE   marshmallow.exceptions.ValidationError: Not a valid string."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Test that all relevant fields accept their internal type\n\n* Update date and time related fields and Enum to accept internal type\n\n* Update changelog\n\n* Upgrade changelog entry to be more precise",
+  "notes": ""
+}

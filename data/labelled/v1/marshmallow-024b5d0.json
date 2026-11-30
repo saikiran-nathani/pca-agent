@@ -1,0 +1,50 @@
+{
+  "id": "marshmallow-024b5d0",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "024b5d09e9f026f0f96d220e243be69346687ce0",
+  "parent": "252090c7c707166cf4fcfcdc73eb4376b7bbc4b7",
+  "title": "Fix Enum field by-name lookup to only return actual members (#2902)",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex 1c2e72e0..31c1492f 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -1947,9 +1947,10 @@ class Enum(Field[_EnumT]):\n             except ValueError as error:\n                 raise self.make_error(\"unknown\", choices=self.choices_text) from error\n         try:\n-            return getattr(self.enum, val)\n-        except AttributeError as error:\n+            ret = self.enum[val]\n+        except KeyError as error:\n             raise self.make_error(\"unknown\", choices=self.choices_text) from error\n+        return ret\n \n \n class Method(Field):\n",
+  "test_patch": "diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex d69ce14c..c64ba3fd 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -1197,6 +1197,14 @@ class TestFieldDeserialization:\n         ):\n             field.deserialize(\"dummy\")\n \n+    @pytest.mark.parametrize(\"non_member\", [\"mro\", \"__class__\", \"__members__\"])\n+    def test_enum_field_by_symbol_rejects_non_member_attributes(self, non_member):\n+        field = fields.Enum(GenderEnum)\n+        with pytest.raises(\n+            ValidationError, match=\"Must be one of: male, female, non_binary.\"\n+        ):\n+            field.deserialize(non_member)\n+\n     def test_enum_field_by_symbol_not_string(self):\n         field = fields.Enum(GenderEnum)\n         with pytest.raises(ValidationError, match=\"Not a valid string.\"):\n",
+  "src_files": [
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/test_deserialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestFieldDeserialization::test_enum_field_by_symbol_rejects_non_member_attributes"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestFieldDeserialization::test_enum_field_by_symbol_rejects_non_member_attributes[__class__]",
+    "tests.test_deserialization.TestFieldDeserialization::test_enum_field_by_symbol_rejects_non_member_attributes[__members__]",
+    "tests.test_deserialization.TestFieldDeserialization::test_enum_field_by_symbol_rejects_non_member_attributes[mro]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_enum_field_by_symbol_rejects_non_member_attributes[mro]",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE ValidationError",
+      "text": "tests/test_deserialization.py:1203: in test_enum_field_by_symbol_rejects_non_member_attributes\n    with pytest.raises(\nE   Failed: DID NOT RAISE ValidationError"
+    },
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_enum_field_by_symbol_rejects_non_member_attributes[__class__]",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE ValidationError",
+      "text": "tests/test_deserialization.py:1203: in test_enum_field_by_symbol_rejects_non_member_attributes\n    with pytest.raises(\nE   Failed: DID NOT RAISE ValidationError"
+    },
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_enum_field_by_symbol_rejects_non_member_attributes[__members__]",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE ValidationError",
+      "text": "tests/test_deserialization.py:1203: in test_enum_field_by_symbol_rejects_non_member_attributes\n    with pytest.raises(\nE   Failed: DID NOT RAISE ValidationError"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Fix Enum field by-name lookup to only return actual members\n\nUse dict-style access (self.enum[val]) instead of getattr(self.enum, val)\nfor by-name deserialization. getattr returns any attribute of the Enum\nclass, not just members. For example, passing \"mro\" or \"__class__\" would\nreturn built-in methods/attributes instead of raising a validation error.\n\nThe enum item access operator [] only looks up actual enum members,\nso non-member attribute names now correctly raise a validation error.\n\n* Add test for Enum field rejecting non-member attributes by name\n\n* Update changelog\n\n---------\n\nCo-authored-by: Jared Deckard <jared@shademaps.com>\nCo-authored-by: Steven Loria <git@stevenloria.com>",
+  "notes": ""
+}

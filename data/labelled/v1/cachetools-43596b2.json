@@ -1,0 +1,53 @@
+{
+  "id": "cachetools-43596b2",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "43596b233710f6bc8bc0ac5dd73eff6ff7fbefe3",
+  "parent": "d3598664ca921b11a35e42087b46a4686fa10f37",
+  "title": "Fix #256: Deprecate MRUCache class.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 341c1c7..2d4ebed 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -241,6 +241,10 @@ class MRUCache(Cache):\n     \"\"\"Most Recently Used (MRU) cache implementation.\"\"\"\n \n     def __init__(self, maxsize, getsizeof=None):\n+        from warnings import warn\n+\n+        warn(\"MRUCache is deprecated\", DeprecationWarning, stacklevel=2)\n+\n         Cache.__init__(self, maxsize, getsizeof)\n         self.__order = collections.OrderedDict()\n \n",
+  "test_patch": "diff --git a/tests/test_func.py b/tests/test_func.py\nindex d375c28..032e839 100644\n--- a/tests/test_func.py\n+++ b/tests/test_func.py\n@@ -118,7 +118,7 @@ class MRUDecoratorTest(unittest.TestCase, DecoratorTestMixin):\n         with warnings.catch_warnings(record=True) as w:\n             warnings.simplefilter(\"always\")\n             d = cachetools.func.mru_cache(maxsize, **kwargs)\n-        self.assertEqual(len(w), 1)\n+        self.assertNotEqual(len(w), 0)\n         self.assertIs(w[0].category, DeprecationWarning)\n         return d\n \ndiff --git a/tests/test_mru.py b/tests/test_mru.py\nindex d11dba4..82c2ac3 100644\n--- a/tests/test_mru.py\n+++ b/tests/test_mru.py\n@@ -1,4 +1,5 @@\n import unittest\n+import warnings\n \n from cachetools import MRUCache\n \n@@ -7,10 +8,16 @@ from . import CacheTestMixin\n \n class MRUCacheTest(unittest.TestCase, CacheTestMixin):\n \n+    # TODO: method to create cache that can be overridden\n     Cache = MRUCache\n \n     def test_evict__writes_only(self):\n-        cache = MRUCache(maxsize=2)\n+\n+        with warnings.catch_warnings(record=True) as w:\n+            warnings.simplefilter(\"always\")\n+            cache = MRUCache(maxsize=2)\n+        self.assertEqual(len(w), 1)\n+        self.assertIs(w[0].category, DeprecationWarning)\n \n         cache[1] = 1\n         cache[2] = 2\n@@ -22,7 +29,11 @@ class MRUCacheTest(unittest.TestCase, CacheTestMixin):\n         assert 3 in cache\n \n     def test_evict__with_access(self):\n-        cache = MRUCache(maxsize=2)\n+        with warnings.catch_warnings(record=True) as w:\n+            warnings.simplefilter(\"always\")\n+            cache = MRUCache(maxsize=2)\n+        self.assertEqual(len(w), 1)\n+        self.assertIs(w[0].category, DeprecationWarning)\n \n         cache[1] = 1\n         cache[2] = 2\n@@ -34,7 +45,11 @@ class MRUCacheTest(unittest.TestCase, CacheTestMixin):\n         assert 3 in cache\n \n     def test_evict__with_delete(self):\n-        cache = MRUCache(maxsize=2)\n+        with warnings.catch_warnings(record=True) as w:\n+            warnings.simplefilter(\"always\")\n+            cache = MRUCache(maxsize=2)\n+        self.assertEqual(len(w), 1)\n+        self.assertIs(w[0].category, DeprecationWarning)\n \n         cache[1] = 1\n         cache[2] = 2\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_func.py",
+    "tests/test_mru.py"
+  ],
+  "selector": [
+    "tests/test_mru.py::MRUCacheTest::test_evict__with_access",
+    "tests/test_mru.py::MRUCacheTest::test_evict__with_delete",
+    "tests/test_mru.py::MRUCacheTest::test_evict__writes_only"
+  ],
+  "fail_to_pass": [
+    "tests.test_mru.MRUCacheTest::test_evict__with_access",
+    "tests.test_mru.MRUCacheTest::test_evict__with_delete",
+    "tests.test_mru.MRUCacheTest::test_evict__writes_only"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_mru.MRUCacheTest::test_evict__with_access",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_mru.py:35: in test_evict__with_access\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    },
+    {
+      "test": "tests.test_mru.MRUCacheTest::test_evict__with_delete",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_mru.py:51: in test_evict__with_delete\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    },
+    {
+      "test": "tests.test_mru.MRUCacheTest::test_evict__writes_only",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_mru.py:19: in test_evict__writes_only\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

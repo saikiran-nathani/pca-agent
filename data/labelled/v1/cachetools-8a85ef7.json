@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-8a85ef7",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "8a85ef71f2bcb48efe2b1cdf0a72e415f91ee6da",
+  "parent": "a6f073a71633373bdec6d40d39bbef3383ce022a",
+  "title": "Require custom cache classes to support __len__.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex c67c44d..16a2acc 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -754,8 +754,6 @@ def cached(cache, key=keys.hashkey, lock=None, condition=None, info=False):\n     \"\"\"\n     from ._cached import _wrapper\n \n-    # TODO: require cache to be an instance of collections.abc.Mapping,\n-    # as with @cachedmethod if info=True?\n     if cache is None:  # no longer supported since v8.0.0\n         raise TypeError(\"cache must not be None\")\n \n@@ -766,15 +764,10 @@ def cached(cache, key=keys.hashkey, lock=None, condition=None, info=False):\n                 def make_info(hits, misses):\n                     return _CacheInfo(hits, misses, cache.maxsize, cache.currsize)\n \n-            elif isinstance(cache, collections.abc.Mapping):\n-\n-                def make_info(hits, misses):\n-                    return _CacheInfo(hits, misses, None, len(cache))\n-\n             else:\n \n                 def make_info(hits, misses):\n-                    return _CacheInfo(hits, misses, 0, 0)\n+                    return _CacheInfo(hits, misses, None, len(cache))\n \n             return _wrapper(func, cache, key, lock, condition, info=make_info)\n         else:\n@@ -796,10 +789,8 @@ def cachedmethod(cache, key=keys.methodkey, lock=None, condition=None, info=Fals\n             def make_info(cache, hits, misses):\n                 if isinstance(cache, Cache):\n                     return _CacheInfo(hits, misses, cache.maxsize, cache.currsize)\n-                elif isinstance(cache, collections.abc.Mapping):\n-                    return _CacheInfo(hits, misses, None, len(cache))\n                 else:\n-                    raise TypeError(\"cache(self) must return a mutable mapping\")\n+                    return _CacheInfo(hits, misses, None, len(cache))\n \n             return _wrapper(method, cache, key, lock, condition, info=make_info)\n         else:\n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex 5aff73c..8420378 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -456,7 +456,7 @@ class CacheWrapperTest(unittest.TestCase, DecoratorTestMixin):\n         mock.get.assert_called_with(value=1)\n \n \n-class DictWrapperTest(unittest.TestCase, DecoratorTestMixin):\n+class DictTest(unittest.TestCase, DecoratorTestMixin):\n     def cache(self, minsize):\n         return {}\n \n@@ -475,8 +475,8 @@ class DictWrapperTest(unittest.TestCase, DecoratorTestMixin):\n         self.assertEqual(wrapper.cache_info(), (0, 0, None, 0))\n \n \n-class NonMappingWrapperTest(unittest.TestCase, DecoratorTestMixin):\n-    class NonMappingCache:\n+class CustomCacheTest(unittest.TestCase, DecoratorTestMixin):\n+    class CustomCache:\n         \"\"\"Duck-typed cache that is not a `collections.abc.Mapping` instance.\"\"\"\n \n         def __init__(self):\n@@ -501,22 +501,21 @@ class NonMappingWrapperTest(unittest.TestCase, DecoratorTestMixin):\n             self.__data.clear()\n \n     def cache(self, minsize):\n-        return self.NonMappingCache()\n+        return self.CustomCache()\n \n     def test_decorator_info(self):\n-        # neither maxsize nor currsize can be determined for non-mappings\n         cache = self.cache(2)\n         wrapper = cachetools.cached(cache, info=True)(self.func)  # type: ignore\n-        self.assertEqual(wrapper.cache_info(), (0, 0, 0, 0))\n+        self.assertEqual(wrapper.cache_info(), (0, 0, None, 0))\n         self.assertEqual(wrapper(0), 0)\n-        self.assertEqual(wrapper.cache_info(), (0, 1, 0, 0))\n+        self.assertEqual(wrapper.cache_info(), (0, 1, None, 1))\n         self.assertEqual(wrapper(1), 1)\n-        self.assertEqual(wrapper.cache_info(), (0, 2, 0, 0))\n+        self.assertEqual(wrapper.cache_info(), (0, 2, None, 2))\n         self.assertEqual(wrapper(0), 0)\n-        self.assertEqual(wrapper.cache_info(), (1, 2, 0, 0))\n+        self.assertEqual(wrapper.cache_info(), (1, 2, None, 2))\n         wrapper.cache_clear()\n         self.assertEqual(len(cache), 0)\n-        self.assertEqual(wrapper.cache_info(), (0, 0, 0, 0))\n+        self.assertEqual(wrapper.cache_info(), (0, 0, None, 0))\n \n \n class InvalidCacheTest(unittest.TestCase):\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::CustomCacheTest::test_decorator_info"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.CustomCacheTest::test_decorator_info"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.CustomCacheTest::test_decorator_info",
+      "kind": "failure",
+      "message": "AssertionError: CacheInfo(hits=0, misses=0, maxsize=0, currsize=0) != (0, 0, None, 0)",
+      "text": "tests/test_cached.py:509: in test_decorator_info\n    self.assertEqual(wrapper.cache_info(), (0, 0, None, 0))\nE   AssertionError: CacheInfo(hits=0, misses=0, maxsize=0, currsize=0) != (0, 0, None, 0)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

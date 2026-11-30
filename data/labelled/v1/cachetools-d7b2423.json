@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-d7b2423",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "d7b24235f83aa97647d692fe1d7d7b37ddea1550",
+  "parent": "bb4b37cfc76ba42707db59a90220bf724393d263",
+  "title": "TLRUCache.expire() returns iterable of expired (key, value) pairs.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 6471a85..1be3933 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -587,7 +587,10 @@ class TLRUCache(_TimedCache):\n         return self.__ttu\n \n     def expire(self, time=None):\n-        \"\"\"Remove expired items from the cache.\"\"\"\n+        \"\"\"Remove expired items from the cache and return an iterable of the\n+        expired `(key, value)` pairs.\n+\n+        \"\"\"\n         if time is None:\n             time = self.timer()\n         items = self.__items\n@@ -596,12 +599,16 @@ class TLRUCache(_TimedCache):\n         if len(order) > len(items) * 2:\n             self.__order = order = [item for item in order if not item.removed]\n             heapq.heapify(order)\n+        expired = []\n         cache_delitem = Cache.__delitem__\n+        cache_getitem = Cache.__getitem__\n         while order and (order[0].removed or not (time < order[0].expires)):\n             item = heapq.heappop(order)\n             if not item.removed:\n+                expired.append((item.key, cache_getitem(self, item.key)))\n                 cache_delitem(self, item.key)\n                 del items[item.key]\n+        return expired\n \n     def popitem(self):\n         \"\"\"Remove and return the `(key, value)` pair least recently used that\n",
+  "test_patch": "diff --git a/tests/test_tlru.py b/tests/test_tlru.py\nindex 673c0c2..61ca7e9 100644\n--- a/tests/test_tlru.py\n+++ b/tests/test_tlru.py\n@@ -29,7 +29,6 @@ class TLRUTestCache(TLRUCache):\n \n \n class TLRUCacheTest(unittest.TestCase, CacheTestMixin):\n-\n     Cache = TLRUTestCache\n \n     def test_ttu(self):\n@@ -157,28 +156,32 @@ class TLRUCacheTest(unittest.TestCase, CacheTestMixin):\n         self.assertEqual(2, cache[2])\n         self.assertEqual(3, cache[3])\n \n-        cache.expire()\n+        items = cache.expire()\n+        self.assertEqual(set(), set(items))\n         self.assertEqual({1, 2, 3}, set(cache))\n         self.assertEqual(3, len(cache))\n         self.assertEqual(1, cache[1])\n         self.assertEqual(2, cache[2])\n         self.assertEqual(3, cache[3])\n \n-        cache.expire(3)\n+        items = cache.expire(3)\n+        self.assertEqual({(1, 1)}, set(items))\n         self.assertEqual({2, 3}, set(cache))\n         self.assertEqual(2, len(cache))\n         self.assertNotIn(1, cache)\n         self.assertEqual(2, cache[2])\n         self.assertEqual(3, cache[3])\n \n-        cache.expire(4)\n+        items = cache.expire(4)\n+        self.assertEqual({(2, 2)}, set(items))\n         self.assertEqual({3}, set(cache))\n         self.assertEqual(1, len(cache))\n         self.assertNotIn(1, cache)\n         self.assertNotIn(2, cache)\n         self.assertEqual(3, cache[3])\n \n-        cache.expire(5)\n+        items = cache.expire(5)\n+        self.assertEqual({(3, 3)}, set(items))\n         self.assertEqual(set(), set(cache))\n         self.assertEqual(0, len(cache))\n         self.assertNotIn(1, cache)\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_tlru.py"
+  ],
+  "selector": [
+    "tests/test_tlru.py::TLRUCacheTest::test_ttu_expire"
+  ],
+  "fail_to_pass": [
+    "tests.test_tlru.TLRUCacheTest::test_ttu_expire"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_tlru.TLRUCacheTest::test_ttu_expire",
+      "kind": "failure",
+      "message": "TypeError: 'NoneType' object is not iterable",
+      "text": "tests/test_tlru.py:160: in test_ttu_expire\n    self.assertEqual(set(), set(items))\n                            ^^^^^^^^^^\nE   TypeError: 'NoneType' object is not iterable"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

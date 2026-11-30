@@ -1,0 +1,45 @@
+{
+  "id": "humanize-11e62ee",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "11e62eeedb8990298c3612af82376dc2344d24f8",
+  "parent": "a0602c70bb6e11322107b51114333bab7adab021",
+  "title": "Fix regression in naturalsize for float",
+  "src_patch": "diff --git a/src/humanize/filesize.py b/src/humanize/filesize.py\nindex bdadd55..5650d02 100644\n--- a/src/humanize/filesize.py\n+++ b/src/humanize/filesize.py\n@@ -94,7 +94,7 @@ def naturalsize(\n         return f\"{bytes_} Byte\"\n \n     if abs_bytes < base:\n-        return f\"{bytes_}B\" if gnu else f\"{bytes_} Bytes\"\n+        return f\"{int(bytes_)}B\" if gnu else f\"{int(bytes_)} Bytes\"\n \n     for i, s in enumerate(suffix, 2):\n         unit = base**i\n",
+  "test_patch": "diff --git a/tests/test_filesize.py b/tests/test_filesize.py\nindex fbb662a..cf4a002 100644\n--- a/tests/test_filesize.py\n+++ b/tests/test_filesize.py\n@@ -73,6 +73,12 @@ import humanize\n         ([3000, False, True, \"%.3f\"], \"2.930K\"),\n         ([3000000000, False, True, \"%.0f\"], \"3G\"),\n         ([10**26 * 30, True, False, \"%.3f\"], \"2.423 RiB\"),\n+        ([1.123456789], \"1 Bytes\"),\n+        ([1.123456789 * 10**3], \"1.1 kB\"),\n+        ([1.123456789 * 10**6], \"1.1 MB\"),\n+        ([1.123456789, False, True], \"1B\"),\n+        ([1.123456789 * 10**3, False, True], \"1.1K\"),\n+        ([1.123456789 * 10**6, False, True], \"1.1M\"),\n     ],\n )\n def test_naturalsize(test_args: list[int] | list[int | bool], expected: str) -> None:\n",
+  "src_files": [
+    "src/humanize/filesize.py"
+  ],
+  "test_files": [
+    "tests/test_filesize.py"
+  ],
+  "selector": [
+    "tests/test_filesize.py::test_naturalsize"
+  ],
+  "fail_to_pass": [
+    "tests.test_filesize::test_naturalsize[test_args62-1 Bytes]",
+    "tests.test_filesize::test_naturalsize[test_args65-1B]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args62-1 Bytes]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1.123456789 Bytes' == '1 Bytes'\n  \n  - 1 Bytes\n  + 1.123456789 Bytes",
+      "text": "tests/test_filesize.py:85: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1.123456789 Bytes' == '1 Bytes'\nE     \nE     - 1 Bytes\nE     + 1.123456789 Bytes"
+    },
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args65-1B]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1.123456789B' == '1B'\n  \n  - 1B\n  + 1.123456789B",
+      "text": "tests/test_filesize.py:85: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1.123456789B' == '1B'\nE     \nE     - 1B\nE     + 1.123456789B"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

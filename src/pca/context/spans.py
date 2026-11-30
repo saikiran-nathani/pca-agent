@@ -36,16 +36,22 @@ from dataclasses import dataclass, field
 import tree_sitter_python as tsp
 from tree_sitter import Language, Node, Parser
 
-from pca.sandbox.verify import IGNORE
+from pca.sandbox.verify import IGNORE, TEST_PATH
 
 _PY = Language(tsp.language())
 MAX_FILE_BYTES = 1_000_000  # generated or vendored; not worth parsing, never worth showing
 # A name defined in more places than this is too ambiguous to follow by name alone (`run`,
 # `main`, `__init__`). Following it would spend the budget on the wrong definitions.
 MAX_DEFS_PER_NAME = 3
+# A test is read-only, and its failing cases are already listed, with expected and actual values, in
+# the prompt's FAILING section. So a large failing test is shown windowed around its failing line,
+# capped at this share of the budget, leaving room for the code that has to change. Measured on
+# humanize: test_naturaldelta took 942 of 2,048 tokens and pushed out naturaldelta itself -- the
+# function to fix -- in two items (results/12).
+READONLY_SHARE = 0.25
 
 # Scores. Seeds dominate, the innermost frame most of all; expansion decays per hop.
-S_INNERMOST, S_TEST, S_FRAME = 100, 95, 90
+S_INNERMOST, S_FAILLINE, S_TEST, S_FRAME = 100, 97, 95, 90
 S_HEADER, S_CALLEE, S_CALLEE2 = 40, 50, 20
 
 
@@ -76,6 +82,7 @@ class Span:
     end: int
     text: str
     calls: frozenset[str] = frozenset()
+    doc: tuple[int, int] | None = None  # the docstring literal's [start, end) in `text`, if any
 
     @property
     def key(self) -> tuple[str, int]:
@@ -98,7 +105,7 @@ class Index:
     def add(self, s: Span) -> None:
         self.spans.append(s)
         self.by_path.setdefault(s.path, []).append(s)
-        if s.kind != "imports":
+        if s.kind not in ("imports", "module"):
             self.by_name.setdefault(s.short, []).append(s)
 
     def enclosing(self, path: str, line: int) -> Span | None:
@@ -145,6 +152,20 @@ def _line_start(src: bytes, byte: int) -> int:
     return src.rfind(b"\n", 0, byte) + 1
 
 
+def _doc_range(fn: Node, src: bytes, span_start_byte: int) -> tuple[int, int] | None:
+    """Character offsets, within the span's text, of a function's docstring literal."""
+    body = fn.child_by_field_name("body")
+    first = body.named_children[0] if body is not None and body.named_children else None
+    if first is None or first.type != "expression_statement" or not first.named_children:
+        return None
+    lit = first.named_children[0]
+    if lit.type != "string":
+        return None
+    a = len(src[span_start_byte:lit.start_byte].decode(errors="replace"))
+    b = a + len(src[lit.start_byte:lit.end_byte].decode(errors="replace"))
+    return a, b
+
+
 def index_source(path: str, src: bytes, idx: Index) -> None:
     tree = Parser(_PY).parse(src)
     root = tree.root_node
@@ -157,12 +178,34 @@ def index_source(path: str, src: bytes, idx: Index) -> None:
         idx.add(Span(path, "imports", "<imports>", a.start_point[0] + 1, b.end_point[0] + 1,
                      _text(src, a.start_byte, b.end_byte)))
 
+    # Module-level code that is neither a def, a class nor the import block -- `if TYPE_CHECKING:`
+    # import blocks, `__all__`, constants -- as "<module>" spans, one per contiguous run. Before
+    # these existed, a fix touching such code was "outside any span" and could not be made at all:
+    # humanize's natural_list fixes needed a TYPE_CHECKING import and an `__all__` entry (results/12).
+    lo, hi = (imports[0].start_byte, imports[-1].end_byte) if imports else (-1, -2)
+    run: list[Node] = []
+
+    def flush() -> None:
+        if run and any(n.type != "comment" for n in run):
+            first, last = run[0], run[-1]
+            idx.add(Span(path, "module", "<module>", first.start_point[0] + 1, last.end_point[0] + 1,
+                         _text(src, first.start_byte, last.end_byte)))
+        run.clear()
+
+    for c in root.children:
+        if c.type in ("function_definition", "class_definition", "decorated_definition") or lo <= c.start_byte <= hi:
+            flush()
+            continue
+        run.append(c)
+    flush()
+
     for outer in root.children:
         node = _unwrap(outer)
         if node.type == "function_definition":
             name = node.child_by_field_name("name").text.decode()
             idx.add(Span(path, "function", name, outer.start_point[0] + 1, outer.end_point[0] + 1,
-                         _text(src, outer.start_byte, outer.end_byte), _calls(node)))
+                         _text(src, outer.start_byte, outer.end_byte), _calls(node),
+                         _doc_range(node, src, outer.start_byte)))
         elif node.type == "class_definition":
             cname = node.child_by_field_name("name").text.decode()
             body = node.child_by_field_name("body")
@@ -179,11 +222,17 @@ def index_source(path: str, src: bytes, idx: Index) -> None:
                 # Methods are indented; start from the line's first byte so the text keeps it.
                 sb = _line_start(src, m.start_byte)
                 idx.add(Span(path, "method", f"{cname}.{mname}", m.start_point[0] + 1, m.end_point[0] + 1,
-                             _text(src, sb, m.end_byte), _calls(fn)))
+                             _text(src, sb, m.end_byte), _calls(fn), _doc_range(fn, src, sb)))
 
 
-def index(repo: str) -> Index:
-    """Parse every Python file under `repo`, skipping what verify() would not copy either."""
+def index(repo: str, overlay: dict[str, str] | None = None) -> Index:
+    """Parse every Python file under `repo`, skipping what verify() would not copy either.
+
+    `overlay` maps repo-relative paths to replacement text: the loop's best patch so far. Those
+    files are indexed as they would read with the patch applied, so the next attempt sees -- and
+    edits -- the improved code, while the repository itself is never written.
+    """
+    overlay = overlay or {}
     root = os.path.abspath(repo)
     idx = Index(root)
     for dirpath, dirnames, filenames in os.walk(root):
@@ -198,12 +247,21 @@ def index(repo: str) -> Index:
                 if os.path.islink(full) or os.path.getsize(full) > MAX_FILE_BYTES:
                     idx.skipped.append(rel)
                     continue
-                with open(full, "rb") as fh:
-                    src = fh.read()
+                if rel in overlay:
+                    src = overlay[rel].encode()
+                else:
+                    with open(full, "rb") as fh:
+                        src = fh.read()
             except OSError:
                 idx.skipped.append(rel)
                 continue
             index_source(rel, src, idx)
+    # Files that exist only in the overlay -- created by the best patch so far -- are indexed too,
+    # so the next attempt can see and edit what the last one created.
+    seen = set(idx.by_path) | set(idx.skipped) | set(idx.parse_errors)
+    for rel in sorted(overlay):
+        if rel.endswith(".py") and rel not in seen and not os.path.exists(os.path.join(root, rel)):
+            index_source(rel, overlay[rel].encode(), idx)
     return idx
 
 
@@ -280,6 +338,7 @@ class Chosen:
     end: int
     tokens: int
     truncated: bool = False
+    elided: bool = False  # the docstring is shown as ELIDED; pca.agent.edits puts it back
 
 
 @dataclass
@@ -291,14 +350,37 @@ class Context:
     tokens: int
     seeded: bool
     detail: str = ""
+    signatures: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return {
             "budget": self.budget, "tokens": self.tokens, "seeded": self.seeded, "detail": self.detail,
+            "signatures": self.signatures,
             "chosen": [{"path": c.span.path, "name": c.span.name, "lines": [c.start, c.end], "score": c.score,
                         "why": c.why, "tokens": c.tokens, "truncated": c.truncated} for c in self.chosen],
             "dropped": [{"span": s, "why": w} for s, w in self.dropped],
         }
+
+
+def signature_line(span: Span) -> str:
+    """One line for a span the packer dropped: where it is, its signature, and the docstring's first line."""
+    lines = span.text.splitlines()
+    i = 0
+    while i < len(lines) and lines[i].lstrip().startswith("@"):
+        i += 1
+    parts = []
+    for ln in lines[i:]:
+        parts.append(ln.strip())
+        if ln.rstrip().endswith(":"):
+            break
+    out = f"{span.path}:{span.start} {' '.join(p for p in parts if p)}"
+    if span.doc:
+        a, b = span.doc
+        lit = span.text[a:b].strip("\"' \t\r\n")
+        first = next((x.strip() for x in lit.splitlines() if x.strip()), "")
+        if first:
+            out += " # " + first[:80]
+    return out
 
 
 def _label(s: Span) -> str:
@@ -315,7 +397,70 @@ def _chunk(path: str, start: int, end: int, name: str, why: str, text: str, n: i
     """Exactly what one span renders as. Budgeting counts this string and nothing else, so the
     cost charged and the text sent cannot drift apart. Fenced, because the model is asked to
     answer in fences and imitates what it is shown."""
-    return _header(path, start, end, name, why, n) + "```python\n" + text.rstrip("\n") + "\n```\n\n"
+    # A span that itself contains ``` (a docstring's code example) gets a longer fence, so the
+    # block it sits in stays unambiguous to the model and to parse_edits (CommonMark rule).
+    longest = max((len(m) for m in re.findall(r"`{3,}", text)), default=2)
+    fence = "`" * max(3, longest + 1)
+    return _header(path, start, end, name, why, n) + f"{fence}python\n" + text.rstrip("\n") + f"\n{fence}\n\n"
+
+
+# Long docstrings are folded to one line in what the model sees, and restored by the patch builder.
+# Two costs it removes, both measured on humanize (results/09-10): `fractional()` (67 lines, most
+# of them docstring) was dropped for budget so the model never saw the code it had to fix, and
+# rewriting `intcomma` cost ~650 output tokens to change one line.
+ELIDED = '"""[docstring unchanged; PCA keeps it]"""'
+DOC_ELIDE_LINES = 6
+
+
+def elide(span: Span) -> str | None:
+    """The span's text with a long docstring replaced by ELIDED, or None if nothing to fold."""
+    if span.doc is None:
+        return None
+    a, b = span.doc
+    if span.text[a:b].count("\n") + 1 < DOC_ELIDE_LINES:
+        return None
+    return span.text[:a] + ELIDED + span.text[b:]
+
+
+_CANNOT_IMPORT = re.compile(r"cannot import name '(\w+)' from '([\w.]+)' \(([^)\s]+\.py)\)")
+_NO_MODULE = re.compile(r"No module named '([\w.]+)'")
+_NO_ATTR = re.compile(r"module '([\w.]+)' has no attribute '\w+'")
+
+
+def _module_files(dotted: str, idx: Index) -> list[str]:
+    """Repo files a dotted module name can be: pkg/mod.py or pkg/mod/__init__.py, with or without src/."""
+    base = dotted.replace(".", "/")
+    cands = [f"{pre}{base}{suf}" for pre in ("", "src/") for suf in ("/__init__.py", ".py")]
+    return [c for c in cands if c in idx.by_path]
+
+
+def _import_error_targets(traceback: str, idx: Index) -> list[str]:
+    """Repo files an import error points at: the module a name was missing from, or the package a
+    missing module would live in (feature `import-seeds`)."""
+    out: list[str] = []
+    for m in _CANNOT_IMPORT.finditer(traceback):
+        rel = _to_repo(m.group(3), idx.root)
+        if rel and rel not in out:
+            out.append(rel)
+    for m in _NO_MODULE.finditer(traceback):
+        parts = m.group(1).split(".")
+        if len(parts) > 1:  # the package a missing module would live in
+            out += [f for f in _module_files(".".join(parts[:-1]), idx) if f not in out]
+    for m in _NO_ATTR.finditer(traceback):
+        # `module 'humanize' has no attribute 'natural_list'`: the test reaches the name through the
+        # package, so the package's imports and __all__ are where it must appear (humanize d7f5dc5).
+        out += [f for f in _module_files(m.group(1), idx) if f not in out]
+    return out
+
+
+def _failing_line_calls(idx: Index, path: str, line: int) -> set[str]:
+    """Names called on a traceback frame's own source line: the code under test, when it is a test."""
+    s = idx.enclosing(path, line)
+    if s is None:
+        return set()
+    lines = s.text.splitlines()
+    i = line - s.start
+    return set(re.findall(r"([A-Za-z_]\w*)\s*\(", lines[i])) if 0 <= i < len(lines) else set()
 
 
 def _window(span: Span, line: int, budget: int, count: Callable[[str], int]) -> tuple[str, int, int] | None:
@@ -354,6 +499,11 @@ def build_context(
         cur = scored.get(s.key)
         if cur is None or score > cur[0]:
             scored[s.key] = (score, why, s, focus if focus is not None else (cur[3] if cur else None))
+        elif focus is not None and cur[3] is None:
+            # Keep the line even from a lower-scored offer. The failing test is offered first (by node
+            # id, no line) and its traceback frame second (lower score, with the line); dropping the
+            # line left the test unwindowable, so it took 974-1,559 tokens in full (results/12).
+            scored[s.key] = (cur[0], cur[1], cur[2], focus)
 
     notes: list[str] = []
     t = span_for_nodeid(idx, nodeid) if nodeid else None
@@ -374,6 +524,23 @@ def build_context(
               "raised here" if innermost else f"traceback frame, line {line}", line)
     if traceback and not resolved:
         notes.append("no traceback frame landed in an indexed span")
+
+    # The function called on a failing line is the code under test. On humanize #354 the failure was
+    # an assertion inside the test, so the raising frame was the test itself and `fractional` came in
+    # only as an ordinary callee -- then lost the budget to a smaller function two calls away.
+    for path, line in fr:
+        for name in sorted(_failing_line_calls(idx, path, line)):
+            defs = [d for d in idx.by_name.get(name, []) if d.kind in ("function", "method")]
+            if 0 < len(defs) <= MAX_DEFS_PER_NAME:
+                for d in defs:
+                    if d.path != path or not (d.start <= line <= d.end):
+                        offer(d, S_FAILLINE, "called on the failing line")
+
+    if traceback:  # import errors name the module to look in (promoted 2026-11-29, results/13)
+        for path in _import_error_targets(traceback, idx):
+            for h in idx.by_path.get(path, []):
+                if h.kind in ("imports", "module"):
+                    offer(h, S_FRAME, "named in an import error")
 
     seeds = [v[2] for v in scored.values()]
     if not seeds:
@@ -398,6 +565,8 @@ def build_context(
         for h in idx.by_path.get(s.path, []):
             if h.kind == "imports":
                 offer(h, S_HEADER, "imports of a seed file")
+            elif h.kind == "module":
+                offer(h, S_HEADER - 5, "module code of a seed file")
         # A method's class header carries the bases and attributes the method relies on.
         if s.kind == "method":
             for c in idx.by_name.get(s.name.split(".")[0], []):
@@ -408,12 +577,43 @@ def build_context(
     order = sorted(scored.values(), key=lambda v: (-v[0], v[2].path, v[2].start))
     chosen: list[Chosen] = []
     dropped: list[tuple[str, str]] = []
+    dropped_spans: list[Span] = []
     used = 0
+    readonly_used = 0  # tokens spent on test spans, all of them together
     for score, why, s, focus in order:
-        cost = count(_chunk(s.path, s.start, s.end, s.name, why, s.text))
+        folded = elide(s)
+        shown, swhy = (folded, why + ", docstring folded") if folded is not None else (s.text, why)
+        cost = count(_chunk(s.path, s.start, s.end, s.name, swhy, shown))
+        # The share is for ALL read-only spans together, not per test: three failing tests at a
+        # quarter each took three quarters of 4,096 tokens on humanize 0f5d294 and pushed out the
+        # helpers the fix edits (results/12).
+        cap = int(budget * READONLY_SHARE) - readonly_used
+        is_test = bool(TEST_PATH.search(s.path))
+        if focus is None and is_test and cost > cap:
+            focus = s.end  # no traceback line: a test's assertion is usually its last line
+        if focus is not None and is_test and cost > cap and cap < budget - used:
+            # Read-only and large: go straight to the window, sized to the cap rather than to
+            # whatever budget is left -- the room it leaves is for the code under test.
+            wwhy = why + ", windowed"
+            frame = count(_chunk(s.path, s.start, s.end, s.name, wwhy, "")) + 1
+            w = _window(s, focus, cap - frame, count)
+            if w is not None:
+                text, a, b = w
+                tok = count(_chunk(s.path, a, b, s.name, wwhy, text))
+                chosen.append(Chosen(s, score, wwhy, text, a, b, tok, truncated=True))
+                used += tok
+                readonly_used += tok
+                continue
+        if is_test and cost > max(cap, 0) and chosen:
+            # Over the read-only share and too small to window usefully: its failing cases are in
+            # the FAILING section already. The first test chosen always gets in, so the model sees
+            # how the code under test is called.
+            dropped.append((_label(s), "read-only share spent"))
+            continue
         if used + cost <= budget:
-            chosen.append(Chosen(s, score, why, s.text, s.start, s.end, cost))
+            chosen.append(Chosen(s, score, swhy, shown, s.start, s.end, cost, elided=folded is not None))
             used += cost
+            readonly_used += cost if is_test else 0
             continue
         if score >= S_FRAME and focus is not None:
             wwhy = why + ", windowed"
@@ -428,11 +628,27 @@ def build_context(
                     used += tok
                     continue
         dropped.append((_label(s), "budget"))
+        dropped_spans.append(s)
 
     chosen.sort(key=lambda c: (c.span.path, c.start))
     # Ids are 1-based in render order; the loop's edit format refers to spans by them.
     text = "".join(_chunk(c.span.path, c.start, c.end, c.span.name, c.why, c.text, i)
                    for i, c in enumerate(chosen, 1))
+    signatures: list[str] = []
+    from pca.agent.features import enabled  # lazy: the context package stays importable alone
+    if enabled("zoom-signatures"):
+        cands = [d for d in dropped_spans if d.kind in ("function", "method") and not TEST_PATH.search(d.path)]
+        if cands:
+            section = "SIGNATURES (read-only: these exist but are not shown in full; you cannot edit them here):\n"
+            lines: list[str] = []
+            for d in cands:
+                line = signature_line(d)
+                if count(text + section + "".join(x + "\n" for x in lines) + line + "\n" + "\n") > budget:
+                    break
+                lines.append(line)
+            if lines:
+                text = text + section + "".join(x + "\n" for x in lines) + "\n"
+                signatures = lines
     total = count(text)
     # Asserted, not assumed: per-span counts are summed before the join, and a counter that is
     # not additive (a real tokenizer merging across a boundary) could push the render over. An
@@ -442,4 +658,4 @@ def build_context(
     seeded = any(c.score >= S_FRAME for c in chosen)
     if not seeded:
         notes.append("every seed was too large to fit even as a window")
-    return Context(text, chosen, dropped, budget, total, seeded, "; ".join(notes))
+    return Context(text, chosen, dropped, budget, total, seeded, "; ".join(notes), signatures)

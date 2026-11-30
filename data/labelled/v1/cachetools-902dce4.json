@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-902dce4",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "902dce4b450e1159f75ee00339767f829b82826d",
+  "parent": "005a7aea75de0e20f6f4c586f255f913be0936ec",
+  "title": "Reduce number of decorator lock/unlock operations in case of cache miss.",
+  "src_patch": "diff --git a/src/cachetools/_decorators.py b/src/cachetools/_decorators.py\nindex a5470f5..fcac1e0 100644\n--- a/src/cachetools/_decorators.py\n+++ b/src/cachetools/_decorators.py\n@@ -7,21 +7,20 @@ def _cached_locked_info(func, cache, key, lock, info):\n     def wrapper(*args, **kwargs):\n         nonlocal hits, misses\n         k = key(*args, **kwargs)\n-        try:\n-            with lock:\n+        with lock:\n+            try:\n                 result = cache[k]\n                 hits += 1\n                 return result\n-        except KeyError:\n-            with lock:\n+            except KeyError:\n                 misses += 1\n         v = func(*args, **kwargs)\n-        # in case of a race, prefer the item already in the cache\n-        try:\n-            with lock:\n+        with lock:\n+            try:\n+                # in case of a race, prefer the item already in the cache\n                 return cache.setdefault(k, v)\n-        except ValueError:\n-            return v  # value too large\n+            except ValueError:\n+                return v  # value too large\n \n     def cache_clear():\n         nonlocal hits, misses\n@@ -87,18 +86,18 @@ def _uncached_info(func, info):\n def _cached_locked(func, cache, key, lock):\n     def wrapper(*args, **kwargs):\n         k = key(*args, **kwargs)\n-        try:\n-            with lock:\n+        with lock:\n+            try:\n                 return cache[k]\n-        except KeyError:\n-            pass  # key not found\n+            except KeyError:\n+                pass  # key not found\n         v = func(*args, **kwargs)\n-        # in case of a race, prefer the item already in the cache\n-        try:\n-            with lock:\n+        with lock:\n+            try:\n+                # in case of a race, prefer the item already in the cache\n                 return cache.setdefault(k, v)\n-        except ValueError:\n-            return v  # value too large\n+            except ValueError:\n+                return v  # value too large\n \n     def cache_clear():\n         with lock:\n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex bad6d90..13600c8 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -165,32 +165,28 @@ class CacheWrapperTest(unittest.TestCase, DecoratorTestMixin):\n         self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n \n     def test_decorator_lock_info(self):\n-        # hit: lock.count += 1\n-        # miss: lock.count += 3 (get, update missed, set)\n-        # info: lock.count += 1\n-        # clear: lock.count += 1\n         cache = self.cache(2)\n         lock = CountedLock()\n         wrapper = cachetools.cached(cache, lock=lock, info=True)(self.func)\n         self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n         self.assertEqual(lock.count, 1)\n         self.assertEqual(wrapper(0), 0)\n-        self.assertEqual(lock.count, 4)\n+        self.assertEqual(lock.count, 3)\n         self.assertEqual(wrapper.cache_info(), (0, 1, 2, 1))\n-        self.assertEqual(lock.count, 5)\n+        self.assertEqual(lock.count, 4)\n         self.assertEqual(wrapper(1), 1)\n-        self.assertEqual(lock.count, 8)\n+        self.assertEqual(lock.count, 6)\n         self.assertEqual(wrapper.cache_info(), (0, 2, 2, 2))\n-        self.assertEqual(lock.count, 9)\n+        self.assertEqual(lock.count, 7)\n         self.assertEqual(wrapper(0), 0)\n-        self.assertEqual(lock.count, 10)\n+        self.assertEqual(lock.count, 8)\n         self.assertEqual(wrapper.cache_info(), (1, 2, 2, 2))\n-        self.assertEqual(lock.count, 11)\n+        self.assertEqual(lock.count, 9)\n         wrapper.cache_clear()\n-        self.assertEqual(lock.count, 12)\n+        self.assertEqual(lock.count, 10)\n         self.assertEqual(len(cache), 0)\n         self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n-        self.assertEqual(lock.count, 13)\n+        self.assertEqual(lock.count, 11)\n \n     def test_zero_size_cache_decorator(self):\n         cache = self.cache(0)\n",
+  "src_files": [
+    "src/cachetools/_decorators.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_lock_info"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.CacheWrapperTest::test_decorator_lock_info"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_lock_info",
+      "kind": "failure",
+      "message": "AssertionError: 4 != 3",
+      "text": "tests/test_cached.py:174: in test_decorator_lock_info\n    self.assertEqual(lock.count, 3)\nE   AssertionError: 4 != 3"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

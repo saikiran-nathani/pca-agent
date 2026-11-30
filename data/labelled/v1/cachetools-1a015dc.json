@@ -1,0 +1,34 @@
+{
+  "id": "cachetools-1a015dc",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "1a015dc6b5fd9300c1176980d03603c8888e8303",
+  "parent": "e9977edb81e632c48ffe372477a508fba78f98c4",
+  "title": "Add the `keys.typedmethodkey` decorator",
+  "src_patch": "diff --git a/src/cachetools/keys.py b/src/cachetools/keys.py\nindex f2feb41..8689b17 100644\n--- a/src/cachetools/keys.py\n+++ b/src/cachetools/keys.py\n@@ -1,6 +1,6 @@\n \"\"\"Key functions for memoizing decorators.\"\"\"\n \n-__all__ = (\"hashkey\", \"methodkey\", \"typedkey\")\n+__all__ = (\"hashkey\", \"methodkey\", \"typedkey\", \"typedmethodkey\")\n \n \n class _HashedTuple(tuple):\n@@ -55,3 +55,8 @@ def typedkey(*args, **kwargs):\n     key += tuple(type(v) for v in args)\n     key += tuple(type(v) for _, v in sorted(kwargs.items()))\n     return key\n+\n+\n+def typedmethodkey(self, *args, **kwargs):\n+    \"\"\"Return a typed cache key for use with cached methods.\"\"\"\n+    return typedkey(*args, **kwargs)\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex f5424fa..20429ba 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -14,8 +14,8 @@ class Cached:\n         self.count += 1\n         return count\n \n-    @cachedmethod(lambda self: self.cache, key=keys.typedkey)\n-    def get_typed(self, value):\n+    @cachedmethod(lambda self: self.cache, key=keys.typedmethodkey)\n+    def get_typedmethod(self, value):\n         count = self.count\n         self.count += 1\n         return count\n@@ -67,16 +67,16 @@ class CachedMethodTest(unittest.TestCase):\n         cached.cache.clear()\n         self.assertEqual(cached.get(1), 2)\n \n-    def test_typed_dict(self):\n+    def test_typedmethod_dict(self):\n         cached = Cached(LRUCache(maxsize=2))\n \n-        self.assertEqual(cached.get_typed(0), 0)\n-        self.assertEqual(cached.get_typed(1), 1)\n-        self.assertEqual(cached.get_typed(1), 1)\n-        self.assertEqual(cached.get_typed(1.0), 2)\n-        self.assertEqual(cached.get_typed(1.0), 2)\n-        self.assertEqual(cached.get_typed(0.0), 3)\n-        self.assertEqual(cached.get_typed(0), 4)\n+        self.assertEqual(cached.get_typedmethod(0), 0)\n+        self.assertEqual(cached.get_typedmethod(1), 1)\n+        self.assertEqual(cached.get_typedmethod(1), 1)\n+        self.assertEqual(cached.get_typedmethod(1.0), 2)\n+        self.assertEqual(cached.get_typedmethod(1.0), 2)\n+        self.assertEqual(cached.get_typedmethod(0.0), 3)\n+        self.assertEqual(cached.get_typedmethod(0), 4)\n \n     def test_lru(self):\n         cached = Cached(LRUCache(maxsize=2))\n@@ -90,16 +90,16 @@ class CachedMethodTest(unittest.TestCase):\n         cached.cache.clear()\n         self.assertEqual(cached.get(1), 2)\n \n-    def test_typed_lru(self):\n+    def test_typedmethod_lru(self):\n         cached = Cached(LRUCache(maxsize=2))\n \n-        self.assertEqual(cached.get_typed(0), 0)\n-        self.assertEqual(cached.get_typed(1), 1)\n-        self.assertEqual(cached.get_typed(1), 1)\n-        self.assertEqual(cached.get_typed(1.0), 2)\n-        self.assertEqual(cached.get_typed(1.0), 2)\n-        self.assertEqual(cached.get_typed(0.0), 3)\n-        self.assertEqual(cached.get_typed(0), 4)\n+        self.assertEqual(cached.get_typedmethod(0), 0)\n+        self.assertEqual(cached.get_typedmethod(1), 1)\n+        self.assertEqual(cached.get_typedmethod(1), 1)\n+        self.assertEqual(cached.get_typedmethod(1.0), 2)\n+        self.assertEqual(cached.get_typedmethod(1.0), 2)\n+        self.assertEqual(cached.get_typedmethod(0.0), 3)\n+        self.assertEqual(cached.get_typedmethod(0), 4)\n \n     def test_nospace(self):\n         cached = Cached(LRUCache(maxsize=0))\n@@ -141,10 +141,10 @@ class CachedMethodTest(unittest.TestCase):\n         self.assertEqual(cached.get(1), 2)\n         self.assertEqual(cached.get(1.0), 2)\n \n-        ref = cached.get_typed(1)\n+        ref = cached.get_typedmethod(1)\n         self.assertEqual(ref, 3)\n-        self.assertEqual(cached.get_typed(1), 3)\n-        self.assertEqual(cached.get_typed(1.0), 4)\n+        self.assertEqual(cached.get_typedmethod(1), 3)\n+        self.assertEqual(cached.get_typedmethod(1.0), 4)\n \n         cached.cache.clear()\n         self.assertEqual(cached.get(1), 5)\n",
+  "src_files": [
+    "src/cachetools/keys.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [],
+  "fail_to_pass": [
+    "tests.test_cachedmethod"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod",
+      "kind": "error",
+      "message": "collection failure",
+      "text": "tests/test_cachedmethod.py:6: in <module>\n    class Cached:\ntests/test_cachedmethod.py:17: in Cached\n    @cachedmethod(lambda self: self.cache, key=keys.typedmethodkey)\n                                               ^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'cachetools.keys' has no attribute 'typedmethodkey'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "Closes: https://github.com/tkem/cachetools/issues/296",
+  "notes": ""
+}

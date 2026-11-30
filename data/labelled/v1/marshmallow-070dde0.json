@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-070dde0",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "070dde08bad456e743a0d2e1842c142a799a9568",
+  "parent": "fea5428567960f15be0c9a3a4b99c0d9bb63848c",
+  "title": "Fix Constant field with required=True raising ValueError (#2901)",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex b081b4ba..1c2e72e0 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -2074,10 +2074,20 @@ class Constant(Field[_ContantT]):\n     _CHECK_ATTRIBUTE = False\n \n     def __init__(self, constant: _ContantT, **kwargs: Unpack[_BaseFieldKwargs]):\n-        kwargs[\"load_default\"] = constant\n-        kwargs[\"dump_default\"] = constant\n         super().__init__(**kwargs)\n         self.constant = constant\n+        self.load_default = constant\n+        self.dump_default = constant\n+        # If allow_none was not explicitly provided and the constant is None,\n+        # None should be considered valid (mirrors Field.__init__ logic).\n+        if kwargs.get(\"allow_none\") is None and constant is None:\n+            self.allow_none = True\n+\n+    def _validate_missing(self, value):\n+        # Omit check for value is missing_\n+        # Below is just a paranoid check\n+        if value is None and not self.allow_none:\n+            raise self.make_error(\"null\")\n \n     def _serialize(self, value, *args, **kwargs) -> _ContantT:\n         return self.constant\n",
+  "test_patch": "diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex 7cbe28e4..f09fbec4 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -1422,6 +1422,14 @@ class TestFieldDeserialization:\n         assert sch.load({})[\"foo\"] is None\n         assert sch.load({\"foo\": \"ignored\"})[\"foo\"] is None\n \n+    def test_constant_with_required(self):\n+        class MySchema(Schema):\n+            foo = fields.Constant(42, required=True)\n+\n+        sch = MySchema()\n+        assert sch.load({})[\"foo\"] == 42\n+        assert sch.load({\"foo\": 99})[\"foo\"] == 42\n+\n     def test_field_deserialization_with_user_validator_function(self):\n         field = fields.String(validate=predicate(lambda s: s.lower() == \"valid\"))\n         assert field.deserialize(\"Valid\") == \"Valid\"\n",
+  "src_files": [
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/test_deserialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestFieldDeserialization::test_constant_with_required"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestFieldDeserialization::test_constant_with_required"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_constant_with_required",
+      "kind": "failure",
+      "message": "ValueError: 'load_default' must not be set for required fields.",
+      "text": "tests/test_deserialization.py:1426: in test_constant_with_required\n    class MySchema(Schema):\ntests/test_deserialization.py:1427: in MySchema\n    foo = fields.Constant(42, required=True)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:2079: in __init__\n    super().__init__(**kwargs)\nsrc/marshmallow/fields.py:217: in __init__\n    raise ValueError(\"'load_default' must not be set for required fields.\")\nE   ValueError: 'load_default' must not be set for required fields."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Fix Constant field with required=True raising ValueError\n\nConstant.__init__ now sets load_default and dump_default after\nsuper().__init__() to avoid the required/load_default conflict\ncheck. Also overrides _validate_missing to skip the required\ncheck since a Constant always provides a value.\n\nThe allow_none fix from #2894 is preserved by explicitly setting\nself.allow_none = True when the constant is None and allow_none\nwas not provided.\n\nFixes #2900.\n\nCo-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>\n\n* add comment\n\n* update changelog and authors\n\n---------\n\nCo-authored-by: Claude Opus 4.6 <noreply@anthropic.com>\nCo-authored-by: Steven Loria <git@stevenloria.com>",
+  "notes": ""
+}

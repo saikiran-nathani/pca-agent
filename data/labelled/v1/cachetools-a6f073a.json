@@ -1,0 +1,45 @@
+{
+  "id": "cachetools-a6f073a",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "a6f073a71633373bdec6d40d39bbef3383ce022a",
+  "parent": "d0efb773252f2f94d450bc7747e3fc3faaa42f9a",
+  "title": "Drop support for @cached(cache=None).",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex ffe3035..c67c44d 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -754,6 +754,11 @@ def cached(cache, key=keys.hashkey, lock=None, condition=None, info=False):\n     \"\"\"\n     from ._cached import _wrapper\n \n+    # TODO: require cache to be an instance of collections.abc.Mapping,\n+    # as with @cachedmethod if info=True?\n+    if cache is None:  # no longer supported since v8.0.0\n+        raise TypeError(\"cache must not be None\")\n+\n     def decorator(func):\n         if info:\n             if isinstance(cache, Cache):\ndiff --git a/src/cachetools/_cached.py b/src/cachetools/_cached.py\nindex 73257c3..1d7addc 100644\n--- a/src/cachetools/_cached.py\n+++ b/src/cachetools/_cached.py\n@@ -5,7 +5,6 @@\n __all__ = ()\n \n import functools\n-import warnings\n \n # At least for now, the implementation prefers clarity and performance\n # over ease of maintenance, thus providing separate wrappers for\n@@ -136,24 +135,6 @@ def _unlocked_info(func, cache, key, info):\n     return wrapper\n \n \n-def _uncached_info(func, info):\n-    misses = 0\n-\n-    def wrapper(*args, **kwargs):\n-        nonlocal misses\n-        misses += 1\n-        return func(*args, **kwargs)\n-\n-    def cache_clear():\n-        nonlocal misses\n-        misses = 0\n-\n-    functools.update_wrapper(wrapper, func)\n-    wrapper.cache_clear = cache_clear\n-    wrapper.cache_info = lambda: info(0, misses)\n-    return wrapper\n-\n-\n def _condition(func, cache, key, lock, cond):\n     pending = set()\n \n@@ -236,27 +217,9 @@ def _unlocked(func, cache, key):\n     return wrapper\n \n \n-def _uncached(func):\n-    def wrapper(*args, **kwargs):\n-        return func(*args, **kwargs)\n-\n-    functools.update_wrapper(wrapper, func)\n-    wrapper.cache_clear = lambda: None\n-    return wrapper\n-\n-\n def _wrapper(func, cache, key, lock=None, cond=None, info=None):\n-    if cache is None:\n-        warnings.warn(\n-            \"@cachetools.cached(cache=None) is deprecated\",\n-            DeprecationWarning,\n-            stacklevel=3,\n-        )\n-\n     if info is not None:\n-        if cache is None:\n-            wrapper = _uncached_info(func, info)\n-        elif cond is not None and lock is not None:\n+        if cond is not None and lock is not None:\n             wrapper = _condition_info(func, cache, key, lock, cond, info)\n         elif cond is not None:\n             wrapper = _condition_info(func, cache, key, cond, cond, info)\n@@ -265,9 +228,7 @@ def _wrapper(func, cache, key, lock=None, cond=None, info=None):\n         else:\n             wrapper = _unlocked_info(func, cache, key, info)\n     else:\n-        if cache is None:\n-            wrapper = _uncached(func)\n-        elif cond is not None and lock is not None:\n+        if cond is not None and lock is not None:\n             wrapper = _condition(func, cache, key, lock, cond)\n         elif cond is not None:\n             wrapper = _condition(func, cache, key, cond, cond)\n@@ -275,7 +236,6 @@ def _wrapper(func, cache, key, lock=None, cond=None, info=None):\n             wrapper = _locked(func, cache, key, lock)\n         else:\n             wrapper = _unlocked(func, cache, key)\n-\n     wrapper.cache = cache\n     wrapper.cache_key = key\n     wrapper.cache_lock = lock if lock is not None else cond\n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex 4b747fc..5aff73c 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -1,5 +1,4 @@\n import unittest\n-import warnings\n \n import cachetools\n import cachetools.keys\n@@ -476,44 +475,60 @@ class DictWrapperTest(unittest.TestCase, DecoratorTestMixin):\n         self.assertEqual(wrapper.cache_info(), (0, 0, None, 0))\n \n \n-class NoneWrapperTest(unittest.TestCase):\n-    def func(self, *args, **kwargs):\n-        return args + tuple(kwargs.items())\n+class NonMappingWrapperTest(unittest.TestCase, DecoratorTestMixin):\n+    class NonMappingCache:\n+        \"\"\"Duck-typed cache that is not a `collections.abc.Mapping` instance.\"\"\"\n \n-    def test_decorator(self):\n-        with warnings.catch_warnings(record=True) as w:\n-            wrapper = cachetools.cached(None)(self.func)\n-            self.assertIs(w[0].category, DeprecationWarning)\n+        def __init__(self):\n+            self.__data = {}\n \n-        self.assertEqual(wrapper(0), (0,))\n-        self.assertEqual(wrapper(1), (1,))\n-        self.assertEqual(wrapper(1, foo=\"bar\"), (1, (\"foo\", \"bar\")))\n+        def __contains__(self, key):\n+            return key in self.__data\n \n-    def test_decorator_attributes(self):\n-        with warnings.catch_warnings(record=True) as w:\n-            wrapper = cachetools.cached(None)(self.func)\n-            self.assertIs(w[0].category, DeprecationWarning)\n+        def __getitem__(self, key):\n+            return self.__data[key]\n \n-        self.assertIs(wrapper.cache, None)\n-        self.assertIs(wrapper.cache_key, cachetools.keys.hashkey)\n-        self.assertIs(wrapper.cache_lock, None)\n+        def __setitem__(self, key, value):\n+            self.__data[key] = value\n \n-    def test_decorator_clear(self):\n-        with warnings.catch_warnings(record=True) as w:\n-            wrapper = cachetools.cached(None)(self.func)\n-            self.assertIs(w[0].category, DeprecationWarning)\n+        def __len__(self):\n+            return len(self.__data)\n \n-        wrapper.cache_clear()  # no-op\n+        def setdefault(self, key, value=None):\n+            return self.__data.setdefault(key, value)\n \n-    def test_decorator_info(self):\n-        with warnings.catch_warnings(record=True) as w:\n-            wrapper = cachetools.cached(None, info=True)(self.func)\n-            self.assertIs(w[0].category, DeprecationWarning)\n+        def clear(self):\n+            self.__data.clear()\n+\n+    def cache(self, minsize):\n+        return self.NonMappingCache()\n \n+    def test_decorator_info(self):\n+        # neither maxsize nor currsize can be determined for non-mappings\n+        cache = self.cache(2)\n+        wrapper = cachetools.cached(cache, info=True)(self.func)  # type: ignore\n         self.assertEqual(wrapper.cache_info(), (0, 0, 0, 0))\n-        self.assertEqual(wrapper(0), (0,))\n+        self.assertEqual(wrapper(0), 0)\n         self.assertEqual(wrapper.cache_info(), (0, 1, 0, 0))\n-        self.assertEqual(wrapper(1), (1,))\n+        self.assertEqual(wrapper(1), 1)\n         self.assertEqual(wrapper.cache_info(), (0, 2, 0, 0))\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(wrapper.cache_info(), (1, 2, 0, 0))\n         wrapper.cache_clear()\n+        self.assertEqual(len(cache), 0)\n         self.assertEqual(wrapper.cache_info(), (0, 0, 0, 0))\n+\n+\n+class InvalidCacheTest(unittest.TestCase):\n+    def func(self, *args, **kwargs):\n+        return args + tuple(kwargs.items())\n+\n+    def test_decorator(self):\n+        # passing cache=None is no longer supported since v8.0.0\n+        with self.assertRaisesRegex(TypeError, \"None\"):\n+            cachetools.cached(None)  # type: ignore\n+\n+    def test_decorator_info(self):\n+        # passing cache=None is no longer supported since v8.0.0\n+        with self.assertRaisesRegex(TypeError, \"None\"):\n+            cachetools.cached(None, info=True)  # type: ignore\n",
+  "src_files": [
+    "src/cachetools/__init__.py",
+    "src/cachetools/_cached.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::InvalidCacheTest::test_decorator",
+    "tests/test_cached.py::InvalidCacheTest::test_decorator_info"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.InvalidCacheTest::test_decorator",
+    "tests.test_cached.InvalidCacheTest::test_decorator_info"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.InvalidCacheTest::test_decorator",
+      "kind": "failure",
+      "message": "AssertionError: TypeError not raised",
+      "text": "tests/test_cached.py:528: in test_decorator\n    with self.assertRaisesRegex(TypeError, \"None\"):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: TypeError not raised"
+    },
+    {
+      "test": "tests.test_cached.InvalidCacheTest::test_decorator_info",
+      "kind": "failure",
+      "message": "AssertionError: TypeError not raised",
+      "text": "tests/test_cached.py:533: in test_decorator_info\n    with self.assertRaisesRegex(TypeError, \"None\"):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: TypeError not raised"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-36d4e87",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "36d4e87f3fd6ec557323e150dcb40123312f2730",
+  "parent": "6f23e2a7b75a42d30cb9d890ab3ca4059ee01bfd",
+  "title": "Forward \"pending\" keyword argument in cached methods.",
+  "src_patch": "diff --git a/src/cachetools/_cachedmethod.py b/src/cachetools/_cachedmethod.py\nindex 971a94f..665cf41 100644\n--- a/src/cachetools/_cachedmethod.py\n+++ b/src/cachetools/_cachedmethod.py\n@@ -181,7 +181,7 @@ def _condition(method, cache, key, lock, cond):\n     # backward-compatible weakref dictionary for Python >= 3.13\n     pending = weakref.WeakKeyDictionary()\n \n-    def wrapper(self, pending, *args, **kwargs):\n+    def wrapper(self, pending, /, *args, **kwargs):\n         c = cache(self)\n         k = key(self, *args, **kwargs)\n         with lock(self):\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex c02538f..3d08e53 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -706,6 +706,28 @@ class CacheMethodTest(unittest.TestCase, MethodDecoratorTestMixin):\n         self.assertEqual(super(GrandChild, cached).get_typed(0), 1)\n         self.assertEqual(super(Child, cached).get_typed(0.0), 0)\n \n+    def test_cond_pending_keyword(self):\n+        # Up until cachetools v7.2.4, @cachedmethod with condition and\n+        # info=False raised a TypeError when the wrapped method\n+        # received a valid \"pending\" keyword argument.\n+        for info in (False, True):\n+            with self.subTest(info=info):\n+\n+                class Pending(Cached):\n+                    @cachedmethod(\n+                        lambda obj: obj.cache,\n+                        condition=lambda obj: obj.cond,\n+                        info=info,\n+                    )\n+                    def get_pending(self, pending):\n+                        return self.get(pending)\n+\n+                cached = Pending(self.cache(2))\n+                self.assertEqual(cached.get_pending(pending=0), 0)\n+                self.assertEqual(cached.get_pending(pending=0), 0)\n+                cached.get_pending.cache_clear()\n+                self.assertEqual(cached.get_pending(pending=0), 1)\n+\n \n class DictMethodTest(unittest.TestCase, MethodDecoratorTestMixin):\n     def cache(self, minsize, **_kwargs):\n",
+  "src_files": [
+    "src/cachetools/_cachedmethod.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::CacheMethodTest::test_cond_pending_keyword"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.CacheMethodTest::test_cond_pending_keyword"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_cond_pending_keyword",
+      "kind": "failure",
+      "message": "TypeError: _condition.<locals>.wrapper() got multiple values for argument 'pending'",
+      "text": "tests/test_cachedmethod.py:726: in test_cond_pending_keyword\n    self.assertEqual(cached.get_pending(pending=0), 0)\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/cachetools/_cachedmethod.py:222: in __call__\n    return wrapper(self._obj, self.__pending, *args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: _condition.<locals>.wrapper() got multiple values for argument 'pending'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "Co-authored-by: Thomas Kemmer <tkemmer@computer.org>",
+  "notes": ""
+}

@@ -1,0 +1,43 @@
+{
+  "id": "marshmallow-5761bea",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "5761beab3985d654d712f9326e08bfb2e2ec9c4c",
+  "parent": "d08471b17880c62b789971ada638707a11d3f8d4",
+  "title": "Fix Pluck handling of empty data_key",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex 4149a25e..52af41d7 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -710,7 +710,9 @@ class Pluck(Nested):\n     @property\n     def _field_data_key(self) -> str:\n         only_field = self.schema.fields[self.field_name]\n-        return only_field.data_key or self.field_name\n+        return (\n+            only_field.data_key if only_field.data_key is not None else self.field_name\n+        )\n \n     def _serialize(self, nested_obj, attr, obj, **kwargs):\n         ret = super()._serialize(nested_obj, attr, obj, **kwargs)\n",
+  "test_patch": "diff --git a/tests/test_fields.py b/tests/test_fields.py\nindex 77d2233d..b27c4c3e 100644\n--- a/tests/test_fields.py\n+++ b/tests/test_fields.py\n@@ -349,6 +349,22 @@ class TestNestedField:\n         }\n \n \n+class TestPluckFiekd:\n+    @pytest.mark.parametrize(\"many\", [False, True])\n+    def test_pluck_empty_data_key(self, many):\n+        class ChildSchema(Schema):\n+            value = fields.Integer(data_key=\"\")\n+\n+        class ParentSchema(Schema):\n+            child = fields.Pluck(ChildSchema, \"value\", many=many)\n+\n+        schema = ParentSchema()\n+        serialized = {\"child\": [2, 3] if many else 2}\n+        deserialized = {\"child\": [{\"value\": 2}, {\"value\": 3}] if many else {\"value\": 2}}\n+        assert schema.load(serialized) == deserialized\n+        assert schema.dump(deserialized) == serialized\n+\n+\n class TestListNested:\n     @pytest.mark.parametrize(\"param\", (\"only\", \"exclude\", \"dump_only\", \"load_only\"))\n     def test_list_nested_only_exclude_dump_only_load_only_propagated_to_nested(\n",
+  "src_files": [
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/test_fields.py"
+  ],
+  "selector": [
+    "tests/test_fields.py::TestPluckFiekd::test_pluck_empty_data_key"
+  ],
+  "fail_to_pass": [
+    "tests.test_fields.TestPluckFiekd::test_pluck_empty_data_key[False]",
+    "tests.test_fields.TestPluckFiekd::test_pluck_empty_data_key[True]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_fields.TestPluckFiekd::test_pluck_empty_data_key[False]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: {'child': {'value': ['Unknown field.']}}",
+      "text": "tests/test_fields.py:364: in test_pluck_empty_data_key\n    assert schema.load(serialized) == deserialized\n           ^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/schema.py:734: in load\n    return self._do_load(\nsrc/marshmallow/schema.py:942: in _do_load\n    raise exc\nE   marshmallow.exceptions.ValidationError: {'child': {'value': ['Unknown field.']}}"
+    },
+    {
+      "test": "tests.test_fields.TestPluckFiekd::test_pluck_empty_data_key[True]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: {'child': {0: {'value': ['Unknown field.']}, 1: {'value': ['Unknown field.']}}}",
+      "text": "tests/test_fields.py:364: in test_pluck_empty_data_key\n    assert schema.load(serialized) == deserialized\n           ^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/schema.py:734: in load\n    return self._do_load(\nsrc/marshmallow/schema.py:942: in _do_load\n    raise exc\nE   marshmallow.exceptions.ValidationError: {'child': {0: {'value': ['Unknown field.']}, 1: {'value': ['Unknown field.']}}}"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

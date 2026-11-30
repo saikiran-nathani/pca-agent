@@ -235,6 +235,19 @@ second one first, because that is where the measurement is cleanest.
 > gate and dogfooding (it is installed and proven); `1.5b-base` stays the completion model; the
 > default for each is chosen from phase 5's three-size board.
 
+> **Updated 2026-11-29 (results/11).** Three real humanize PRs, same protocol: `qwen3-coder:30b`
+> closed 1 (#392) and is ~3× faster per run (MoE, ~3B active); `qwen2.5-coder:32b` closed 0 (best
+> 22/25 on #354). `qwen3-coder:30b` cannot do FIM through Ollama (no suffix slot), so it can only
+> take the loop, not completion. **Recommendation, if you want to switch now:** `PCA_MODEL=qwen3-coder:30b`
+> as the loop default, `qwen2.5-coder:1.5b-base` for completion. One pass in three tasks is a data
+> point, not a rate; phase 5 decides it properly.
+
+> **Updated 2026-11-29 (results/13).** Now a rate: the 22-item dev set, same loop, same protocol.
+> `qwen3-coder:30b` fixed **8/22 in 15 min** — twice, the same 8 items; `qwen2.5-coder:32b` fixed **3/22
+> in 76 min**. With the features promoted the same day, `qwen3-coder:30b` reached 10/22 in an A/B.
+> **Recommendation:** make `qwen3-coder:30b` the loop default (one line in `src/pca/cli.py`). The code
+> is unchanged until you decide.
+
 `SK:`
 
 ---

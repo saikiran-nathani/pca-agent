@@ -1,0 +1,37 @@
+{
+  "id": "python-slugify-cf6cd3d",
+  "repo": "un33k/python-slugify",
+  "url": "https://github.com/un33k/python-slugify",
+  "licence": "MIT",
+  "commit": "cf6cd3dad45dea9641755adab80c00a9dbaee709",
+  "parent": "2fe6cec4842039814217cb8d089c6fcb9f8c154b",
+  "title": "Skip the transliteration backend for ASCII text (#201)",
+  "src_patch": "diff --git a/slugify/_legacy.py b/slugify/_legacy.py\nindex 30e2aa0..c0dfd67 100644\n--- a/slugify/_legacy.py\n+++ b/slugify/_legacy.py\n@@ -48,6 +48,9 @@ def _decode_entities(text: str, entities: bool, decimal: bool, hexadecimal: bool\n \n \n def _transliterate(text: str, backend: Backend) -> str:\n+    # Non-behavioral: every backend maps 7-bit ASCII to itself, so skip importing one.\n+    if text.isascii():\n+        return text\n     if backend == 'auto':\n         try:\n             module = import_module('unidecode')\ndiff --git a/slugify/slugify.py b/slugify/slugify.py\nindex ebe424a..f9539c1 100644\n--- a/slugify/slugify.py\n+++ b/slugify/slugify.py\n@@ -49,6 +49,9 @@ def _decode_entities(text: str, entities: bool, decimal: bool, hexadecimal: bool\n \n \n def _transliterate(text: str, backend: Backend) -> str:\n+    # Every backend maps 7-bit ASCII to itself; skip importing one (text-unidecode's table is ~3 MB).\n+    if text.isascii():\n+        return text\n     if backend == 'auto':\n         try:\n             module = import_module('unidecode')\n",
+  "test_patch": "diff --git a/tests/test_release.py b/tests/test_release.py\nindex 83c11ec..d7a1dbc 100644\n--- a/tests/test_release.py\n+++ b/tests/test_release.py\n@@ -241,20 +241,27 @@ class ReleaseRegressionTests(unittest.TestCase):\n     def test_backend_selection_and_no_fallback_on_broken_install(self):\n         with patch.object(core, 'import_module') as load:\n             load.return_value.unidecode.return_value = 'chosen'\n-            self.assertEqual(slugify('x'), 'chosen')\n+            self.assertEqual(slugify('\u00e9'), 'chosen')\n             load.assert_called_once_with('unidecode')\n         with patch.object(core, 'import_module', side_effect=ModuleNotFoundError(name='dependency')):\n             with self.assertRaises(ModuleNotFoundError) as error:\n-                slugify('x')\n+                slugify('\u00e9')\n             self.assertEqual(error.exception.name, 'dependency')\n         with patch.object(core, 'import_module', side_effect=ModuleNotFoundError(name='anyascii')):\n             with self.assertRaises(ModuleNotFoundError):\n-                slugify('x', backend='anyascii')\n+                slugify('\u00e9', backend='anyascii')\n         with patch.object(core, 'import_module', side_effect=AssertionError('must not import')):\n             self.assertEqual(slugify('\u5f71\u5e2b\u55ce', allow_unicode=True, backend='anyascii'), '\u5f71\u5e2b\u55ce')\n         with self.assertRaisesRegex(ValueError, 'backend'):\n             slugify('x', backend='invalid')\n \n+    def test_ascii_input_skips_backend_import(self):\n+        legacy = importlib.import_module('slugify._legacy')\n+        for module, call in ((core, slugify), (legacy, public_slugify)):\n+            with self.subTest(module=module.__name__):\n+                with patch.object(module, 'import_module', side_effect=AssertionError('must not import')):\n+                    self.assertEqual(call('Living Room &amp; Kitchen 2'), 'living-room-kitchen-2')\n+\n     def test_auto_falls_back_only_when_unidecode_missing(self):\n         original = core.import_module\n \n",
+  "src_files": [
+    "slugify/_legacy.py",
+    "slugify/slugify.py"
+  ],
+  "test_files": [
+    "tests/test_release.py"
+  ],
+  "selector": [
+    "tests/test_release.py::ReleaseRegressionTests::test_ascii_input_skips_backend_import"
+  ],
+  "fail_to_pass": [
+    "tests.test_release.ReleaseRegressionTests::test_ascii_input_skips_backend_import"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_release.ReleaseRegressionTests::test_ascii_input_skips_backend_import",
+      "kind": "failure",
+      "message": "AssertionError: must not import",
+      "text": "tests/test_release.py:263: in test_ascii_input_skips_backend_import\n    self.assertEqual(call('Living Room &amp; Kitchen 2'), 'living-room-kitchen-2')\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nslugify/slugify.py:216: in slugify\n    return _modern_slugify(\nslugify/slugify.py:155: in _modern_slugify\n    text = _transliterate(unicodedata.normalize('NFKD', text), backend)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nslugify/slugify.py:54: in _transliterate\n    module = import_module('unidecode')\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^\n/usr/local/lib/python3.12/unittest/mock.py:1139: in __call__\n    return self._mock_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n/usr/local/lib/python3.12/unittest/mock.py:1143: in _mock_call\n    return self._execute_mock_call(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n/usr/local/lib/python3.12/unittest/mock.py:1198: in _execute_mock_call\n    raise effect\nE   AssertionError: must not import"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "Every backend (text-unidecode, Unidecode, anyascii) maps 7-bit ASCII to\nitself, so ASCII input no longer imports one. With text-unidecode this\navoids loading its ~3 MB table for the common case of ASCII slugs.\nOutput is unchanged, including the frozen legacy differential.",
+  "notes": ""
+}

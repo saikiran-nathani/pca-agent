@@ -1,0 +1,34 @@
+{
+  "id": "marshmallow-4f4e048",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "4f4e0488daee3f2a263ce3b7951f5c10c3da1c94",
+  "parent": "07c9c18d8aad7a0f4c0da3e2611867d81eae79e6",
+  "title": "Expose Context context manager",
+  "src_patch": "diff --git a/src/marshmallow/__init__.py b/src/marshmallow/__init__.py\nindex b4ff0bdb..f5ea026a 100644\n--- a/src/marshmallow/__init__.py\n+++ b/src/marshmallow/__init__.py\n@@ -16,6 +16,7 @@ from marshmallow.decorators import (\n from marshmallow.exceptions import ValidationError\n from marshmallow.schema import (\n     CONTEXT,\n+    Context,\n     Schema,\n     SchemaOpts,\n )\n@@ -71,6 +72,7 @@ __all__ = [\n     \"EXCLUDE\",\n     \"INCLUDE\",\n     \"RAISE\",\n+    \"Context\",\n     \"Schema\",\n     \"SchemaOpts\",\n     \"fields\",\n",
+  "test_patch": "diff --git a/tests/test_schema.py b/tests/test_schema.py\nindex 604be3c8..d47990f0 100644\n--- a/tests/test_schema.py\n+++ b/tests/test_schema.py\n@@ -11,6 +11,7 @@ from marshmallow import (\n     EXCLUDE,\n     INCLUDE,\n     RAISE,\n+    Context,\n     Schema,\n     class_registry,\n     fields,\n@@ -2185,6 +2186,15 @@ class TestContext:\n         assert ctx_schema.load({\"ctx_fld\": 1}, context={\"factor\": 2}) == {\"ctx_fld\": 2}\n         assert ctx_schema.dump({\"ctx_fld\": 1}) == {\"ctx_fld\": 1}\n         assert ctx_schema.dump({\"ctx_fld\": 1}, context={\"factor\": 2}) == {\"ctx_fld\": 2}\n+        with Context({\"factor\": 3}):\n+            assert ctx_schema.load({\"ctx_fld\": 1}) == {\"ctx_fld\": 3}\n+            assert ctx_schema.load({\"ctx_fld\": 1}, context={\"factor\": 4}) == {\n+                \"ctx_fld\": 4\n+            }\n+            assert ctx_schema.dump({\"ctx_fld\": 1}) == {\"ctx_fld\": 3}\n+            assert ctx_schema.dump({\"ctx_fld\": 1}, context={\"factor\": 4}) == {\n+                \"ctx_fld\": 4\n+            }\n \n     def test_context_method(self):\n         owner = User(\"Joe\")\n",
+  "src_files": [
+    "src/marshmallow/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_schema.py"
+  ],
+  "selector": [],
+  "fail_to_pass": [
+    "tests.test_schema"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_schema",
+      "kind": "error",
+      "message": "collection failure",
+      "text": "ImportError while importing test module '/tmp/pca-verify-et9acpw2/repo/tests/test_schema.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/usr/local/lib/python3.12/importlib/__init__.py:90: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_schema.py:9: in <module>\n    from marshmallow import (\nE   ImportError: cannot import name 'Context' from 'marshmallow' (/tmp/pca-verify-et9acpw2/repo/src/marshmallow/__init__.py)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

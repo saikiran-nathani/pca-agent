@@ -1,0 +1,65 @@
+{
+  "id": "marshmallow-853b144",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "853b144e128e9150a30a78169b2a68e82e54b47d",
+  "parent": "bf33daf069fabd1b2ffb39d2d0cc14fb43644818",
+  "title": "URL User Info Validation (#2244)",
+  "src_patch": "diff --git a/src/marshmallow/validate.py b/src/marshmallow/validate.py\nindex 708fed85..9fb16c86 100644\n--- a/src/marshmallow/validate.py\n+++ b/src/marshmallow/validate.py\n@@ -131,9 +131,9 @@ class URL(Validator):\n                     # this is validated separately against allowed schemes, so in the regex\n                     # we simply want to capture its existence\n                     r\"(?:[a-z0-9\\.\\-\\+]*)://\",\n-                    # basic_auth, for URLs encoding a username:password\n+                    # userinfo, for URLs encoding authentication\n                     # e.g. 'ftp://foo:bar@ftp.example.org/'\n-                    r\"(?:[^:@]+?(:[^:@]*?)?@|)\",\n+                    r\"(?:(?:[a-z0-9\\-._~!$&'()*+,;=:]|%[0-9a-f]{2})*@)?\",\n                     # netloc, the hostname/domain part of the URL plus the optional port\n                     r\"(?:\",\n                     \"|\".join(hostname_variants),\n",
+  "test_patch": "diff --git a/tests/test_validate.py b/tests/test_validate.py\nindex 0d7c56cf..fcda4e81 100644\n--- a/tests/test_validate.py\n+++ b/tests/test_validate.py\n@@ -29,6 +29,9 @@ from marshmallow import ValidationError, validate\n         \"http://www.example.com:8000/foo\",\n         \"http://user@example.com\",\n         \"http://user:pass@example.com\",\n+        \"http://:pass@example.com\",\n+        \"http://@example.com\",\n+        \"http://AZaz09-._~%2A!$&'()*+,;=:@example.com\",\n     ],\n )\n def test_url_absolute_valid(valid_url):\n@@ -58,6 +61,12 @@ def test_url_absolute_valid(valid_url):\n         \" \",\n         \"\",\n         None,\n+        \"http://user@pass@example.com\",\n+        \"http://@pass@example.com\",\n+        \"http://@@example.com\",\n+        \"http://^@example.com\",\n+        \"http://%0G@example.com\",\n+        \"http://%@example.com\",\n     ],\n )\n def test_url_absolute_invalid(invalid_url):\n",
+  "src_files": [
+    "src/marshmallow/validate.py"
+  ],
+  "test_files": [
+    "tests/test_validate.py"
+  ],
+  "selector": [
+    "tests/test_validate.py::test_url_absolute_invalid",
+    "tests/test_validate.py::test_url_absolute_valid"
+  ],
+  "fail_to_pass": [
+    "tests.test_validate::test_url_absolute_invalid[http://%0G@example.com]",
+    "tests.test_validate::test_url_absolute_invalid[http://%@example.com]",
+    "tests.test_validate::test_url_absolute_invalid[http://^@example.com]",
+    "tests.test_validate::test_url_absolute_valid[http://:pass@example.com]",
+    "tests.test_validate::test_url_absolute_valid[http://@example.com]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_validate::test_url_absolute_invalid[http://^@example.com]",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE ValidationError",
+      "text": "tests/test_validate.py:74: in test_url_absolute_invalid\n    with pytest.raises(ValidationError):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE ValidationError"
+    },
+    {
+      "test": "tests.test_validate::test_url_absolute_invalid[http://%0G@example.com]",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE ValidationError",
+      "text": "tests/test_validate.py:74: in test_url_absolute_invalid\n    with pytest.raises(ValidationError):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE ValidationError"
+    },
+    {
+      "test": "tests.test_validate::test_url_absolute_invalid[http://%@example.com]",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE ValidationError",
+      "text": "tests/test_validate.py:74: in test_url_absolute_invalid\n    with pytest.raises(ValidationError):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE ValidationError"
+    },
+    {
+      "test": "tests.test_validate::test_url_absolute_valid[http://:pass@example.com]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:39: in test_url_absolute_valid\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:216: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    },
+    {
+      "test": "tests.test_validate::test_url_absolute_valid[http://@example.com]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:39: in test_url_absolute_valid\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:216: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Restrict URL userinfo to NWG RFC 3986\n\n* Update changelog\n\n---------\n\nCo-authored-by: Steven Loria <sloria1@gmail.com>",
+  "notes": ""
+}

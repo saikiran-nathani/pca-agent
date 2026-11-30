@@ -1,0 +1,44 @@
+{
+  "id": "python-slugify-8f9a550",
+  "repo": "un33k/python-slugify",
+  "url": "https://github.com/un33k/python-slugify",
+  "licence": "MIT",
+  "commit": "8f9a550a906701412c8fc93e731582098f2caee2",
+  "parent": "c442cd4cb61763c85b078d6ea83b5959c3ff364a",
+  "title": "Avoid trailing post-replacement delimiters in modern hard cuts (#200)",
+  "src_patch": "diff --git a/slugify/slugify.py b/slugify/slugify.py\nindex 0194378..ebe424a 100644\n--- a/slugify/slugify.py\n+++ b/slugify/slugify.py\n@@ -92,13 +92,18 @@ def _modern_truncate(text: str, max_length: int, word_boundary: bool, separator:\n     # A hard cut may shorten a word but must not emit a partial/trailing delimiter.\n     parts: list[str] = []\n     length = 0\n+    previous_index = 0\n     for index, word in enumerate(tokens):\n-        delimiter = separator if index else ''\n+        if not word:\n+            continue\n+        # Keep repeated delimiters with the next nonempty word until it fits.\n+        delimiter = separator * (index - previous_index)\n         remaining = max_length - length - len(delimiter)\n         if remaining <= 0:\n             break\n         parts.append(delimiter + word[:remaining])\n         length += len(delimiter) + min(len(word), remaining)\n+        previous_index = index\n         if len(word) > remaining:\n             break\n     return ''.join(parts)\n",
+  "test_patch": "diff --git a/tests/test_release.py b/tests/test_release.py\nindex 85ea4e9..83c11ec 100644\n--- a/tests/test_release.py\n+++ b/tests/test_release.py\n@@ -53,6 +53,32 @@ class ReleaseRegressionTests(unittest.TestCase):\n                                                  separator=separator, max_length=limit,\n                                                  word_boundary=boundary, save_order=order), expected)\n \n+    def test_modern_hard_cut_does_not_end_in_post_replacement_delimiters(self):\n+        cases = (\n+            ('one--two', '-', 4, 'one'),\n+            ('one--two', '-', 5, 'one'),\n+            ('one--two', '-', 6, 'one--t'),\n+            ('one--two', '::', 6, 'one'),\n+            ('one--two', '::', 7, 'one'),\n+            ('one--two', '::', 8, 'one::::t'),\n+            ('--one', '-', 2, ''),\n+            ('--one', '-', 3, '--o'),\n+            ('---', '-', 2, ''),\n+            ('x--two', 'x', 3, 'x'),\n+            ('one--two', '', 4, 'onet'),\n+        )\n+        for replacement, separator, limit, expected in cases:\n+            with self.subTest(replacement=replacement, separator=separator, limit=limit):\n+                self.assertEqual(slugify('value', replacements=[('value', replacement)],\n+                                         replacement_stage='post', allow_unicode=True,\n+                                         separator=separator, max_length=limit), expected)\n+\n+    def test_modern_word_boundary_hard_cut_keeps_delimiters_with_the_next_word(self):\n+        for order in (False, True):\n+            self.assertEqual(slugify('value', replacements=[('value', '--longword')],\n+                                     replacement_stage='post', allow_unicode=True,\n+                                     max_length=2, word_boundary=True, save_order=order), '')\n+\n     def test_cli_preserves_legacy_default_shape(self):\n         expected = dict(text='', entities=True, decimal=True, hexadecimal=True,\n                         max_length=0, word_boundary=False, save_order=False, separator='-',\n",
+  "src_files": [
+    "slugify/slugify.py"
+  ],
+  "test_files": [
+    "tests/test_release.py"
+  ],
+  "selector": [
+    "tests/test_release.py::ReleaseRegressionTests::test_modern_hard_cut_does_not_end_in_post_replacement_delimiters",
+    "tests/test_release.py::ReleaseRegressionTests::test_modern_word_boundary_hard_cut_keeps_delimiters_with_the_next_word"
+  ],
+  "fail_to_pass": [
+    "tests.test_release.ReleaseRegressionTests::test_modern_hard_cut_does_not_end_in_post_replacement_delimiters",
+    "tests.test_release.ReleaseRegressionTests::test_modern_word_boundary_hard_cut_keeps_delimiters_with_the_next_word"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_release.ReleaseRegressionTests::test_modern_hard_cut_does_not_end_in_post_replacement_delimiters",
+      "kind": "failure",
+      "message": "AssertionError: 'one-' != 'one'\n- one-\n?    -\n+ one",
+      "text": "tests/test_release.py:72: in test_modern_hard_cut_does_not_end_in_post_replacement_delimiters\n    self.assertEqual(slugify('value', replacements=[('value', replacement)],\nE   AssertionError: 'one-' != 'one'\nE   - one-\nE   ?    -\nE   + one"
+    },
+    {
+      "test": "tests.test_release.ReleaseRegressionTests::test_modern_word_boundary_hard_cut_keeps_delimiters_with_the_next_word",
+      "kind": "failure",
+      "message": "AssertionError: '-' != ''\n- -",
+      "text": "tests/test_release.py:78: in test_modern_word_boundary_hard_cut_keeps_delimiters_with_the_next_word\n    self.assertEqual(slugify('value', replacements=[('value', '--longword')],\nE   AssertionError: '-' != ''\nE   - -"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

@@ -1,0 +1,51 @@
+{
+  "id": "marshmallow-b4bdecd",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "b4bdecd4749ed20cf5cdc70f157dfa781fe27bde",
+  "parent": "8dd74114b3fce353bf19a6a6ec24e969b5771964",
+  "title": "Improve TimeDelta error handling (overflow, boolean)",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex c375e74c..8c64df89 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -1532,6 +1532,7 @@ class TimeDelta(Field[dt.timedelta]):\n     #: Default error messages.\n     default_error_messages = {\n         \"invalid\": \"Not a valid period of time.\",\n+        \"too_large\": \"Number too large.\",\n         \"format\": \"{input!r} cannot be formatted as a timedelta.\",\n     }\n \n@@ -1562,10 +1563,15 @@ class TimeDelta(Field[dt.timedelta]):\n     def _deserialize(self, value, attr, data, **kwargs) -> dt.timedelta:\n         if isinstance(value, dt.timedelta):\n             return value\n+        # (value is True or value is False) is ~5x faster than isinstance(value, bool)\n+        if value is True or value is False:\n+            raise self.make_error(\"invalid\", input=value)\n         try:\n             value = float(value)\n         except (TypeError, ValueError) as error:\n             raise self.make_error(\"invalid\") from error\n+        except OverflowError as error:\n+            raise self.make_error(\"too_large\") from error\n \n         kwargs = {self.precision: value}\n \n",
+  "test_patch": "diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex f0ae688c..ea26c4cd 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -864,7 +864,7 @@ class TestFieldDeserialization:\n         assert math.isclose(result.total_seconds() / unit_value, total_weeks_value)\n \n     @pytest.mark.parametrize(\n-        \"in_value\", [\"\", \"badvalue\", [], 9999999999, \"nan\", \"inf\", \"-inf\"]\n+        \"in_value\", [\"\", \"badvalue\", [], 9999999999, \"nan\", \"inf\", \"-inf\", True, False]\n     )\n     def test_invalid_timedelta_field_deserialization(self, in_value):\n         field = fields.TimeDelta(fields.TimeDelta.DAYS)\n@@ -872,6 +872,12 @@ class TestFieldDeserialization:\n             field.deserialize(in_value)\n         assert excinfo.value.args[0] == \"Not a valid period of time.\"\n \n+    def test_overflow_timedelta_field_deserialization(self):\n+        field = fields.TimeDelta(fields.TimeDelta.DAYS)\n+        with pytest.raises(ValidationError) as excinfo:\n+            field.deserialize(2**1024)\n+        assert excinfo.value.args[0] == \"Number too large.\"\n+\n     @pytest.mark.parametrize(\"format\", (None, \"%Y-%m-%d\"))\n     def test_date_field_deserialization(self, format):  # noqa: A002\n         field = fields.Date(format=format)\n",
+  "src_files": [
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/test_deserialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestFieldDeserialization::test_invalid_timedelta_field_deserialization",
+    "tests/test_deserialization.py::TestFieldDeserialization::test_overflow_timedelta_field_deserialization"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestFieldDeserialization::test_invalid_timedelta_field_deserialization[False]",
+    "tests.test_deserialization.TestFieldDeserialization::test_invalid_timedelta_field_deserialization[True]",
+    "tests.test_deserialization.TestFieldDeserialization::test_overflow_timedelta_field_deserialization"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_invalid_timedelta_field_deserialization[True]",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE ValidationError",
+      "text": "tests/test_deserialization.py:871: in test_invalid_timedelta_field_deserialization\n    with pytest.raises(ValidationError) as excinfo:\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE ValidationError"
+    },
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_invalid_timedelta_field_deserialization[False]",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE ValidationError",
+      "text": "tests/test_deserialization.py:871: in test_invalid_timedelta_field_deserialization\n    with pytest.raises(ValidationError) as excinfo:\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE ValidationError"
+    },
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_overflow_timedelta_field_deserialization",
+      "kind": "failure",
+      "message": "OverflowError: int too large to convert to float",
+      "text": "tests/test_deserialization.py:878: in test_overflow_timedelta_field_deserialization\n    field.deserialize(2**1024)\nsrc/marshmallow/fields.py:380: in deserialize\n    output = self._deserialize(value, attr, data, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:1566: in _deserialize\n    value = float(value)\n            ^^^^^^^^^^^^\nE   OverflowError: int too large to convert to float"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

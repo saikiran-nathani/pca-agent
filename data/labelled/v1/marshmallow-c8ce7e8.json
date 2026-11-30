@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-c8ce7e8",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "c8ce7e87027fdd4d5565c85f82b2008726edc4a1",
+  "parent": "c592536b649fab0bbfb4bc3f84b65577a13b8ca2",
+  "title": "Add a many Meta option",
+  "src_patch": "diff --git a/src/marshmallow/schema.py b/src/marshmallow/schema.py\nindex 4f2d0c76..99210ce7 100644\n--- a/src/marshmallow/schema.py\n+++ b/src/marshmallow/schema.py\n@@ -227,6 +227,7 @@ class SchemaOpts:\n         self.dump_only = getattr(meta, \"dump_only\", ())\n         self.unknown = validate_unknown_parameter_value(getattr(meta, \"unknown\", RAISE))\n         self.register = getattr(meta, \"register\", True)\n+        self.many = getattr(meta, \"many\", False)\n \n \n class Schema(base.SchemaABC, metaclass=SchemaMeta):\n@@ -343,6 +344,7 @@ class Schema(base.SchemaABC, metaclass=SchemaMeta):\n             `OrderedDict`.\n         - ``exclude``: Tuple or list of fields to exclude in the serialized result.\n             Nested fields can be represented with dot delimiters.\n+        - ``many``: Whether the data is a collection by default.\n         - ``dateformat``: Default format for `Date <fields.Date>` fields.\n         - ``datetimeformat``: Default format for `DateTime <fields.DateTime>` fields.\n         - ``timeformat``: Default format for `Time <fields.Time>` fields.\n@@ -366,7 +368,7 @@ class Schema(base.SchemaABC, metaclass=SchemaMeta):\n         *,\n         only: types.StrSequenceOrSet | None = None,\n         exclude: types.StrSequenceOrSet = (),\n-        many: bool = False,\n+        many: bool | None = None,\n         context: dict | None = None,\n         load_only: types.StrSequenceOrSet = (),\n         dump_only: types.StrSequenceOrSet = (),\n@@ -380,7 +382,7 @@ class Schema(base.SchemaABC, metaclass=SchemaMeta):\n             raise StringNotCollectionError('\"exclude\" should be a list of strings')\n         # copy declared fields from metaclass\n         self.declared_fields = copy.deepcopy(self._declared_fields)\n-        self.many = many\n+        self.many = self.opts.many if many is None else many\n         self.only = only\n         self.exclude: set[typing.Any] | typing.MutableSet[typing.Any] = set(\n             self.opts.exclude\n",
+  "test_patch": "diff --git a/tests/test_options.py b/tests/test_options.py\nindex 2b052a31..4200ab90 100644\n--- a/tests/test_options.py\n+++ b/tests/test_options.py\n@@ -262,3 +262,19 @@ class TestIncludeOption:\n         assert \"email\" in s._declared_fields.keys()\n         assert \"from\" in s._declared_fields.keys()\n         assert isinstance(s._declared_fields[\"from\"], fields.Str)\n+\n+\n+class TestManyOption:\n+    class ManySchema(Schema):\n+        foo = fields.Str()\n+\n+        class Meta:\n+            many = True\n+\n+    def test_many_by_default(self):\n+        test = self.ManySchema()\n+        assert test.load([{\"foo\": \"bar\"}]) == [{\"foo\": \"bar\"}]\n+\n+    def test_explicit_single(self):\n+        test = self.ManySchema(many=False)\n+        assert test.load({\"foo\": \"bar\"}) == {\"foo\": \"bar\"}\n",
+  "src_files": [
+    "src/marshmallow/schema.py"
+  ],
+  "test_files": [
+    "tests/test_options.py"
+  ],
+  "selector": [
+    "tests/test_options.py::TestManyOption::test_many_by_default"
+  ],
+  "fail_to_pass": [
+    "tests.test_options.TestManyOption::test_many_by_default"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_options.TestManyOption::test_many_by_default",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: {'_schema': ['Invalid input type.']}",
+      "text": "tests/test_options.py:276: in test_many_by_default\n    assert test.load([{\"foo\": \"bar\"}]) == [{\"foo\": \"bar\"}]\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/schema.py:723: in load\n    return self._do_load(\nsrc/marshmallow/schema.py:910: in _do_load\n    raise exc\nE   marshmallow.exceptions.ValidationError: {'_schema': ['Invalid input type.']}"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

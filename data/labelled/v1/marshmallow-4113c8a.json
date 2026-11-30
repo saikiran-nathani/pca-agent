@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-4113c8a",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "4113c8ac3f5234130776c21c33207f1de9b09c05",
+  "parent": "0ebc9508a1e6a0441350595e0bc89760c037010d",
+  "title": "Warn when using ordered class Meta option (#2762)",
+  "src_patch": "diff --git a/src/marshmallow/schema.py b/src/marshmallow/schema.py\nindex 567dfd7e..b5b238ed 100644\n--- a/src/marshmallow/schema.py\n+++ b/src/marshmallow/schema.py\n@@ -229,6 +229,14 @@ class SchemaOpts:\n         else:\n             render_module = json\n         self.render_module = getattr(meta, \"render_module\", render_module)\n+        if hasattr(meta, \"ordered\"):\n+            warnings.warn(\n+                \"The `ordered` `class Meta` option is deprecated. \"\n+                \"Field order is already preserved by default. \"\n+                \"Set `Schema.dict_class` to OrderedDict to maintain the previous behavior.\",\n+                RemovedInMarshmallow4Warning,\n+                stacklevel=2,\n+            )\n         self.ordered = getattr(meta, \"ordered\", ordered)\n         self.index_errors = getattr(meta, \"index_errors\", True)\n         self.include = getattr(meta, \"include\", {})\n",
+  "test_patch": "diff --git a/tests/test_options.py b/tests/test_options.py\nindex 4200ab90..98fe4f2d 100644\n--- a/tests/test_options.py\n+++ b/tests/test_options.py\n@@ -4,6 +4,7 @@ from collections import OrderedDict\n import pytest\n \n from marshmallow import EXCLUDE, Schema, fields\n+from marshmallow.warnings import RemovedInMarshmallow4Warning\n from tests.base import User\n \n \n@@ -59,6 +60,19 @@ class OrderedNestedOnly(Schema):\n \n \n class TestFieldOrdering:\n+    def test_ordered_option_is_deprecate(self):\n+        with pytest.warns(RemovedInMarshmallow4Warning):\n+\n+            class MySchema(Schema):\n+                class Meta:\n+                    ordered = True\n+\n+        with pytest.warns(RemovedInMarshmallow4Warning):\n+\n+            class MySchema(Schema):\n+                class Meta:\n+                    ordered = False\n+\n     @pytest.mark.parametrize(\"with_meta\", (False, True))\n     def test_ordered_option_is_inherited(self, user, with_meta):\n         class ParentUnordered(Schema):\n",
+  "src_files": [
+    "src/marshmallow/schema.py"
+  ],
+  "test_files": [
+    "tests/test_options.py"
+  ],
+  "selector": [
+    "tests/test_options.py::TestFieldOrdering::test_ordered_option_is_deprecate"
+  ],
+  "fail_to_pass": [
+    "tests.test_options.TestFieldOrdering::test_ordered_option_is_deprecate"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_options.TestFieldOrdering::test_ordered_option_is_deprecate",
+      "kind": "failure",
+      "message": "Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\n Emitted warnings: [].",
+      "text": "tests/test_options.py:64: in test_ordered_option_is_deprecate\n    with pytest.warns(RemovedInMarshmallow4Warning):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT WARN. No warnings of type (<class 'marshmallow.warnings.RemovedInMarshmallow4Warning'>,) were emitted.\nE    Emitted warnings: []."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Warn when using ordered class Meta option\n\n* Update changelog",
+  "notes": ""
+}

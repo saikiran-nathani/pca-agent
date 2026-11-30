@@ -1,0 +1,46 @@
+{
+  "id": "humanize-ba532d9",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "ba532d9ae45d1da89f3687259324365dc187ebca",
+  "parent": "3dca143f7884b928632f68449423d914531ca267",
+  "title": "Replace Exception with more specific FileNotFoundError",
+  "src_patch": "diff --git a/src/humanize/i18n.py b/src/humanize/i18n.py\nindex 1d30d50..5308a13 100644\n--- a/src/humanize/i18n.py\n+++ b/src/humanize/i18n.py\n@@ -71,7 +71,7 @@ def activate(\n         dict: Translations.\n \n     Raises:\n-        Exception: If humanize cannot find the locale folder.\n+        FileNotFoundError: If humanize cannot find the locale folder.\n     \"\"\"\n     if locale is None or locale.startswith(\"en\"):\n         _CURRENT.locale = None\n@@ -85,7 +85,7 @@ def activate(\n             \"Humanize cannot determinate the default location of the 'locale' folder. \"\n             \"You need to pass the path explicitly.\"\n         )\n-        raise Exception(msg)\n+        raise FileNotFoundError(msg)\n     if locale not in _TRANSLATIONS:\n         translation = gettext_module.translation(\"humanize\", path, [locale])\n         _TRANSLATIONS[locale] = translation\n",
+  "test_patch": "diff --git a/tests/test_i18n.py b/tests/test_i18n.py\nindex 6c16c94..278ef3f 100644\n--- a/tests/test_i18n.py\n+++ b/tests/test_i18n.py\n@@ -228,7 +228,7 @@ class TestActivate:\n         i18n = importlib.import_module(\"humanize.i18n\")\n         monkeypatch.setattr(i18n, \"__spec__\", None)\n \n-        with pytest.raises(Exception, match=self.expected_msg):\n+        with pytest.raises(FileNotFoundError, match=self.expected_msg):\n             i18n.activate(\"ru_RU\")\n \n     def test_default_locale_path_undefined__spec__(\n@@ -237,7 +237,7 @@ class TestActivate:\n         i18n = importlib.import_module(\"humanize.i18n\")\n         monkeypatch.delattr(i18n, \"__spec__\")\n \n-        with pytest.raises(Exception, match=self.expected_msg):\n+        with pytest.raises(FileNotFoundError, match=self.expected_msg):\n             i18n.activate(\"ru_RU\")\n \n     @freeze_time(\"2020-02-02\")\n",
+  "src_files": [
+    "src/humanize/i18n.py"
+  ],
+  "test_files": [
+    "tests/test_i18n.py"
+  ],
+  "selector": [
+    "tests/test_i18n.py::TestActivate::test_default_locale_path_null__spec__",
+    "tests/test_i18n.py::TestActivate::test_default_locale_path_undefined__spec__"
+  ],
+  "fail_to_pass": [
+    "tests.test_i18n.TestActivate::test_default_locale_path_null__spec__",
+    "tests.test_i18n.TestActivate::test_default_locale_path_undefined__spec__"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_i18n.TestActivate::test_default_locale_path_null__spec__",
+      "kind": "failure",
+      "message": "Exception: Humanize cannot determinate the default location of the 'locale' folder. You need to pass the path explicitly.",
+      "text": "tests/test_i18n.py:232: in test_default_locale_path_null__spec__\n    i18n.activate(\"ru_RU\")\nsrc/humanize/i18n.py:88: in activate\n    raise Exception(msg)\nE   Exception: Humanize cannot determinate the default location of the 'locale' folder. You need to pass the path explicitly."
+    },
+    {
+      "test": "tests.test_i18n.TestActivate::test_default_locale_path_undefined__spec__",
+      "kind": "failure",
+      "message": "Exception: Humanize cannot determinate the default location of the 'locale' folder. You need to pass the path explicitly.",
+      "text": "tests/test_i18n.py:241: in test_default_locale_path_undefined__spec__\n    i18n.activate(\"ru_RU\")\nsrc/humanize/i18n.py:88: in activate\n    raise Exception(msg)\nE   Exception: Humanize cannot determinate the default location of the 'locale' folder. You need to pass the path explicitly."
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

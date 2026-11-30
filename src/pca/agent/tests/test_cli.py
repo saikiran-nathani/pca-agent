@@ -22,9 +22,11 @@ class FakeClient:
     def __init__(self, answers):
         self.answers = list(answers)
         self.calls = 0
+        self.kwargs: list[dict] = []
 
     def chat(self, messages, **kw):
         self.calls += 1
+        self.kwargs.append(kw)
         a = self.answers[min(self.calls, len(self.answers)) - 1]
         text = a.format(n=span_of_total(messages[0]["content"])) if "{n}" in a else a
         return Completion(text=text, stop="stop", prompt_tokens=100, completion_tokens=20)
@@ -56,7 +58,8 @@ def test_fix_json_is_one_object_with_the_whole_result(repo, baseline):
     d = json.loads(out)  # exactly one JSON document, nothing else on stdout
     assert code == 0 and d["command"] == "fix" and d["status"] == "fixed" and d["ok"]
     assert d["files"] == ["pkg/calc.py"] and "+" + FIXED_LINE in d["final_patch"]
-    assert d["tokens"] == {"prompt": 100, "completion": 20, "calls": 1}
+    assert {k: d["tokens"][k] for k in ("prompt", "completion", "calls")} == {"prompt": 100, "completion": 20, "calls": 1}
+    assert {"prompt_ms", "gen_ms"} <= set(d["tokens"])  # the server's own timings, 0 for a fake
     assert d["tokens_sent_off_machine"] == 0  # localhost model
     assert d["next"] == f"pca promote {d['run_dir']}"
     assert d["run_dir"].endswith("calc_repo-20261128-120000")
@@ -171,3 +174,42 @@ def test_status_lists_runs_newest_first(repo, baseline, runs_root):
     assert code == 0 and d["total"] == 1 and d["runs"][0]["status"] == "fixed"
     code, out = run(["status", run_dir], cli.Deps())
     assert "fixed" in out and "promotion: -" in out
+
+
+def test_retries_raise_the_temperature_so_they_diverge(repo, baseline):
+    client = FakeClient(["no idea"])
+    d = cli.Deps(make_client=lambda m, u: client, make_verifier=lambda r: FakeVerifier(baseline), now=lambda: "t")
+    run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "4", "--json"], d)
+    assert [k["temperature"] for k in client.kwargs] == [0.0, 0.4, 0.7, 0.9]
+    assert [k["seed"] for k in client.kwargs] == [1, 2, 3, 4]
+
+
+def test_two_runs_in_the_same_second_get_separate_folders(repo, baseline):
+    _, a = run(["fix", *SELECTOR, "--repo", repo, "--json"], deps_for(baseline, [FIX_ANSWER]))
+    _, b = run(["fix", *SELECTOR, "--repo", repo, "--json"], deps_for(baseline, [FIX_ANSWER]))
+    ra, rb = json.loads(a)["run_dir"], json.loads(b)["run_dir"]
+    assert ra != rb and rb == ra + "-2"
+
+
+def test_an_unfixed_run_shows_its_best_partial_patch(repo, baseline):
+    from pca.agent.tests.test_loop import PARTIAL, ScoringVerifier
+    v = ScoringVerifier(baseline)
+    d = cli.Deps(make_client=lambda m, u: FakeClient([PARTIAL, "no idea"]), make_verifier=lambda r: v, now=lambda: "t")
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "2"], d)
+    assert code == 1 and "best      attempt 1: 1 of 2 passing" in out and "best.diff" in out
+
+
+def test_the_suite_check_is_on_by_default_and_can_be_turned_off(repo, baseline):
+    seen: list = []
+
+    def recording(patch, sel):
+        seen.append(sel)
+        return FakeVerifier(baseline)(patch, sel)
+
+    d = cli.Deps(make_client=lambda m, u: FakeClient([FIX_ANSWER]), make_verifier=lambda r: recording, now=lambda: "a")
+    _, out = run(["fix", *SELECTOR, "--repo", repo, "--json"], d)
+    assert json.loads(out)["suite_check"] is True and [] in seen  # the whole suite ran too
+    seen.clear()
+    d.now = lambda: "b"
+    _, out = run(["fix", *SELECTOR, "--repo", repo, "--no-suite-check", "--json"], d)
+    assert json.loads(out)["suite_check"] is False and all(s == SELECTOR for s in seen)

@@ -1,0 +1,37 @@
+{
+  "id": "marshmallow-ec2178c",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "ec2178c26b1a0b46e162a48a4aa5fd9840c0de59",
+  "parent": "3265c13945a9533f9a3ade8d47eb9b32412c4c27",
+  "title": "Improve the allow_none default for by_value enums",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex e6c7366d..84104317 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -1928,6 +1928,7 @@ class Enum(Field[_EnumT]):\n     If `by_value` is `False` (default), enum members are (de)serialized by symbol (name).\n     If it is `True`, they are (de)serialized by value using `marshmallow.fields.Raw`.\n     If it is a field instance or class, they are (de)serialized by value using this field.\n+    If `by_value` is enabled on an enum with a `None` value, `allow_none` defaults to `True`.\n \n     .. versionadded:: 3.18.0\n     \"\"\"\n@@ -1968,6 +1969,8 @@ class Enum(Field[_EnumT]):\n             self.choices_text = \", \".join(\n                 str(self.field._serialize(m.value, None, None)) for m in enum\n             )\n+            if \"allow_none\" not in kwargs and any(m.value is None for m in enum):\n+                self.allow_none = True\n \n     def _serialize(\n         self, value: _EnumT | None, attr: str | None, obj: typing.Any, **kwargs\n",
+  "test_patch": "diff --git a/tests/base.py b/tests/base.py\nindex 07d3cc85..91c7875a 100644\n--- a/tests/base.py\n+++ b/tests/base.py\n@@ -28,6 +28,11 @@ class HairColorEnum(Enum):\n     red = \"red hair\"\n \n \n+class UltimatumEnum(Enum):\n+    all = float(\"inf\")\n+    nothing = None\n+\n+\n class DateEnum(Enum):\n     date_1 = dt.date(2004, 2, 29)\n     date_2 = dt.date(2008, 2, 29)\n@@ -57,6 +62,7 @@ ALL_FIELDS = [\n     functools.partial(fields.Enum, GenderEnum),\n     functools.partial(fields.Enum, HairColorEnum, by_value=fields.String),\n     functools.partial(fields.Enum, GenderEnum, by_value=fields.Integer),\n+    functools.partial(fields.Enum, UltimatumEnum, allow_none=False),\n ]\n \n \ndiff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex 2f449a4e..eb7faa9a 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -24,6 +24,7 @@ from tests.base import (\n     DateEnum,\n     GenderEnum,\n     HairColorEnum,\n+    UltimatumEnum,\n     assert_date_equal,\n     assert_time_equal,\n     central,\n@@ -1281,6 +1282,10 @@ class TestFieldDeserialization:\n         with pytest.raises(ValidationError, match=\"Not a valid date.\"):\n             field.deserialize(\"30/02/2004\")\n \n+    def test_enum_by_value_allow_none_default(self):\n+        field = fields.Enum(UltimatumEnum, by_value=True)\n+        assert field.deserialize(None) is None\n+\n     def test_deserialization_function_must_be_callable(self):\n         with pytest.raises(TypeError):\n             fields.Function(lambda x: None, deserialize=\"notvalid\")\n",
+  "src_files": [
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/base.py",
+    "tests/test_deserialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestFieldDeserialization::test_enum_by_value_allow_none_default"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestFieldDeserialization::test_enum_by_value_allow_none_default"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_enum_by_value_allow_none_default",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Field may not be null.",
+      "text": "tests/test_deserialization.py:1287: in test_enum_by_value_allow_none_default\n    assert field.deserialize(None) is None\n           ^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:380: in deserialize\n    self._validate_missing(value)\nsrc/marshmallow/fields.py:312: in _validate_missing\n    raise self.make_error(\"null\")\nE   marshmallow.exceptions.ValidationError: Field may not be null."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

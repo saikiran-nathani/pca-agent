@@ -283,3 +283,30 @@ def test_a_src_layout_package_is_imported_from_the_scratch_copy(tmp_path):
     assert before.status == "fail", (before.status, before.detail, before.stdout[-500:])
     after = verify(patch_for("src/calc/__init__.py", MATHY_BROKEN, MATHY_FIXED), str(root), "tests/test_calc.py")
     assert after.status == "pass", (after.status, after.stdout[-500:])
+
+
+def test_a_long_traceback_keeps_its_end():
+    # Host-side: _clip_tail is pure. The raising line is at the end of a traceback, so that is
+    # the part that must survive clipping.
+    from pca.sandbox.verify import _clip_tail
+    tb = "docstring line\n" * 400 + "src/pkg/mod.py:164: OverflowError"
+    out = _clip_tail(tb, 2000)
+    assert out.endswith("src/pkg/mod.py:164: OverflowError") and out.startswith("[... ")
+    assert len(out) < 2100
+    assert _clip_tail("short", 2000) == "short"
+
+
+@needs_container
+def test_a_patch_that_creates_a_module_is_applied_and_tested(tmp_path):
+    # results/12: the edit format's CREATE block produces a /dev/null diff. verify() must apply it in
+    # the scratch copy, and the new module must be what the tests import.
+    root = tmp_path / "creates"
+    (root / "tests").mkdir(parents=True)
+    (root / "tests" / "test_new.py").write_text("from newmod import triple\n\n\ndef test_triple():\n    assert triple(2) == 6\n")
+    before = verify(None, str(root), "tests/test_new.py")
+    assert before.status == "error", (before.status, before.stdout[-300:])  # the module does not exist yet
+    created = "".join(difflib.unified_diff([], ["def triple(x):\n", "    return 3 * x\n"], "/dev/null", "b/newmod.py"))
+    after = verify(created, str(root), "tests/test_new.py")
+    assert after.status == "pass", (after.status, after.detail, after.stdout[-300:])
+    assert after.touched == ["newmod.py"] and not after.touched_tests
+    assert not (root / "newmod.py").exists()  # the caller's tree is never written

@@ -1,0 +1,193 @@
+{
+  "id": "cachetools-01eba78",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "01eba78f12fd6d1ca598ae8de60405f0e28bc305",
+  "parent": "a14178f0cd3d03db5604e1518e0954cf4bd04645",
+  "title": "Fix #473: Fix shallow copies of caches deep-copying subclass attributes.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 7a6cf16..109452f 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -113,6 +113,15 @@ class Cache(collections.abc.MutableMapping):\n     def __len__(self):\n         return len(self.__data)\n \n+    def __copy__(self):\n+        cls = type(self)\n+        copy = cls.__new__(cls)\n+        copy.__dict__.update(self.__dict__)\n+        copy.__data = self.__data.copy()\n+        if self.__size is not None:\n+            copy.__size = self.__size.copy()\n+        return copy\n+\n     # Note that we cannot simply inherit get(), pop() and setdefault()\n     # from MutableMapping, since these rely on __getitem__ throwing a\n     # KeyError on cache miss.  This is not the case if __missing__ is\n@@ -189,6 +198,11 @@ class FIFOCache(Cache):\n         cache_delitem(self, key)\n         del self.__order[key]\n \n+    def __copy__(self):\n+        copy = super().__copy__()\n+        copy.__order = self.__order.copy()\n+        return copy\n+\n     def popitem(self):\n         \"\"\"Remove and return the `(key, value)` pair first inserted.\"\"\"\n         try:\n@@ -218,6 +232,11 @@ class LFUCache(Cache):\n         def __reduce__(self):\n             return LFUCache._Link, (self.count,), (None, {\"keys\": self.keys})\n \n+        def insert(self, next):\n+            self.next = next\n+            self.prev = prev = next.prev\n+            prev.next = next.prev = self\n+\n         def unlink(self):\n             next = self.next\n             prev = self.prev\n@@ -258,15 +277,27 @@ class LFUCache(Cache):\n         if not link.keys:\n             link.unlink()\n \n+    def __copy__(self):\n+        copy = super().__copy__()\n+        copy.__root = root = LFUCache._Link(0)\n+        root.prev = root.next = root\n+        copy.__links = links = {}\n+        curr = self.__root.next\n+        while curr is not self.__root:\n+            link = LFUCache._Link(curr.count)\n+            link.keys = curr.keys.copy()\n+            link.insert(root)\n+            links.update(dict.fromkeys(link.keys, link))\n+            curr = curr.next\n+        return copy\n+\n     def __setstate__(self, state):\n         self.__dict__.update(state)\n         root = self.__root\n         root.prev = root.next = root\n         links = set(self.__links.values())\n         for link in sorted(links, key=lambda obj: obj.count):\n-            link.next = root\n-            link.prev = prev = root.prev\n-            prev.next = root.prev = link\n+            link.insert(root)\n \n     def popitem(self):\n         \"\"\"Remove and return the `(key, value)` pair least frequently used.\"\"\"\n@@ -327,6 +358,11 @@ class LRUCache(Cache):\n         cache_delitem(self, key)\n         del self.__order[key]\n \n+    def __copy__(self):\n+        copy = super().__copy__()\n+        copy.__order = self.__order.copy()\n+        return copy\n+\n     def popitem(self):\n         \"\"\"Remove and return the `(key, value)` pair least recently used.\"\"\"\n         try:\n@@ -359,6 +395,12 @@ class RRCache(Cache):\n         self.__index = {}\n         self.__keys = []\n \n+    def __copy__(self):\n+        copy = super().__copy__()\n+        copy.__index = self.__index.copy()\n+        copy.__keys = self.__keys.copy()\n+        return copy\n+\n     @property\n     def choice(self):\n         \"\"\"The `choice` function used by the cache.\"\"\"\n@@ -420,6 +462,9 @@ class _TimedCache(Cache):\n         def __exit__(self, *exc):\n             self.__nesting -= 1\n \n+        def __copy__(self):\n+            return _TimedCache._Timer(self.__timer)\n+\n         def __reduce__(self):\n             return _TimedCache._Timer, (self.__timer,)\n \n@@ -430,6 +475,11 @@ class _TimedCache(Cache):\n         Cache.__init__(self, maxsize, getsizeof)\n         self.__timer = _TimedCache._Timer(timer)\n \n+    def __copy__(self):\n+        copy = super().__copy__()\n+        copy.__timer = self.__timer.__copy__()\n+        return copy\n+\n     def __repr__(self, cache_repr=Cache.__repr__):\n         with self.__timer as time:\n             self.expire(time)\n@@ -486,6 +536,11 @@ class TTLCache(_TimedCache):\n         def __reduce__(self):\n             return TTLCache._Link, (self.key, self.expires)\n \n+        def insert(self, next):\n+            self.next = next\n+            self.prev = prev = next.prev\n+            prev.next = next.prev = self\n+\n         def unlink(self):\n             next = self.next\n             prev = self.prev\n@@ -532,9 +587,7 @@ class TTLCache(_TimedCache):\n             links.move_to_end(key)\n             link.unlink()\n         link.expires = expires\n-        link.next = root = self.__root\n-        link.prev = prev = root.prev\n-        prev.next = root.prev = link\n+        link.insert(self.__root)\n \n     def __delitem__(self, key, cache_delitem=Cache.__delitem__):\n         cache_delitem(self, key)\n@@ -553,14 +606,27 @@ class TTLCache(_TimedCache):\n                     yield curr.key\n             curr = curr.next\n \n+    def __copy__(self):\n+        copy = super().__copy__()\n+        copy.__root = root = TTLCache._Link()\n+        root.prev = root.next = root\n+        links = {}\n+        curr = self.__root.next\n+        while curr is not self.__root:\n+            links[curr.key] = link = TTLCache._Link(curr.key, curr.expires)\n+            link.insert(root)\n+            curr = curr.next\n+        copy.__links = collections.OrderedDict(\n+            (key, links[key]) for key in self.__links\n+        )\n+        return copy\n+\n     def __setstate__(self, state):\n         self.__dict__.update(state)\n         root = self.__root\n         root.prev = root.next = root\n         for link in sorted(self.__links.values(), key=lambda obj: obj.expires):\n-            link.next = root\n-            link.prev = prev = root.prev\n-            prev.next = root.prev = link\n+            link.insert(root)\n         self.expire(self.timer())\n \n     @property\n@@ -693,6 +759,18 @@ class TLRUCache(_TimedCache):\n                 if time < curr.expires and not curr.removed:\n                     yield curr.key\n \n+    def __copy__(self):\n+        copy = super().__copy__()\n+        items = {}\n+        for item in self.__order:\n+            items[item] = new = TLRUCache._Item(item.key, item.expires)\n+            new.removed = item.removed\n+        copy.__order = [items[item] for item in self.__order]\n+        copy.__items = collections.OrderedDict(\n+            (key, items[item]) for key, item in self.__items.items()\n+        )\n+        return copy\n+\n     @property\n     def ttu(self):\n         \"\"\"The time-to-use function used by the cache.\"\"\"\n",
+  "test_patch": "diff --git a/tests/__init__.py b/tests/__init__.py\nindex 40d194a..a4afce6 100644\n--- a/tests/__init__.py\n+++ b/tests/__init__.py\n@@ -464,7 +464,10 @@ class CacheTestMixin(SimplifiedTestCaseProtocol):\n         source.update({1: 1, 2: 2})\n \n         cache = pickle.loads(pickle.dumps(source))\n+        self.assertIsNot(source, cache)\n         self.assertEqual(source, cache)\n+        self.assertEqual(source.maxsize, cache.maxsize)\n+        self.assertEqual(source.currsize, cache.currsize)\n \n         self.assertEqual(2, len(cache))\n         self.assertEqual(1, cache[1])\n@@ -472,13 +475,15 @@ class CacheTestMixin(SimplifiedTestCaseProtocol):\n \n         cache[3] = 3\n         self.assertEqual(2, len(cache))\n+        self.assertEqual(2, cache.currsize)\n         self.assertEqual(3, cache[3])\n         self.assertTrue(1 in cache or 2 in cache)\n \n-        cache[4] = 4\n-        self.assertEqual(2, len(cache))\n-        self.assertEqual(4, cache[4])\n-        self.assertTrue(1 in cache or 2 in cache or 3 in cache)\n+        self.assertEqual(2, len(source))\n+        self.assertEqual(2, source.currsize)\n+        self.assertIn(1, source)\n+        self.assertIn(2, source)\n+        self.assertNotIn(3, source)\n \n         self.assertEqual(cache, pickle.loads(pickle.dumps(cache)))\n \n@@ -493,3 +498,142 @@ class CacheTestMixin(SimplifiedTestCaseProtocol):\n             cache = pickle.loads(pickle.dumps(source))\n             self.assertEqual(n, len(cache))\n             self.assertEqual(source, cache)\n+\n+    def test_copy(self):\n+        import copy\n+\n+        source = self.Cache(maxsize=2)\n+        source.update({1: 1, 2: 2})\n+\n+        cache = copy.copy(source)\n+        self.assertIsNot(source, cache)\n+        self.assertEqual(source, cache)\n+        self.assertEqual(source.maxsize, cache.maxsize)\n+        self.assertEqual(source.currsize, cache.currsize)\n+\n+        self.assertEqual(2, len(cache))\n+        self.assertEqual(1, cache[1])\n+        self.assertEqual(2, cache[2])\n+\n+        cache[3] = 3\n+        self.assertEqual(2, len(cache))\n+        self.assertEqual(2, cache.currsize)\n+        self.assertEqual(3, cache[3])\n+        self.assertTrue(1 in cache or 2 in cache)\n+\n+        self.assertEqual(2, len(source))\n+        self.assertEqual(2, source.currsize)\n+        self.assertIn(1, source)\n+        self.assertIn(2, source)\n+        self.assertNotIn(3, source)\n+\n+        self.assertEqual(cache, copy.copy(cache))\n+\n+    def test_copy_maxsize(self):\n+        import copy\n+        import sys\n+\n+        # test empty cache, single element, large cache (recursion limit)\n+        for n in [0, 1, sys.getrecursionlimit() * 2]:\n+            source = self.Cache(maxsize=n)\n+            source.update((i, i) for i in range(n))\n+            cache = copy.copy(source)\n+            self.assertEqual(n, len(cache))\n+            self.assertEqual(source, cache)\n+\n+    def test_copy_attributes(self):\n+        import copy\n+        import threading\n+\n+        class Cache(self.Cache):\n+            def __init__(self, maxsize, **kwargs):\n+                super().__init__(maxsize, **kwargs)\n+                self.lock = threading.Lock()  # cannot be deep-copied\n+                self.stats = {\"hits\": 0}\n+\n+        source = Cache(maxsize=2)\n+        source.update({1: [1], 2: [2]})\n+\n+        cache = copy.copy(source)\n+        self.assertIs(type(source), type(cache))\n+        # a shallow copy shares attributes and values with its source\n+        self.assertIs(source.lock, cache.lock)\n+        self.assertIs(source.stats, cache.stats)\n+        self.assertIs(source[1], cache[1])\n+        self.assertIs(source[2], cache[2])\n+\n+        # but none of the cache's own state\n+        cache[3] = [3]\n+        del cache[next(iter(cache))]\n+        self.assertEqual(1, len(cache))\n+        self.assertEqual(2, len(source))\n+        self.assertEqual(2, source.currsize)\n+        self.assertIn(1, source)\n+        self.assertIn(2, source)\n+        self.assertNotIn(3, source)\n+\n+    def test_copy_getsizeof(self):\n+        import copy\n+\n+        class GetSizeOf:\n+            def __call__(self, value):\n+                return value\n+\n+        source = self.Cache(maxsize=3, getsizeof=GetSizeOf())\n+        source.update({1: 1, 2: 2})\n+\n+        cache = copy.copy(source)\n+        self.assertIs(source.getsizeof, cache.getsizeof)\n+        self.assertEqual(3, cache.currsize)\n+\n+        # item sizes are kept separately for source and copy\n+        cache[2] = 1\n+        self.assertEqual(2, cache.currsize)\n+        self.assertEqual(3, source.currsize)\n+        del source[2]\n+        self.assertEqual(1, source.currsize)\n+        self.assertEqual(2, cache.currsize)\n+        del cache[2]\n+        self.assertEqual(1, cache.currsize)\n+\n+    def test_deepcopy(self):\n+        import copy\n+\n+        source = self.Cache(maxsize=2)\n+        source.update({1: 1, 2: 2})\n+\n+        cache = copy.deepcopy(source)\n+        self.assertIsNot(source, cache)\n+        self.assertEqual(source, cache)\n+        self.assertEqual(source.maxsize, cache.maxsize)\n+        self.assertEqual(source.currsize, cache.currsize)\n+\n+        self.assertEqual(2, len(cache))\n+        self.assertEqual(1, cache[1])\n+        self.assertEqual(2, cache[2])\n+\n+        cache[3] = 3\n+        self.assertEqual(2, len(cache))\n+        self.assertEqual(2, cache.currsize)\n+        self.assertEqual(3, cache[3])\n+        self.assertTrue(1 in cache or 2 in cache)\n+\n+        self.assertEqual(2, len(source))\n+        self.assertEqual(2, source.currsize)\n+        self.assertIn(1, source)\n+        self.assertIn(2, source)\n+        self.assertNotIn(3, source)\n+\n+        self.assertEqual(cache, copy.deepcopy(cache))\n+\n+    def test_deepcopy_maxsize(self):\n+        import copy\n+        import sys\n+\n+        # test empty cache, single element, large cache (recursion limit)\n+        for n in [0, 1, sys.getrecursionlimit() * 2]:\n+            source = self.Cache(maxsize=n)\n+            source.update((i, i) for i in range(n))\n+            cache = copy.deepcopy(source)\n+            self.assertEqual(n, len(cache))\n+            self.assertEqual(source, cache)\ndiff --git a/tests/test_fifo.py b/tests/test_fifo.py\nindex e444609..63e70d3 100644\n--- a/tests/test_fifo.py\n+++ b/tests/test_fifo.py\n@@ -9,6 +9,8 @@ class FIFOCacheTest(unittest.TestCase, CacheTestMixin):\n     Cache = FIFOCache\n \n     def test_fifo(self):\n+        import copy\n+\n         cache = FIFOCache[int, int](maxsize=2)\n \n         cache[1] = 1\n@@ -21,6 +23,8 @@ class FIFOCacheTest(unittest.TestCase, CacheTestMixin):\n         self.assertNotIn(1, cache)\n \n         cache[2]\n+        # a shallow copy evicts in the same order, on its own\n+        self.assertEqual((2, 2), copy.copy(cache).popitem())\n         cache[4] = 4\n         self.assertEqual(len(cache), 2)\n         self.assertEqual(cache[3], 3)\ndiff --git a/tests/test_lru.py b/tests/test_lru.py\nindex 1a397d0..d80a3db 100644\n--- a/tests/test_lru.py\n+++ b/tests/test_lru.py\n@@ -9,6 +9,8 @@ class LRUCacheTest(unittest.TestCase, CacheTestMixin):\n     Cache = LRUCache\n \n     def test_lru(self):\n+        import copy\n+\n         cache = LRUCache[int, int](maxsize=2)\n \n         cache[1] = 1\n@@ -21,6 +23,8 @@ class LRUCacheTest(unittest.TestCase, CacheTestMixin):\n         self.assertNotIn(1, cache)\n \n         cache[2]\n+        # a shallow copy evicts in the same order, on its own\n+        self.assertEqual((3, 3), copy.copy(cache).popitem())\n         cache[4] = 4\n         self.assertEqual(len(cache), 2)\n         self.assertEqual(cache[2], 2)\ndiff --git a/tests/test_rr.py b/tests/test_rr.py\nindex 76d509c..679d807 100644\n--- a/tests/test_rr.py\n+++ b/tests/test_rr.py\n@@ -101,3 +101,18 @@ class RRCacheTest(unittest.TestCase, CacheTestMixin):\n \n             with self.assertRaises(KeyError):\n                 cache.popitem()\n+\n+    def test_rr_copy(self):\n+        import copy\n+\n+        source = RRCache[int, int](maxsize=3, choice=min)\n+        source.update({1: 1, 2: 2, 3: 3})\n+\n+        # the copy has its own keys to choose from\n+        cache = copy.copy(source)\n+        del cache[1]\n+        self.assertEqual((2, 2), cache.popitem())\n+        self.assertEqual((1, 1), source.popitem())\n+        self.assertEqual((2, 2), source.popitem())\n+        self.assertEqual((3, 3), source.popitem())\n+        self.assertEqual((3, 3), cache.popitem())\ndiff --git a/tests/test_tlru.py b/tests/test_tlru.py\nindex 297b06b..5869a52 100644\n--- a/tests/test_tlru.py\n+++ b/tests/test_tlru.py\n@@ -420,3 +420,30 @@ class TLRUCacheTest(unittest.TestCase, CacheTestMixin):\n         sized[\"abc\"] = \"abc\"\n         self.assertEqual(\"abc\", sized[\"abc\"])\n         self.assertEqual(3, sized.currsize)\n+\n+    def test_tlru_copy(self):\n+        import copy\n+\n+        source = TLRUCache[int, int, int](\n+            maxsize=3, ttu=lambda _key, value, time: time + value, timer=Timer()\n+        )\n+        source[1] = 3\n+        source[2] = 1\n+        source[3] = 2\n+        source[1] = 2  # leaves a removed item behind, least recently used is 2\n+\n+        cache = copy.copy(source)\n+        self.assertEqual(list(source), list(cache))\n+\n+        # the copy evicts as its source would, on its own\n+        cache[4] = 5\n+        self.assertEqual([1, 3, 4], sorted(cache))\n+        self.assertEqual([1, 2, 3], sorted(source))\n+\n+        # items expire in the copy as in its source\n+        cache.timer.tick()\n+        self.assertEqual([1, 3], sorted(source))\n+        self.assertEqual([1, 3, 4], sorted(cache))\n+        source.timer.tick()\n+        self.assertEqual([], list(source))\n+        self.assertEqual([4], list(cache))\ndiff --git a/tests/test_ttl.py b/tests/test_ttl.py\nindex ad56e29..7479ac0 100644\n--- a/tests/test_ttl.py\n+++ b/tests/test_ttl.py\n@@ -287,3 +287,33 @@ class TTLCacheTest(unittest.TestCase, CacheTestMixin):\n         sized[\"abc\"] = \"abc\"\n         self.assertEqual(\"abc\", sized[\"abc\"])\n         self.assertEqual(3, sized.currsize)\n+\n+    def test_ttl_copy(self):\n+        import copy\n+\n+        source = TTLCache[int, int, int](maxsize=3, ttl=2, timer=Timer())\n+        source[1] = 1\n+        source[2] = 2\n+        source.timer.tick()\n+        source[3] = 3\n+        self.assertEqual(1, source[1])  # least recently used is now 2\n+\n+        cache = copy.copy(source)\n+        self.assertEqual([1, 2, 3], list(cache))\n+\n+        # the copy evicts as its source would, on its own\n+        cache[4] = 4\n+        self.assertEqual([1, 3, 4], list(cache))\n+        self.assertEqual([1, 2, 3], list(source))\n+\n+        # the timer is shared, but not the caches' use of it\n+        self.assertIsNot(source.timer, cache.timer)\n+        with source.timer:\n+            cache.timer.tick()\n+            self.assertEqual(1, source.timer())\n+            self.assertEqual(2, cache.timer())\n+        self.assertEqual(2, source.timer())\n+\n+        # items expire in the copy as in its source\n+        self.assertEqual([3, 4], list(cache))\n+        self.assertEqual([3], list(source))\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/__init__.py",
+    "tests/test_fifo.py",
+    "tests/test_lru.py",
+    "tests/test_rr.py",
+    "tests/test_tlru.py",
+    "tests/test_ttl.py"
+  ],
+  "selector": [
+    "tests/test_fifo.py::FIFOCacheTest::test_copy",
+    "tests/test_fifo.py::FIFOCacheTest::test_copy_attributes",
+    "tests/test_fifo.py::FIFOCacheTest::test_copy_getsizeof",
+    "tests/test_fifo.py::FIFOCacheTest::test_fifo",
+    "tests/test_lru.py::LRUCacheTest::test_copy",
+    "tests/test_lru.py::LRUCacheTest::test_copy_attributes",
+    "tests/test_lru.py::LRUCacheTest::test_copy_getsizeof",
+    "tests/test_lru.py::LRUCacheTest::test_lru",
+    "tests/test_rr.py::RRCacheTest::test_copy",
+    "tests/test_rr.py::RRCacheTest::test_copy_attributes",
+    "tests/test_rr.py::RRCacheTest::test_copy_getsizeof",
+    "tests/test_rr.py::RRCacheTest::test_rr_copy",
+    "tests/test_tlru.py::TLRUCacheTest::test_copy",
+    "tests/test_tlru.py::TLRUCacheTest::test_copy_attributes",
+    "tests/test_tlru.py::TLRUCacheTest::test_copy_getsizeof",
+    "tests/test_tlru.py::TLRUCacheTest::test_tlru_copy",
+    "tests/test_ttl.py::TTLCacheTest::test_copy",
+    "tests/test_ttl.py::TTLCacheTest::test_copy_attributes",
+    "tests/test_ttl.py::TTLCacheTest::test_copy_getsizeof",
+    "tests/test_ttl.py::TTLCacheTest::test_ttl_copy"
+  ],
+  "fail_to_pass": [
+    "tests.test_fifo.FIFOCacheTest::test_copy",
+    "tests.test_fifo.FIFOCacheTest::test_copy_attributes",
+    "tests.test_fifo.FIFOCacheTest::test_copy_getsizeof",
+    "tests.test_fifo.FIFOCacheTest::test_fifo",
+    "tests.test_lru.LRUCacheTest::test_copy",
+    "tests.test_lru.LRUCacheTest::test_copy_attributes",
+    "tests.test_lru.LRUCacheTest::test_copy_getsizeof",
+    "tests.test_lru.LRUCacheTest::test_lru",
+    "tests.test_rr.RRCacheTest::test_copy",
+    "tests.test_rr.RRCacheTest::test_copy_attributes",
+    "tests.test_rr.RRCacheTest::test_copy_getsizeof",
+    "tests.test_rr.RRCacheTest::test_rr_copy",
+    "tests.test_tlru.TLRUCacheTest::test_copy",
+    "tests.test_tlru.TLRUCacheTest::test_copy_attributes",
+    "tests.test_tlru.TLRUCacheTest::test_copy_getsizeof",
+    "tests.test_tlru.TLRUCacheTest::test_tlru_copy",
+    "tests.test_ttl.TTLCacheTest::test_copy",
+    "tests.test_ttl.TTLCacheTest::test_copy_attributes",
+    "tests.test_ttl.TTLCacheTest::test_copy_getsizeof",
+    "tests.test_ttl.TTLCacheTest::test_ttl_copy"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_fifo.FIFOCacheTest::test_copy",
+      "kind": "failure",
+      "message": "AssertionError: 1 not found in FIFOCache({2: 2, 3: 3}, maxsize=2, currsize=2)",
+      "text": "tests/__init__.py:526: in test_copy\n    self.assertIn(1, source)\nE   AssertionError: 1 not found in FIFOCache({2: 2, 3: 3}, maxsize=2, currsize=2)"
+    },
+    {
+      "test": "tests.test_fifo.FIFOCacheTest::test_copy_attributes",
+      "kind": "failure",
+      "message": "AssertionError: 2 != 1",
+      "text": "tests/__init__.py:569: in test_copy_attributes\n    self.assertEqual(2, len(source))\nE   AssertionError: 2 != 1"
+    },
+    {
+      "test": "tests.test_fifo.FIFOCacheTest::test_copy_getsizeof",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 2",
+      "text": "tests/__init__.py:594: in test_copy_getsizeof\n    self.assertEqual(1, source.currsize)\nE   AssertionError: 1 != 2"
+    },
+    {
+      "test": "tests.test_fifo.FIFOCacheTest::test_fifo",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 2",
+      "text": "tests/test_fifo.py:29: in test_fifo\n    self.assertEqual(len(cache), 2)\nE   AssertionError: 1 != 2"
+    },
+    {
+      "test": "tests.test_lru.LRUCacheTest::test_copy",
+      "kind": "failure",
+      "message": "AssertionError: 1 not found in LRUCache({2: 2, 3: 3}, maxsize=2, currsize=2)",
+      "text": "tests/__init__.py:526: in test_copy\n    self.assertIn(1, source)\nE   AssertionError: 1 not found in LRUCache({2: 2, 3: 3}, maxsize=2, currsize=2)"
+    },
+    {
+      "test": "tests.test_lru.LRUCacheTest::test_copy_attributes",
+      "kind": "failure",
+      "message": "AssertionError: 2 != 1",
+      "text": "tests/__init__.py:569: in test_copy_attributes\n    self.assertEqual(2, len(source))\nE   AssertionError: 2 != 1"
+    },
+    {
+      "test": "tests.test_lru.LRUCacheTest::test_copy_getsizeof",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 2",
+      "text": "tests/__init__.py:594: in test_copy_getsizeof\n    self.assertEqual(1, source.currsize)\nE   AssertionError: 1 != 2"
+    },
+    {
+      "test": "tests.test_lru.LRUCacheTest::test_lru",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 2",
+      "text": "tests/test_lru.py:29: in test_lru\n    self.assertEqual(len(cache), 2)\nE   AssertionError: 1 != 2"
+    },
+    {
+      "test": "tests.test_rr.RRCacheTest::test_copy",
+      "kind": "failure",
+      "message": "AssertionError: 2 not found in RRCache({1: 1, 3: 3}, maxsize=2, currsize=2)",
+      "text": "tests/__init__.py:527: in test_copy\n    self.assertIn(2, source)\nE   AssertionError: 2 not found in RRCache({1: 1, 3: 3}, maxsize=2, currsize=2)"
+    },
+    {
+      "test": "tests.test_rr.RRCacheTest::test_copy_attributes",
+      "kind": "failure",
+      "message": "AssertionError: 2 != 1",
+      "text": "tests/__init__.py:569: in test_copy_attributes\n    self.assertEqual(2, len(source))\nE   AssertionError: 2 != 1"
+    },
+    {
+      "test": "tests.test_rr.RRCacheTest::test_copy_getsizeof",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 2",
+      "text": "tests/__init__.py:594: in test_copy_getsizeof\n    self.assertEqual(1, source.currsize)\nE   AssertionError: 1 != 2"
+    },
+    {
+      "test": "tests.test_rr.RRCacheTest::test_rr_copy",
+      "kind": "failure",
+      "message": "AssertionError: Tuples differ: (1, 1) != (3, 3)\n\nFirst differing element 0:\n1\n3\n\n- (1, 1)\n+ (3, 3)",
+      "text": "tests/test_rr.py:115: in test_rr_copy\n    self.assertEqual((1, 1), source.popitem())\nE   AssertionError: Tuples differ: (1, 1) != (3, 3)\nE   \nE   First differing element 0:\nE   1\nE   3\nE   \nE   - (1, 1)\nE   + (3, 3)"
+    },
+    {
+      "test": "tests.test_tlru.TLRUCacheTest::test_copy",
+      "kind": "failure",
+      "message": "AssertionError: 1 not found in TLRUTestCache({2: 2, 3: 3}, maxsize=2, currsize=2)",
+      "text": "tests/__init__.py:526: in test_copy\n    self.assertIn(1, source)\nE   AssertionError: 1 not found in TLRUTestCache({2: 2, 3: 3}, maxsize=2, currsize=2)"
+    },
+    {
+      "test": "tests.test_tlru.TLRUCacheTest::test_copy_attributes",
+      "kind": "failure",
+      "message": "AssertionError: 2 != 1",
+      "text": "tests/__init__.py:569: in test_copy_attributes\n    self.assertEqual(2, len(source))\nE   AssertionError: 2 != 1"
+    },
+    {
+      "test": "tests.test_tlru.TLRUCacheTest::test_copy_getsizeof",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 2",
+      "text": "tests/__init__.py:594: in test_copy_getsizeof\n    self.assertEqual(1, source.currsize)\nE   AssertionError: 1 != 2"
+    },
+    {
+      "test": "tests.test_tlru.TLRUCacheTest::test_tlru_copy",
+      "kind": "failure",
+      "message": "AssertionError: Lists differ: [1, 2, 3] != [1, 3, 4]\n\nFirst differing element 1:\n2\n3\n\n- [1, 2, 3]\n?     ^  ^\n\n+ [1, 3, 4]\n?     ^  ^",
+      "text": "tests/test_tlru.py:441: in test_tlru_copy\n    self.assertEqual([1, 2, 3], sorted(source))\nE   AssertionError: Lists differ: [1, 2, 3] != [1, 3, 4]\nE   \nE   First differing element 1:\nE   2\nE   3\nE   \nE   - [1, 2, 3]\nE   ?     ^  ^\nE   \nE   + [1, 3, 4]\nE   ?     ^  ^"
+    },
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_copy",
+      "kind": "failure",
+      "message": "AssertionError: 1 not found in TTLTestCache({2: 2, 3: 3}, maxsize=2, currsize=2)",
+      "text": "tests/__init__.py:526: in test_copy\n    self.assertIn(1, source)\nE   AssertionError: 1 not found in TTLTestCache({2: 2, 3: 3}, maxsize=2, currsize=2)"
+    },
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_copy_attributes",
+      "kind": "failure",
+      "message": "AssertionError: 2 != 1",
+      "text": "tests/__init__.py:569: in test_copy_attributes\n    self.assertEqual(2, len(source))\nE   AssertionError: 2 != 1"
+    },
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_copy_getsizeof",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 2",
+      "text": "tests/__init__.py:594: in test_copy_getsizeof\n    self.assertEqual(1, source.currsize)\nE   AssertionError: 1 != 2"
+    },
+    {
+      "test": "tests.test_ttl.TTLCacheTest::test_ttl_copy",
+      "kind": "failure",
+      "message": "AssertionError: Lists differ: [1, 2, 3] != [2, 1, 3]\n\nFirst differing element 0:\n1\n2\n\n- [1, 2, 3]\n+ [2, 1, 3]",
+      "text": "tests/test_ttl.py:302: in test_ttl_copy\n    self.assertEqual([1, 2, 3], list(cache))\nE   AssertionError: Lists differ: [1, 2, 3] != [2, 1, 3]\nE   \nE   First differing element 0:\nE   1\nE   2\nE   \nE   - [1, 2, 3]\nE   + [2, 1, 3]"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "Share all attributes, as collections.UserDict.__copy__() does, and let\neach cache class replace only its own state.\n\nCo-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>",
+  "notes": ""
+}

@@ -1,0 +1,127 @@
+{
+  "id": "cachetools-c17b0e3",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "c17b0e3ded92347d82165cfa011e9ca1828ac285",
+  "parent": "f872c10e66a99be4c08043ea4689e2fa74e8cd9a",
+  "title": "Add cache_condition wrapper attribute (and refactor a bit).",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 70a240f..ea465f9 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -22,8 +22,6 @@ import random\n import time\n \n from . import keys\n-from ._cached import _cached_wrapper\n-from ._cachedmethod import _cachedmethod_wrapper\n \n \n class _DefaultSize:\n@@ -601,6 +599,8 @@ def cached(cache, key=keys.hashkey, lock=None, condition=None, info=False):\n     results in a cache.\n \n     \"\"\"\n+    from ._cached import _wrapper\n+\n     if isinstance(condition, bool):\n         from warnings import warn\n \n@@ -629,15 +629,9 @@ def cached(cache, key=keys.hashkey, lock=None, condition=None, info=False):\n                 def make_info(hits, misses):\n                     return _CacheInfo(hits, misses, 0, 0)\n \n-            wrapper = _cached_wrapper(func, cache, key, lock, condition, info=make_info)\n+            return _wrapper(func, cache, key, lock, condition, info=make_info)\n         else:\n-            wrapper = _cached_wrapper(func, cache, key, lock, condition)\n-\n-        wrapper.cache = cache\n-        wrapper.cache_key = key\n-        wrapper.cache_lock = lock\n-\n-        return functools.update_wrapper(wrapper, func)\n+            return _wrapper(func, cache, key, lock, condition)\n \n     return decorator\n \n@@ -647,14 +641,9 @@ def cachedmethod(cache, key=keys.methodkey, lock=None, condition=None):\n     callable that saves results in a cache.\n \n     \"\"\"\n+    from ._cachedmethod import _wrapper\n \n     def decorator(method):\n-        wrapper = _cachedmethod_wrapper(method, cache, key, lock, condition)\n-\n-        wrapper.cache = cache\n-        wrapper.cache_key = key\n-        wrapper.cache_lock = lock\n-\n-        return functools.update_wrapper(wrapper, method)\n+        return _wrapper(method, cache, key, lock, condition)\n \n     return decorator\ndiff --git a/src/cachetools/_cached.py b/src/cachetools/_cached.py\nindex f619cb9..8ee43b8 100644\n--- a/src/cachetools/_cached.py\n+++ b/src/cachetools/_cached.py\n@@ -1,7 +1,9 @@\n \"\"\"Function decorator helpers.\"\"\"\n \n+import functools\n \n-def _cached_condition_info(func, cache, key, lock, cond, info):\n+\n+def _condition_info(func, cache, key, lock, cond, info):\n     hits = misses = 0\n     pending = set()\n \n@@ -45,7 +47,7 @@ def _cached_condition_info(func, cache, key, lock, cond, info):\n     return wrapper\n \n \n-def _cached_locked_info(func, cache, key, lock, info):\n+def _locked_info(func, cache, key, lock, info):\n     hits = misses = 0\n \n     def wrapper(*args, **kwargs):\n@@ -81,7 +83,7 @@ def _cached_locked_info(func, cache, key, lock, info):\n     return wrapper\n \n \n-def _cached_unlocked_info(func, cache, key, info):\n+def _unlocked_info(func, cache, key, info):\n     hits = misses = 0\n \n     def wrapper(*args, **kwargs):\n@@ -127,7 +129,7 @@ def _uncached_info(func, info):\n     return wrapper\n \n \n-def _cached_condition(func, cache, key, lock, cond):\n+def _condition(func, cache, key, lock, cond):\n     pending = set()\n \n     def wrapper(*args, **kwargs):\n@@ -160,7 +162,7 @@ def _cached_condition(func, cache, key, lock, cond):\n     return wrapper\n \n \n-def _cached_locked(func, cache, key, lock):\n+def _locked(func, cache, key, lock):\n     def wrapper(*args, **kwargs):\n         k = key(*args, **kwargs)\n         with lock:\n@@ -184,7 +186,7 @@ def _cached_locked(func, cache, key, lock):\n     return wrapper\n \n \n-def _cached_unlocked(func, cache, key):\n+def _unlocked(func, cache, key):\n     def wrapper(*args, **kwargs):\n         k = key(*args, **kwargs)\n         try:\n@@ -210,28 +212,34 @@ def _uncached(func):\n     return wrapper\n \n \n-def _cached_wrapper(func, cache, key, lock=None, cond=None, info=None):\n+def _wrapper(func, cache, key, lock=None, cond=None, info=None):\n     if info is not None:\n         if cache is None:\n             wrapper = _uncached_info(func, info)\n         elif cond is not None and lock is not None:\n-            wrapper = _cached_condition_info(func, cache, key, lock, cond, info)\n+            wrapper = _condition_info(func, cache, key, lock, cond, info)\n         elif cond is not None:\n-            wrapper = _cached_condition_info(func, cache, key, cond, cond, info)\n+            wrapper = _condition_info(func, cache, key, cond, cond, info)\n         elif lock is not None:\n-            wrapper = _cached_locked_info(func, cache, key, lock, info)\n+            wrapper = _locked_info(func, cache, key, lock, info)\n         else:\n-            wrapper = _cached_unlocked_info(func, cache, key, info)\n+            wrapper = _unlocked_info(func, cache, key, info)\n     else:\n         if cache is None:\n             wrapper = _uncached(func)\n         elif cond is not None and lock is not None:\n-            wrapper = _cached_condition(func, cache, key, lock, cond)\n+            wrapper = _condition(func, cache, key, lock, cond)\n         elif cond is not None:\n-            wrapper = _cached_condition(func, cache, key, cond, cond)\n+            wrapper = _condition(func, cache, key, cond, cond)\n         elif lock is not None:\n-            wrapper = _cached_locked(func, cache, key, lock)\n+            wrapper = _locked(func, cache, key, lock)\n         else:\n-            wrapper = _cached_unlocked(func, cache, key)\n+            wrapper = _unlocked(func, cache, key)\n         wrapper.cache_info = None\n-    return wrapper\n+\n+    wrapper.cache = cache\n+    wrapper.cache_key = key\n+    wrapper.cache_lock = lock if lock is not None else cond\n+    wrapper.cache_condition = cond\n+\n+    return functools.update_wrapper(wrapper, func)\ndiff --git a/src/cachetools/_cachedmethod.py b/src/cachetools/_cachedmethod.py\nindex b61cb25..0fef2ec 100644\n--- a/src/cachetools/_cachedmethod.py\n+++ b/src/cachetools/_cachedmethod.py\n@@ -1,14 +1,26 @@\n \"\"\"Method decorator helpers.\"\"\"\n \n+import functools\n import weakref\n \n \n-def _cachedmethod_condition(method, cache, key, lock, cond):\n+def warn_cache_none():\n+    from warnings import warn\n+\n+    warn(\n+        \"returning `None` from `cache(self)` is deprecated\",\n+        DeprecationWarning,\n+        stacklevel=3,\n+    )\n+\n+\n+def _condition(method, cache, key, lock, cond):\n     pending = weakref.WeakKeyDictionary()\n \n     def wrapper(self, *args, **kwargs):\n         c = cache(self)\n         if c is None:\n+            warn_cache_none()\n             return method(self, *args, **kwargs)\n         k = key(self, *args, **kwargs)\n         with lock(self):\n@@ -41,10 +53,11 @@ def _cachedmethod_condition(method, cache, key, lock, cond):\n     return wrapper\n \n \n-def _cachedmethod_locked(method, cache, key, lock):\n+def _locked(method, cache, key, lock):\n     def wrapper(self, *args, **kwargs):\n         c = cache(self)\n         if c is None:\n+            warn_cache_none()\n             return method(self, *args, **kwargs)\n         k = key(self, *args, **kwargs)\n         with lock(self):\n@@ -70,10 +83,11 @@ def _cachedmethod_locked(method, cache, key, lock):\n     return wrapper\n \n \n-def _cachedmethod_unlocked(method, cache, key):\n+def _unlocked(method, cache, key):\n     def wrapper(self, *args, **kwargs):\n         c = cache(self)\n         if c is None:\n+            warn_cache_none()\n             return method(self, *args, **kwargs)\n         k = key(self, *args, **kwargs)\n         try:\n@@ -96,13 +110,19 @@ def _cachedmethod_unlocked(method, cache, key):\n     return wrapper\n \n \n-def _cachedmethod_wrapper(func, cache, key, lock=None, cond=None):\n+def _wrapper(method, cache, key, lock=None, cond=None):\n     if cond is not None and lock is not None:\n-        wrapper = _cachedmethod_condition(func, cache, key, lock, cond)\n+        wrapper = _condition(method, cache, key, lock, cond)\n     elif cond is not None:\n-        wrapper = _cachedmethod_condition(func, cache, key, cond, cond)\n+        wrapper = _condition(method, cache, key, cond, cond)\n     elif lock is not None:\n-        wrapper = _cachedmethod_locked(func, cache, key, lock)\n+        wrapper = _locked(method, cache, key, lock)\n     else:\n-        wrapper = _cachedmethod_unlocked(func, cache, key)\n-    return wrapper\n+        wrapper = _unlocked(method, cache, key)\n+\n+    wrapper.cache = cache\n+    wrapper.cache_key = key\n+    wrapper.cache_lock = lock if lock is not None else cond\n+    wrapper.cache_condition = cond\n+\n+    return functools.update_wrapper(wrapper, method)\n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex 887a9f7..adbc871 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -169,6 +169,7 @@ class DecoratorTestMixin:\n         self.assertIs(wrapper.cache, cache)\n         self.assertIs(wrapper.cache_key, cachetools.keys.hashkey)\n         self.assertIs(wrapper.cache_lock, None)\n+        self.assertIs(wrapper.cache_condition, None)\n \n     def test_decorator_attributes_lock(self):\n         cache = self.cache(2)\n@@ -178,6 +179,17 @@ class DecoratorTestMixin:\n         self.assertIs(wrapper.cache, cache)\n         self.assertIs(wrapper.cache_key, cachetools.keys.hashkey)\n         self.assertIs(wrapper.cache_lock, lock)\n+        self.assertIs(wrapper.cache_condition, None)\n+\n+    def test_decorator_attributes_condition(self):\n+        cache = self.cache(2)\n+        lock = cond = CountedCondition()\n+        wrapper = cachetools.cached(cache, condition=cond)(self.func)\n+\n+        self.assertIs(wrapper.cache, cache)\n+        self.assertIs(wrapper.cache_key, cachetools.keys.hashkey)\n+        self.assertIs(wrapper.cache_lock, lock)\n+        self.assertIs(wrapper.cache_condition, cond)\n \n     def test_decorator_clear(self):\n         cache = self.cache(2)\ndiff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 74f6321..953d162 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -1,4 +1,6 @@\n import unittest\n+import warnings\n+\n \n from cachetools import LRUCache, cachedmethod, keys\n \n@@ -139,11 +141,17 @@ class CachedMethodTest(unittest.TestCase):\n     def test_nocache(self):\n         cached = Cached(None)\n \n-        self.assertEqual(cached.get(0), 0)\n-        self.assertEqual(cached.get(1), 1)\n-        self.assertEqual(cached.get(1), 2)\n-        self.assertEqual(cached.get(1.0), 3)\n-        self.assertEqual(cached.get(1.0), 4)\n+        with warnings.catch_warnings(record=True) as w:\n+            warnings.simplefilter(\"always\")\n+\n+            self.assertEqual(cached.get(0), 0)\n+            self.assertEqual(cached.get(1), 1)\n+            self.assertEqual(cached.get(1), 2)\n+            self.assertEqual(cached.get(1.0), 3)\n+            self.assertEqual(cached.get(1.0), 4)\n+\n+        self.assertEqual(len(w), 5)\n+        self.assertIs(w[0].category, DeprecationWarning)\n \n     def test_weakref(self):\n         import weakref\n@@ -210,12 +218,18 @@ class CachedMethodTest(unittest.TestCase):\n     def test_locked_nocache(self):\n         cached = Locked(None)\n \n-        self.assertEqual(cached.get(0), 0)\n-        self.assertEqual(cached.get(1), 1)\n-        self.assertEqual(cached.get(1), 2)\n-        self.assertEqual(cached.get(1.0), 3)\n-        self.assertEqual(cached.get(1.0), 4)\n-        self.assertEqual(cached.lock_count, 0)\n+        with warnings.catch_warnings(record=True) as w:\n+            warnings.simplefilter(\"always\")\n+\n+            self.assertEqual(cached.get(0), 0)\n+            self.assertEqual(cached.get(1), 1)\n+            self.assertEqual(cached.get(1), 2)\n+            self.assertEqual(cached.get(1.0), 3)\n+            self.assertEqual(cached.get(1.0), 4)\n+            self.assertEqual(cached.lock_count, 0)\n+\n+        self.assertEqual(len(w), 5)\n+        self.assertIs(w[0].category, DeprecationWarning)\n \n     def test_condition_dict(self):\n         cached = Conditioned({})\n@@ -274,14 +288,20 @@ class CachedMethodTest(unittest.TestCase):\n     def test_condition_nocache(self):\n         cached = Conditioned(None)\n \n-        self.assertEqual(cached.get(0), 0)\n-        self.assertEqual(cached.get(1), 1)\n-        self.assertEqual(cached.get(1), 2)\n-        self.assertEqual(cached.get(1.0), 3)\n-        self.assertEqual(cached.get(1.0), 4)\n-        self.assertEqual(cached.lock_count, 0)\n-        self.assertEqual(cached.wait_count, 0)\n-        self.assertEqual(cached.notify_count, 0)\n+        with warnings.catch_warnings(record=True) as w:\n+            warnings.simplefilter(\"always\")\n+\n+            self.assertEqual(cached.get(0), 0)\n+            self.assertEqual(cached.get(1), 1)\n+            self.assertEqual(cached.get(1), 2)\n+            self.assertEqual(cached.get(1.0), 3)\n+            self.assertEqual(cached.get(1.0), 4)\n+            self.assertEqual(cached.lock_count, 0)\n+            self.assertEqual(cached.wait_count, 0)\n+            self.assertEqual(cached.notify_count, 0)\n+\n+        self.assertEqual(len(w), 5)\n+        self.assertIs(w[0].category, DeprecationWarning)\n \n     def test_unhashable(self):\n         cached = Unhashable(LRUCache(maxsize=0))\n@@ -311,6 +331,7 @@ class CachedMethodTest(unittest.TestCase):\n         self.assertIs(Cached.get.cache(cached), cache)\n         self.assertIs(Cached.get.cache_key, keys.methodkey)\n         self.assertIs(Cached.get.cache_lock, None)\n+        self.assertIs(Cached.get.cache_condition, None)\n \n     def test_attributes_lock(self):\n         cache = {}\n@@ -319,6 +340,16 @@ class CachedMethodTest(unittest.TestCase):\n         self.assertIs(Locked.get.cache(cached), cache)\n         self.assertIs(Locked.get.cache_key, keys.methodkey)\n         self.assertIs(Locked.get.cache_lock(cached), cached)\n+        self.assertIs(Locked.get.cache_condition, None)\n+\n+    def test_attributes_cond(self):\n+        cache = {}\n+        cached = Conditioned(cache)\n+\n+        self.assertIs(Conditioned.get.cache(cached), cache)\n+        self.assertIs(Conditioned.get.cache_key, keys.methodkey)\n+        self.assertIs(Conditioned.get.cache_lock(cached), cached)\n+        self.assertIs(Conditioned.get.cache_condition(cached), cached)\n \n     def test_clear(self):\n         cache = {}\n",
+  "src_files": [
+    "src/cachetools/__init__.py",
+    "src/cachetools/_cached.py",
+    "src/cachetools/_cachedmethod.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py",
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_attributes",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_attributes_condition",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_attributes_lock",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_attributes",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_attributes_condition",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_attributes_lock",
+    "tests/test_cachedmethod.py::CachedMethodTest::test_attributes",
+    "tests/test_cachedmethod.py::CachedMethodTest::test_attributes_cond",
+    "tests/test_cachedmethod.py::CachedMethodTest::test_attributes_lock",
+    "tests/test_cachedmethod.py::CachedMethodTest::test_condition_nocache",
+    "tests/test_cachedmethod.py::CachedMethodTest::test_locked_nocache",
+    "tests/test_cachedmethod.py::CachedMethodTest::test_nocache"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.CacheWrapperTest::test_decorator_attributes",
+    "tests.test_cached.CacheWrapperTest::test_decorator_attributes_condition",
+    "tests.test_cached.CacheWrapperTest::test_decorator_attributes_lock",
+    "tests.test_cached.DictWrapperTest::test_decorator_attributes",
+    "tests.test_cached.DictWrapperTest::test_decorator_attributes_condition",
+    "tests.test_cached.DictWrapperTest::test_decorator_attributes_lock",
+    "tests.test_cachedmethod.CachedMethodTest::test_attributes",
+    "tests.test_cachedmethod.CachedMethodTest::test_attributes_cond",
+    "tests.test_cachedmethod.CachedMethodTest::test_attributes_lock",
+    "tests.test_cachedmethod.CachedMethodTest::test_condition_nocache",
+    "tests.test_cachedmethod.CachedMethodTest::test_locked_nocache",
+    "tests.test_cachedmethod.CachedMethodTest::test_nocache"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_attributes",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_condition'",
+      "text": "tests/test_cached.py:172: in test_decorator_attributes\n    self.assertIs(wrapper.cache_condition, None)\n                  ^^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_condition'"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_attributes_condition",
+      "kind": "failure",
+      "message": "AssertionError: None is not <tests.test_cached.CountedCondition object at 0xffff8d7192e0>",
+      "text": "tests/test_cached.py:191: in test_decorator_attributes_condition\n    self.assertIs(wrapper.cache_lock, lock)\nE   AssertionError: None is not <tests.test_cached.CountedCondition object at 0xffff8d7192e0>"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_attributes_lock",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_condition'",
+      "text": "tests/test_cached.py:182: in test_decorator_attributes_lock\n    self.assertIs(wrapper.cache_condition, None)\n                  ^^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_condition'"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_attributes",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_condition'",
+      "text": "tests/test_cached.py:172: in test_decorator_attributes\n    self.assertIs(wrapper.cache_condition, None)\n                  ^^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_condition'"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_attributes_condition",
+      "kind": "failure",
+      "message": "AssertionError: None is not <tests.test_cached.CountedCondition object at 0xffff8d7070b0>",
+      "text": "tests/test_cached.py:191: in test_decorator_attributes_condition\n    self.assertIs(wrapper.cache_lock, lock)\nE   AssertionError: None is not <tests.test_cached.CountedCondition object at 0xffff8d7070b0>"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_attributes_lock",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_condition'",
+      "text": "tests/test_cached.py:182: in test_decorator_attributes_lock\n    self.assertIs(wrapper.cache_condition, None)\n                  ^^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_condition'"
+    },
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_attributes",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_condition'",
+      "text": "tests/test_cachedmethod.py:334: in test_attributes\n    self.assertIs(Cached.get.cache_condition, None)\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_condition'"
+    },
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_attributes_cond",
+      "kind": "failure",
+      "message": "TypeError: 'NoneType' object is not callable",
+      "text": "tests/test_cachedmethod.py:351: in test_attributes_cond\n    self.assertIs(Conditioned.get.cache_lock(cached), cached)\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: 'NoneType' object is not callable"
+    },
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_attributes_lock",
+      "kind": "failure",
+      "message": "AttributeError: 'function' object has no attribute 'cache_condition'",
+      "text": "tests/test_cachedmethod.py:343: in test_attributes_lock\n    self.assertIs(Locked.get.cache_condition, None)\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: 'function' object has no attribute 'cache_condition'"
+    },
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_condition_nocache",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 5",
+      "text": "tests/test_cachedmethod.py:303: in test_condition_nocache\n    self.assertEqual(len(w), 5)\nE   AssertionError: 0 != 5"
+    },
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_locked_nocache",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 5",
+      "text": "tests/test_cachedmethod.py:231: in test_locked_nocache\n    self.assertEqual(len(w), 5)\nE   AssertionError: 0 != 5"
+    },
+    {
+      "test": "tests.test_cachedmethod.CachedMethodTest::test_nocache",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 5",
+      "text": "tests/test_cachedmethod.py:153: in test_nocache\n    self.assertEqual(len(w), 5)\nE   AssertionError: 0 != 5"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

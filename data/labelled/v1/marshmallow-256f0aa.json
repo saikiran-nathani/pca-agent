@@ -1,0 +1,117 @@
+{
+  "id": "marshmallow-256f0aa",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "256f0aabbc18232219e33854999372cfe1643f52",
+  "parent": "c847ad47a3f1235021bd2624b10c255a936ed107",
+  "title": "Add pre/post_load parameters to Field (#2799)",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex fe8a8684..e6c7366d 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -82,6 +82,10 @@ __all__ = [\n ]\n \n _InternalT = typing.TypeVar(\"_InternalT\")\n+_ProcessorT = typing.TypeVar(\n+    \"_ProcessorT\",\n+    bound=types.PostLoadCallable | types.PreLoadCallable | types.Validator,\n+)\n \n \n class _BaseFieldKwargs(typing.TypedDict, total=False):\n@@ -90,6 +94,8 @@ class _BaseFieldKwargs(typing.TypedDict, total=False):\n     data_key: str | None\n     attribute: str | None\n     validate: types.Validator | typing.Iterable[types.Validator] | None\n+    pre_load: types.PreLoadCallable | typing.Iterable[types.PreLoadCallable] | None\n+    post_load: types.PostLoadCallable | typing.Iterable[types.PostLoadCallable] | None\n     required: bool\n     allow_none: bool | None\n     load_only: bool\n@@ -135,6 +141,12 @@ class Field(typing.Generic[_InternalT]):\n         during deserialization. Validator takes a field's input value as\n         its only parameter and returns a boolean.\n         If it returns `False`, an :exc:`ValidationError` is raised.\n+    :param pre_load: Callable or collection of callables that are applied to the\n+        raw input value before deserialization. Each callable receives the value\n+        and returns a transformed value.\n+    :param post_load: Callable or collection of callables that are applied to the\n+        deserialized value after validation. Each callable receives the value\n+        and returns a transformed value.\n     :param required: Raise a :exc:`ValidationError` if the field value\n         is not supplied during deserialization.\n     :param allow_none: Set this to `True` if `None` should be considered a valid value during\n@@ -159,6 +171,8 @@ class Field(typing.Generic[_InternalT]):\n         Use `Raw <marshmallow.fields.Raw>` or another `Field <marshmallow.fields.Field>` subclass instead.\n     .. versionchanged:: 4.0.0\n         Remove ``context`` property.\n+    .. versionchanged:: 4.3.0\n+        Add ``pre_load`` and ``post_load``.\n     \"\"\"\n \n     # Some fields, such as Method fields and Function fields, are not expected\n@@ -183,6 +197,12 @@ class Field(typing.Generic[_InternalT]):\n         data_key: str | None = None,\n         attribute: str | None = None,\n         validate: types.Validator | typing.Iterable[types.Validator] | None = None,\n+        pre_load: (\n+            types.PreLoadCallable | typing.Iterable[types.PreLoadCallable] | None\n+        ) = None,\n+        post_load: (\n+            types.PostLoadCallable | typing.Iterable[types.PostLoadCallable] | None\n+        ) = None,\n         required: bool = False,\n         allow_none: bool | None = None,\n         load_only: bool = False,\n@@ -196,17 +216,9 @@ class Field(typing.Generic[_InternalT]):\n         self.attribute = attribute\n         self.data_key = data_key\n         self.validate = validate\n-        if validate is None:\n-            self.validators = []\n-        elif callable(validate):\n-            self.validators = [validate]\n-        elif utils.is_iterable_but_not_string(validate):\n-            self.validators = list(validate)\n-        else:\n-            raise ValueError(\n-                \"The 'validate' parameter must be a callable \"\n-                \"or a collection of callables.\"\n-            )\n+        self.validators = self._normalize_processors(validate, param=\"validate\")\n+        self.pre_load = self._normalize_processors(pre_load, param=\"pre_load\")\n+        self.post_load = self._normalize_processors(post_load, param=\"post_load\")\n \n         # If allow_none is None and load_default is None\n         # None should be considered valid by default\n@@ -369,10 +381,21 @@ class Field(typing.Generic[_InternalT]):\n         if value is missing_:\n             _miss = self.load_default\n             return _miss() if callable(_miss) else _miss\n+\n+        # Apply pre_load functions\n+        for func in self.pre_load:\n+            value = func(value)\n+\n         if self.allow_none and value is None:\n             return None\n+\n         output = self._deserialize(value, attr, data, **kwargs)\n+        # Apply validators\n         self._validate(output)\n+\n+        # Apply post_load functions\n+        for func in self.post_load:\n+            output = func(output)\n         return output\n \n     # Methods for concrete classes to override.\n@@ -433,6 +456,22 @@ class Field(typing.Generic[_InternalT]):\n         \"\"\"\n         return value\n \n+    @staticmethod\n+    def _normalize_processors(\n+        processors: _ProcessorT | typing.Iterable[_ProcessorT] | None,\n+        *,\n+        param: str,\n+    ) -> list[_ProcessorT]:\n+        if processors is None:\n+            return []\n+        if callable(processors):\n+            return [processors]\n+        if utils.is_iterable_but_not_string(processors):\n+            return list(processors)\n+        raise ValueError(\n+            f\"The '{param}' parameter must be a callable or an iterable of callables.\"\n+        )\n+\n \n class Raw(Field[typing.Any]):\n     \"\"\"Field that applies no formatting.\"\"\"\ndiff --git a/src/marshmallow/types.py b/src/marshmallow/types.py\nindex 125a6141..43661cc9 100644\n--- a/src/marshmallow/types.py\n+++ b/src/marshmallow/types.py\n@@ -9,6 +9,8 @@ from __future__ import annotations\n \n import typing\n \n+T = typing.TypeVar(\"T\")\n+\n #: A type that can be either a sequence of strings or a set of strings\n StrSequenceOrSet: typing.TypeAlias = typing.Sequence[str] | typing.AbstractSet[str]\n \n@@ -24,6 +26,11 @@ ErrorMessages: typing.TypeAlias = dict[str, ErrorMessageValue]\n #: A valid option for the ``unknown`` schema option and argument\n UnknownOption: typing.TypeAlias = typing.Literal[\"exclude\", \"include\", \"raise\"]\n \n+#: Type for field-level pre-load functions\n+PreLoadCallable = typing.Callable[[typing.Any], typing.Any]\n+#: Type for field-level post-load functions\n+PostLoadCallable = typing.Callable[[T], T]\n+\n \n class SchemaValidator(typing.Protocol):\n     def __call__(\n",
+  "test_patch": "diff --git a/tests/test_fields.py b/tests/test_fields.py\nindex a0d810bb..77d2233d 100644\n--- a/tests/test_fields.py\n+++ b/tests/test_fields.py\n@@ -631,3 +631,125 @@ class TestDictNested:\n                     \"daughter\": {\"value\": {\"age\": [\"Missing data for required field.\"]}}\n                 }\n             }\n+\n+\n+class TestFieldPreAndPostLoad:\n+    def test_field_pre_load(self):\n+        class UserSchema(Schema):\n+            name = fields.Str(pre_load=str)\n+\n+        schema = UserSchema()\n+        result = schema.load({\"name\": 808})\n+        assert result[\"name\"] == \"808\"\n+\n+    def test_field_pre_load_multiple(self):\n+        def decrement(value):\n+            return value - 1\n+\n+        def add_prefix(value):\n+            return \"test_\" + value\n+\n+        class UserSchema(Schema):\n+            name = fields.Str(pre_load=[decrement, str, add_prefix])\n+\n+        schema = UserSchema()\n+        result = schema.load({\"name\": 809})\n+        assert result[\"name\"] == \"test_808\"\n+\n+    def test_field_post_load(self):\n+        class UserSchema(Schema):\n+            age = fields.Int(post_load=str)\n+\n+        schema = UserSchema()\n+        result = schema.load({\"age\": 42})\n+        assert result[\"age\"] == \"42\"\n+\n+    def test_field_post_load_multiple(self):\n+        def multiply_by_2(value):\n+            return value * 2\n+\n+        def decrement(value):\n+            return value - 1\n+\n+        class UserSchema(Schema):\n+            age = fields.Float(post_load=[multiply_by_2, decrement])\n+\n+        schema = UserSchema()\n+        result = schema.load({\"age\": 21.5})\n+        assert result[\"age\"] == 42.0\n+\n+    def test_field_pre_and_post_load(self):\n+        def multiply_by_2(value):\n+            return value * 2\n+\n+        class UserSchema(Schema):\n+            age = fields.Int(pre_load=[str.strip, int], post_load=[multiply_by_2])\n+\n+        schema = UserSchema()\n+        result = schema.load({\"age\": \" 21 \"})\n+        assert result[\"age\"] == 42\n+\n+    def test_field_pre_load_validation_error(self):\n+        def always_fail(value):\n+            raise ValidationError(\"oops\")\n+\n+        class UserSchema(Schema):\n+            age = fields.Int(pre_load=always_fail)\n+\n+        schema = UserSchema()\n+        with pytest.raises(ValidationError) as exc:\n+            schema.load({\"age\": 42})\n+        assert exc.value.messages == {\"age\": [\"oops\"]}\n+\n+    def test_field_post_load_validation_error(self):\n+        def always_fail(value):\n+            raise ValidationError(\"oops\")\n+\n+        class UserSchema(Schema):\n+            age = fields.Int(post_load=always_fail)\n+\n+        schema = UserSchema()\n+        with pytest.raises(ValidationError) as exc:\n+            schema.load({\"age\": 42})\n+        assert exc.value.messages == {\"age\": [\"oops\"]}\n+\n+    def test_field_pre_load_none(self):\n+        def handle_none(value):\n+            if value is None:\n+                return 0\n+            return value\n+\n+        class UserSchema(Schema):\n+            age = fields.Int(pre_load=handle_none, allow_none=True)\n+\n+        schema = UserSchema()\n+        result = schema.load({\"age\": None})\n+        assert result[\"age\"] == 0\n+\n+    def test_field_post_load_not_called_with_none_input_when_not_allowed(self):\n+        def handle_none(value):\n+            if value is None:\n+                return 0\n+            return value\n+\n+        class UserSchema(Schema):\n+            age = fields.Int(post_load=handle_none, allow_none=False)\n+\n+        schema = UserSchema()\n+        with pytest.raises(ValidationError) as exc:\n+            schema.load({\"age\": None})\n+        assert exc.value.messages == {\"age\": [\"Field may not be null.\"]}\n+\n+    def test_invalid_type_passed_to_pre_load(self):\n+        with pytest.raises(\n+            ValueError,\n+            match=\"The 'pre_load' parameter must be a callable or an iterable of callables.\",\n+        ):\n+            fields.Int(pre_load=\"not_callable\")  # type: ignore[arg-type]\n+\n+    def test_invalid_type_passed_to_post_load(self):\n+        with pytest.raises(\n+            ValueError,\n+            match=\"The 'post_load' parameter must be a callable or an iterable of callables.\",\n+        ):\n+            fields.Int(post_load=\"not_callable\")  # type: ignore[arg-type]\n",
+  "src_files": [
+    "src/marshmallow/fields.py",
+    "src/marshmallow/types.py"
+  ],
+  "test_files": [
+    "tests/test_fields.py"
+  ],
+  "selector": [
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_field_post_load",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_field_post_load_multiple",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_field_post_load_not_called_with_none_input_when_not_allowed",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_field_post_load_validation_error",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_field_pre_and_post_load",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_field_pre_load",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_field_pre_load_multiple",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_field_pre_load_none",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_field_pre_load_validation_error",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_invalid_type_passed_to_post_load",
+    "tests/test_fields.py::TestFieldPreAndPostLoad::test_invalid_type_passed_to_pre_load"
+  ],
+  "fail_to_pass": [
+    "tests.test_fields.TestFieldPreAndPostLoad::test_field_post_load",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_field_post_load_multiple",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_field_post_load_not_called_with_none_input_when_not_allowed",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_field_post_load_validation_error",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_and_post_load",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_load",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_load_multiple",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_load_none",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_load_validation_error",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_invalid_type_passed_to_post_load",
+    "tests.test_fields.TestFieldPreAndPostLoad::test_invalid_type_passed_to_pre_load"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_field_post_load",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'post_load'",
+      "text": "tests/test_fields.py:660: in test_field_post_load\n    class UserSchema(Schema):\ntests/test_fields.py:661: in UserSchema\n    age = fields.Int(post_load=str)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:989: in __init__\n    super().__init__(as_string=as_string, **kwargs)\nsrc/marshmallow/fields.py:936: in __init__\n    super().__init__(**kwargs)\nE   TypeError: Field.__init__() got an unexpected keyword argument 'post_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_field_post_load_multiple",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'post_load'",
+      "text": "tests/test_fields.py:674: in test_field_post_load_multiple\n    class UserSchema(Schema):\ntests/test_fields.py:675: in UserSchema\n    age = fields.Float(post_load=[multiply_by_2, decrement])\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:1022: in __init__\n    super().__init__(as_string=as_string, **kwargs)\nsrc/marshmallow/fields.py:936: in __init__\n    super().__init__(**kwargs)\nE   TypeError: Field.__init__() got an unexpected keyword argument 'post_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_field_post_load_not_called_with_none_input_when_not_allowed",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'post_load'",
+      "text": "tests/test_fields.py:735: in test_field_post_load_not_called_with_none_input_when_not_allowed\n    class UserSchema(Schema):\ntests/test_fields.py:736: in UserSchema\n    age = fields.Int(post_load=handle_none, allow_none=False)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:989: in __init__\n    super().__init__(as_string=as_string, **kwargs)\nsrc/marshmallow/fields.py:936: in __init__\n    super().__init__(**kwargs)\nE   TypeError: Field.__init__() got an unexpected keyword argument 'post_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_field_post_load_validation_error",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'post_load'",
+      "text": "tests/test_fields.py:708: in test_field_post_load_validation_error\n    class UserSchema(Schema):\ntests/test_fields.py:709: in UserSchema\n    age = fields.Int(post_load=always_fail)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:989: in __init__\n    super().__init__(as_string=as_string, **kwargs)\nsrc/marshmallow/fields.py:936: in __init__\n    super().__init__(**kwargs)\nE   TypeError: Field.__init__() got an unexpected keyword argument 'post_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_and_post_load",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'",
+      "text": "tests/test_fields.py:685: in test_field_pre_and_post_load\n    class UserSchema(Schema):\ntests/test_fields.py:686: in UserSchema\n    age = fields.Int(pre_load=[str.strip, int], post_load=[multiply_by_2])\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:989: in __init__\n    super().__init__(as_string=as_string, **kwargs)\nsrc/marshmallow/fields.py:936: in __init__\n    super().__init__(**kwargs)\nE   TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_load",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'",
+      "text": "tests/test_fields.py:638: in test_field_pre_load\n    class UserSchema(Schema):\ntests/test_fields.py:639: in UserSchema\n    name = fields.Str(pre_load=str)\n           ^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_load_multiple",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'",
+      "text": "tests/test_fields.py:652: in test_field_pre_load_multiple\n    class UserSchema(Schema):\ntests/test_fields.py:653: in UserSchema\n    name = fields.Str(pre_load=[decrement, str, add_prefix])\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_load_none",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'",
+      "text": "tests/test_fields.py:722: in test_field_pre_load_none\n    class UserSchema(Schema):\ntests/test_fields.py:723: in UserSchema\n    age = fields.Int(pre_load=handle_none, allow_none=True)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:989: in __init__\n    super().__init__(as_string=as_string, **kwargs)\nsrc/marshmallow/fields.py:936: in __init__\n    super().__init__(**kwargs)\nE   TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_field_pre_load_validation_error",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'",
+      "text": "tests/test_fields.py:696: in test_field_pre_load_validation_error\n    class UserSchema(Schema):\ntests/test_fields.py:697: in UserSchema\n    age = fields.Int(pre_load=always_fail)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:989: in __init__\n    super().__init__(as_string=as_string, **kwargs)\nsrc/marshmallow/fields.py:936: in __init__\n    super().__init__(**kwargs)\nE   TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_invalid_type_passed_to_post_load",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'post_load'",
+      "text": "tests/test_fields.py:755: in test_invalid_type_passed_to_post_load\n    fields.Int(post_load=\"not_callable\")  # type: ignore[arg-type]\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:989: in __init__\n    super().__init__(as_string=as_string, **kwargs)\nsrc/marshmallow/fields.py:936: in __init__\n    super().__init__(**kwargs)\nE   TypeError: Field.__init__() got an unexpected keyword argument 'post_load'"
+    },
+    {
+      "test": "tests.test_fields.TestFieldPreAndPostLoad::test_invalid_type_passed_to_pre_load",
+      "kind": "failure",
+      "message": "TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'",
+      "text": "tests/test_fields.py:748: in test_invalid_type_passed_to_pre_load\n    fields.Int(pre_load=\"not_callable\")  # type: ignore[arg-type]\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/fields.py:989: in __init__\n    super().__init__(as_string=as_string, **kwargs)\nsrc/marshmallow/fields.py:936: in __init__\n    super().__init__(**kwargs)\nE   TypeError: Field.__init__() got an unexpected keyword argument 'pre_load'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Add pre/post_load parameters to Field\n\n* formatting\n\n* Improve test to be more type safe\n\n* Fix mypy errors\n\n* Remove unnecessary checks\n\n* Add docs",
+  "notes": ""
+}

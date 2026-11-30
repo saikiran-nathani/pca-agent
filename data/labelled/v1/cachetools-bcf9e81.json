@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-bcf9e81",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "bcf9e8176ebe16da58751fce971c98ffe045ede1",
+  "parent": "eadb91cc9d54a57d6738386bc5c575ff3c7d22ec",
+  "title": "Fix #423: Detect an empty RRCache before calling choice.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex c9eecb2..fe921c0 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -357,12 +357,11 @@ class RRCache(Cache):\n \n     def popitem(self):\n         \"\"\"Remove and return a random `(key, value)` pair.\"\"\"\n-        try:\n-            key = self.__choice(self.__keys)\n-        except IndexError:\n+        keys = self.__keys\n+        if not keys:\n             raise KeyError(\"%s is empty\" % type(self).__name__) from None\n-        else:\n-            return (key, self.pop(key))\n+        key = self.__choice(keys)\n+        return (key, self.pop(key))\n \n     def clear(self):\n         Cache.clear(self)\n",
+  "test_patch": "diff --git a/tests/test_rr.py b/tests/test_rr.py\nindex 43917d7..76d509c 100644\n--- a/tests/test_rr.py\n+++ b/tests/test_rr.py\n@@ -86,3 +86,18 @@ class RRCacheTest(unittest.TestCase, CacheTestMixin):\n     def test_rr_default_choice(self):\n         cache = RRCache[int, int](maxsize=2)\n         self.assertIs(cache.choice, random.choice)\n+\n+    def test_rr_popitem_empty_custom_choice(self):\n+        # a custom `choice` function only has to handle non-empty\n+        # sequences, so an empty cache has to be detected beforehand\n+        for choice in (min, max, lambda seq: next(iter(seq))):\n+            cache = RRCache[int, int](maxsize=2, choice=choice)\n+\n+            with self.assertRaises(KeyError):\n+                cache.popitem()\n+\n+            cache[1] = 1\n+            self.assertEqual((1, 1), cache.popitem())\n+\n+            with self.assertRaises(KeyError):\n+                cache.popitem()\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_rr.py"
+  ],
+  "selector": [
+    "tests/test_rr.py::RRCacheTest::test_rr_popitem_empty_custom_choice"
+  ],
+  "fail_to_pass": [
+    "tests.test_rr.RRCacheTest::test_rr_popitem_empty_custom_choice"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_rr.RRCacheTest::test_rr_popitem_empty_custom_choice",
+      "kind": "failure",
+      "message": "ValueError: min() iterable argument is empty",
+      "text": "tests/test_rr.py:97: in test_rr_popitem_empty_custom_choice\n    cache.popitem()\nsrc/cachetools/__init__.py:361: in popitem\n    key = self.__choice(self.__keys)\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   ValueError: min() iterable argument is empty"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "RRCache.popitem() relied on the choice function raising IndexError on an\nempty sequence, which is what the default random.choice does. Any other\nvalid choice function raised its own exception instead of KeyError, even\nthough the documented contract only requires choice to handle non-empty\nsequences. The other cache classes each detect emptiness on their own\nstructure first.",
+  "notes": ""
+}

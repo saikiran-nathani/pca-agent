@@ -1,0 +1,38 @@
+{
+  "id": "humanize-0a06a3d",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "0a06a3d4a12113cd5f3d0df0cfbb3e27d92499eb",
+  "parent": "013969a1f7eef437f3c5e13dbd76b5466008fab8",
+  "title": "Return an empty string from `natural_list` for an empty list (#318)",
+  "src_patch": "diff --git a/src/humanize/lists.py b/src/humanize/lists.py\nindex 543a32f..525f0e3 100644\n--- a/src/humanize/lists.py\n+++ b/src/humanize/lists.py\n@@ -28,6 +28,8 @@ def natural_list(items: list[Any]) -> str:\n     Returns:\n         str: A string with commas and 'and' in the right places.\n     \"\"\"\n+    if not items:\n+        return \"\"\n     if len(items) == 1:\n         return str(items[0])\n     elif len(items) == 2:\n",
+  "test_patch": "diff --git a/tests/test_lists.py b/tests/test_lists.py\nindex a39d344..cc514f3 100644\n--- a/tests/test_lists.py\n+++ b/tests/test_lists.py\n@@ -12,6 +12,7 @@ import humanize\n         ([[\"one\", \"two\", \"three\"]], \"one, two and three\"),\n         ([[\"one\", \"two\"]], \"one and two\"),\n         ([[\"one\"]], \"one\"),\n+        ([[]], \"\"),\n         ([[\"\"]], \"\"),\n         ([[1, 2, 3]], \"1, 2 and 3\"),\n         ([[1, \"two\"]], \"1 and two\"),\n",
+  "src_files": [
+    "src/humanize/lists.py"
+  ],
+  "test_files": [
+    "tests/test_lists.py"
+  ],
+  "selector": [
+    "tests/test_lists.py::test_natural_list"
+  ],
+  "fail_to_pass": [
+    "tests.test_lists::test_natural_list[test_args4-]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_lists::test_natural_list[test_args4-]",
+      "kind": "failure",
+      "message": "IndexError: list index out of range",
+      "text": "tests/test_lists.py:24: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/lists.py:36: in natural_list\n    return \", \".join([str(item) for item in items[:-1]]) + f\" and {str(items[-1])}\"\n                                                                       ^^^^^^^^^\nE   IndexError: list index out of range"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "Signed-off-by: Charlie Tonneslan <cst0520@gmail.com>",
+  "notes": ""
+}

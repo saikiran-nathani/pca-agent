@@ -39,12 +39,12 @@ From `docs/design/infrastructure-notes.md` §2. Every layer has a measurement th
 
 | Layer | Its job | Built | Model-free measurement |
 |---|---|---|---|
-| **1 · Understand** | A project index: symbols, call and import graph, per-test coverage, full-text search, incremental | ❌ spans are computed per failure, no index | build time · update time after one edit · query time |
-| **2 · Context** | Spans by structure, zoom levels, under a budget | ✅ `pca.context.spans` (2.2) | **context recall at budget** |
-| **3 · Plan** | A graph of small nodes from requirement-type templates | ❌ one task type (repair) | **site recall** |
-| **4 · Run** | State machine over the graph, budgets, journal, resume | 🟡 the repair loop's on-disk state and resume (2.3) | tasks/hour with a fixed-speed fake model · work lost after a random kill (target 0) |
-| **5 · Check** | Cheapest checks first, affected tests only, cached, tamper-guarded, atomic promotion | 🟡 sandbox, corpus, `verify()`, promotion (1.x, 2.4) | seconds per check · test runs avoided · tests wrongly skipped (0) · exploits accepted (0) |
-| **6 · Model gateway** | The only place a model is touched: stable prefix, forced formats for short answers, answer cache, token accounting, secret redaction | 🟡 `pca.model.client` (2.1) | prompt tokens per call · cached share · format failures |
+| **1 · Understand** | A project index: symbols, call and import graph, per-test coverage, full-text search, incremental | 🟡 `pca.index` v1 (4.1): symbols, call edges, full-text search, incremental; no coverage map or import graph yet | build time · update time after one edit · query time |
+| **2 · Context** | Spans by structure, zoom levels, under a budget | ✅ `pca.context.spans` (2.2), import seeds and the wider retry promoted (results/13); zoom levels not built | **context recall at budget** |
+| **3 · Plan** | A graph of small nodes from requirement-type templates | 🟡 `pca.plan` v1 (4.6): a model-free fix planner; requirement-type templates not built | **site recall** |
+| **4 · Run** | State machine over the graph, budgets, journal, resume | 🟡 the repair loop (2.3); `pca.plan.run` v1 (4.6): journal, resume, adaptive step size, parallel steps — proven with a fake model, not yet driving the real loop | tasks/hour with a fixed-speed fake model · work lost after a random kill (target 0) |
+| **5 · Check** | Cheapest checks first, affected tests only, cached, tamper-guarded, atomic promotion | 🟡 sandbox, corpus, `verify()`, promotion (1.x, 2.4); `pca.check` v1 (4.3), not in the loop yet | seconds per check · test runs avoided · tests wrongly skipped (0) · exploits accepted (0) |
+| **6 · Model gateway** | The only place a model is touched: stable prefix, forced formats for short answers, answer cache, token accounting, secret redaction | 🟡 `pca.model.client` (2.1); `pca.gateway` v1 (4.4): cache, usage, redaction — used by explain and complete | prompt tokens per call · cached share · format failures |
 | **7 · Adapters** | Per language: grammar, language server, test runner, coverage | 🟡 Python only, implicit | share of new repos working with zero setup |
 
 ---
@@ -354,6 +354,27 @@ this works.
 > **has third-party dependencies**, end to end, with the network interface **down**; the transcript
 > shows every attempt and `pca fix --json` carries the same facts.
 
+> 🟡 **First attempt 2026-11-28, not met.** humanize PR #392 (`intcomma` overflow on huge ints),
+> network off; record in `results/09`. The real repo exposed three infrastructure bugs, all fixed:
+> code fences inside docstrings ended the edit block, a 512-token answer limit truncated every span
+> rewrite, and `verify()` clipped the head of tracebacks so the raising line was lost. After the
+> fixes: `qwen2.5-coder:32b` 0/2, `qwen3-coder:30b` 1/2 in 4 attempts each.
+>
+> 🟡 **Second attempt 2026-11-28, not met.** humanize PR #354 (`fractional` rounding), same
+> protocol fixed in advance; record in `results/10`. Fourth infrastructure bug: the code under test
+> was dropped for budget. Fixed by ranking failing-line callees above the test and folding long
+> docstrings (restored by the patch builder). Re-runs: #354 32B climbed to 22/25 (baseline 20),
+> #392 qwen3 1/2. **No model closed either bug in 4 attempts.**
+>
+> ✅ **Met 2026-11-29.** After optimizing the loop (record in `results/11`): `qwen3-coder:30b`
+> closed humanize #392 offline in 3 attempts, 51 s, 0 tokens off the machine; the new whole-suite
+> check caught its attempt-2 patch breaking an existing test, and the attempt-3 patch's full-suite
+> result is identical to the human fix's. Promoted `verified`, then reverted. **The loop now:** keeps
+> and builds on the best partial patch, shows every failing case, checks the whole suite before
+> calling anything fixed, raises the temperature per attempt, and refuses a prompt that cannot fit
+> the window. Not closed: #354 (32B best 22/25) and the held-out #329 (0 of 2 models).
+> **Phase 2 is done.**
+
 ---
 
 # Phase 3 — measure the infrastructure, with no model · 32–40 h · Mac
@@ -369,6 +390,12 @@ contains every line the real fix changed, and with a wrong edit otherwise. A fai
 oracle is therefore an infrastructure failure — wrong context, wasted calls, a slow or wrong
 check — never a model one. Tested against the 2.3 fixture before it scores anything.
 
+> ✅ **Built 2026-11-29.** `src/pca/eval/oracle.py`, `pca eval oracle`; record in `results/12`. It reads
+> the prompt as a model must and answers with the human fix whenever the required lines are visible.
+> **20 of 22 delivered at 2,048**, every one on attempt 1 with a whole-suite check on record; the losses
+> match context recall item for item, so wherever the context shows the fix site the rest of PCA
+> delivers it. One gap it named — span edits cannot create a file — is closed by a `CREATE` block.
+
 #### 3.2 · The labelled set — 12–16 h
 Merged pull requests from real repositories, **each with a linked issue**: the issue text is the
 requirement, the PR's diff is the answer key, and the PR's tests are the verifier.
@@ -376,10 +403,19 @@ Start at **20**, grow to **~100**. Record per item: repository and commit, issue
 symbols the diff touched, edit sites, the test that proves it, and the requirement type it falls
 under (feeds R1). Licence and source recorded per repository.
 
+> ✅ **114 items, 2026-11-29** (results/12, 13). `src/pca/eval/labelled.py`, `pca eval harvest`: a commit
+> becomes an item when its new tests fail on the parent-plus-tests checkout and pass with its source fix,
+> validated in the sandbox. humanize 22, cachetools 44, python-slugify 5, marshmallow 43. **Two gaps:**
+> issue text is not recorded (commit title and body instead), and neither is the requirement type (R1).
+
 #### 3.3 · Split it before scoring against it — 2 h here, impossible later
 Every gate from here on is "the number goes up", which makes the set a **development set**.
 **Tune on one half. Report the other. Touch the held-out half once, in phase 5.** The split is by
 repository, not by PR, so a repository's style cannot leak across it.
+
+> ✅ **Split by repository, 2026-11-29** (results/13). dev: humanize (22, tuned against). held-out:
+> cachetools, python-slugify, marshmallow (92). `scripts/check_env.py` fails if the store holds any record
+> on a held-out item — 0 today.
 
 #### 3.4 · The scorers — 8–10 h
 - **Context recall at budget:** the share of items where every line the real fix changed is inside
@@ -391,15 +427,30 @@ repository, not by PR, so a repository's style cannot leak across it.
 - **Cost:** tokens, wall clock and CPU, infrastructure included (notes §12 — savings that only move
   GPU cost somewhere less visible do not count).
 
+> ✅ **Built 2026-11-29** (`pca eval recall`, `pca eval sites`): context recall **21 of 22 at 2,048, 22 at
+> 4,096** under the promoted defaults (20 and 21 before); byte-identical across runs; tokens and wall
+> clock per call in the store. Site recall from phase 4.6's planner: **36 of 38 sites at a 6-node cap**.
+> **Open:** Aider's repo map (needs installing Aider: SK's call); CPU time is not recorded.
+
 #### 3.5 · The store, and back it up — 4 h · before 3.4 records its first number
 Results written to one store, keyed by commit and dataset version; the report regenerates from it.
 From the first stored number, the repository holds measurements that cannot be re-derived without
 re-running the work. rsync to the TUF after every gate — **then restore once and regenerate a
 report from the restored copy.** A backup never restored is a file, not a backup.
 
+> ✅ **Store and report built 2026-11-29** (`pca eval report`, `results/store/records.jsonl`). Every record
+> carries the PCA commit, a fingerprint of the run and scoring code (taken once per process), the dataset
+> version and the features on. Backed up to the TUF and restored; see results/13 for the final check.
+
 > **Phase 3 gate.** One command scores the oracle over the development half and writes context
 > recall, site recall and cost to the store · it regenerates from the store · the held-out half has
 > never been scored · **and a ranked list of where fixes are lost, by layer, decides phase 4's order.**
+>
+> ✅ **Met 2026-11-29** (results/13). The oracle delivers **22 of 22** under the promoted defaults, so no fix
+> is lost to context, format, patching or verification. Real models: `qwen3-coder:30b` 8/22 (twice, the
+> same items) → 10/22 with the features later promoted; `qwen2.5-coder:32b` 3/22 at five times the time.
+> **Ranked losses, all at the model:** wrong patch (25–36 attempts per run) > no change (8–17) > format
+> (2–4). The held-out half has never been scored (asserted). Open: Aider's repo map.
 
 ---
 
@@ -420,11 +471,21 @@ anchors of the current task. Respects `.gitignore`, skips generated and vendored
 migrations, config, Dockerfiles and CI YAML as first-class files.
 *Moves:* context recall (via 4.2's packer) · *Measures:* build, update and query time.
 
+> 🟡 **v2, 2026-11-29** (`pca.index`, `pca index`; results/13). SQLite (WAL) + FTS5: symbols, call edges, the
+> **import graph** (relative imports resolved), **references**, words from names, docstrings, paths and
+> `raise` messages; `.gitignore`; schema-versioned; incremental by content hash. humanize: build 30 ms,
+> no-op update 2 ms, one edit 3 ms, query <1 ms. **Not yet:** the coverage map (needs `coverage.py` in the
+> image), config keys and commit messages in FTS, non-Python files.
+
 #### 4.2 · Context v2: zoom levels — 10–12 h
 `spans.py` gains zoom levels from the index: full text where the edit happens and for the test
 that defines done; signatures for neighbours; one line per earlier step. Sized to the model's
 window. On a failed attempt, **widen context before escalating the model** (notes §12.2).
 *Moves:* context recall at budget.
+
+> 🟡 **Partly, 2026-11-29.** Widen-before-escalate is `widen-retry`, promoted (oracle 22/22). First zoom level
+> built as the opt-in `zoom-signatures`: spans dropped for budget appear as read-only signature lines inside
+> the budget (dev: it fired on 1 attempt in 69, outcomes unchanged; needs reserved budget to matter). Recall cannot move on dev: its one miss at 2,048 is the edit site itself.
 
 #### 4.3 · Check chain — 15–20 h
 Cheapest first, stop at the first failure: parse → pyright → ruff → **only the tests covering the
@@ -434,12 +495,21 @@ and report tests that flip. Tamper guard: flag a change that deletes an assertio
 changes an expected value. **Model-written tests must fail on the old code and pass on the new.**
 *Measures:* seconds per check · test runs avoided · tests wrongly skipped against the full suite (target 0).
 
+> 🟡 **v1, 2026-11-29** (`pca.check`, `pca check`). Parse → compile → ruff; tamper guard; flaky re-run;
+> new-test validation. **In the loop** behind the opt-in `static-check`: a patch with an undefined name is
+> refused on the host before any container run (dev: no patch tripped it; 8/22 either way). No pyright, no coverage-based selection, no
+> result cache.
+
 #### 4.4 · Model gateway — 10–12 h
 One interface over Ollama, llama.cpp, MLX and API backends. A stable prefix first so caches hit;
 on a retry, only the failed diff and the new error. **Forced formats only for short structured
 answers** — IDs, frames, `EDIT` headers — never for reasoning or the code body (notes §12.7). Answer
 cache, token accounting per call, and secret redaction before any API backend sees a prompt.
 *Measures:* prompt tokens per call · cached share · format failures.
+
+> 🟡 **v1, 2026-11-29** (`pca.gateway`). Answer cache (deterministic requests), usage ledger, redaction for
+> any backend not known to be local. Used by `explain` and `complete`; the fix loop calls the client
+> directly (an eval must never be served from a cache). Format failures and forced formats not built.
 
 #### 4.5 · Intent: frame, candidates, pick, glossary — 20–30 h · blocked on R1
 Requirement types and their slots (R1). Then: **frame** (one small call, schema-forced, every value
@@ -449,6 +519,10 @@ them) → **structure check** (the pick must connect to the code's structure) �
 glossary (format: R3). A failed check, or a required slot left empty, becomes a multiple-choice
 question for SK — **never a guess**.
 *Measures:* candidate recall (no model) · pick accuracy and ask rate per model size · wrong picks the structure check stops.
+
+> 🟡 **v1, 2026-11-29** (`pca.intent`, `pca eval candidates`). Types are a DRAFT pending R1. **Candidate
+> recall** from the commit title: top 1 7/22, top 3 16/22, top 8 18/22. Pick accuracy needs issue text
+> and a model run — not measured.
 
 #### 4.6 · Plan and run: the task graph — 25–35 h
 Each requirement type's template expands into a graph of nodes (`graphlib.TopologicalSorter`),
@@ -461,20 +535,41 @@ when the whole task passes** (R2; 2.4's promotion already works this way). Git h
 plan: past similar changes as templates, co-change as a completeness check.
 *Moves:* site recall · *Measures:* tasks/hour with a fixed-speed fake model · work lost after a random kill (target 0).
 
+> 🟡 **v1, 2026-11-29** (`pca.plan`, `pca plan`, `pca eval sites`, `pca eval runner`). **Site recall 36/38**
+> at a 6-node cap (floor 0); **0 finished nodes re-run after 10 random SIGKILLs**; tasks/hour with a fake
+> model: serial 10.8k, adaptive 15.2k, 4 workers 18.3k. **Executed with the real loop** behind the opt-in
+> `multi-node` (`pca.plan.loopstep`): one node at a time through a short focused loop, then a check; a
+> model or container outage stops the run instead of being scored (dev: 7/22 against the loop's 8,
+> 1.4x the time; stays opt-in). Git-history templates not built.
+
 #### 4.7 · Pure-code steps — 8–10 h
 Steps that need no model: renames and moves through the language server or `rope`; mechanical
 edits such as adding a setting or a field through `libcst` codemods. Each requirement type
 declares which of its steps are pure code. *Measures:* share of nodes solved with zero tokens.
+
+> 🟡 **v1, 2026-11-29** (`pca.pure`, `pca rename`). Rename of a module-level def/class; humanize
+> `naturaldelta` → 18 sites, suite + doctests identical before and after. No moves, no libcst; the
+> zero-token share is not measurable on dev (no rename items).
 
 #### 4.8 · `pca explain` and `pca complete` — 6–8 h
 `explain` renders the 4.1/4.5 report — anchors, every path in, data, reuse, tests, open
 questions — the code-built project model of notes §4. `complete` is fill-in-the-middle through
 the gateway, quiet when unsure.
 
+> 🟡 **v1, 2026-11-29** (`pca explain`, `pca complete`, `pca eval fim`). Explain: anchors, paths in, calls,
+> tests, reuse, questions (offline or with a model); no data-flow section. Complete: FIM via the gateway,
+> five quiet rules, a line mode. **Benchmarked** on 30 blanked humanize returns with `qwen2.5-coder:1.5b-base`:
+> block mode 4 exact, 4 wrong, 22 quiet (16 out of tokens); line mode 11 exact, 10 wrong, 9 quiet.
+
 > **Phase 4 gate.** On the development half, under the oracle: context recall and site recall both
 > above the floor written into the store **before** 4.1 starts · zero work lost after a random kill ·
 > zero tests wrongly skipped · zero exploits accepted, corpus re-run · every engine function callable
 > as JSON in, JSON out.
+
+> 🟡 **Five of six met, the sixth 0 by construction, 2026-11-29** (results/13). Context recall 21/22 > 20 ✅ · site recall 36/38 > 0 ✅ ·
+> 0 work lost after 10 kills ✅ (fake model) · tests wrongly skipped: 0 by construction, nothing selects
+> tests yet · exploits: 50/50 in the container, none accepted ✅ · JSON in and out for every engine command ✅. The layers
+> are v1s against 103–142 planned hours; the gaps are listed per item above.
 
 ---
 
@@ -621,3 +716,9 @@ A risk with no stop trigger is a paragraph.
 
 If a week comes in short, the dates move by the same arithmetic rather than the plan quietly
 slipping — recompute and write the new date down.
+
+> **Actual, 2026-11-29.** M0 met on 2026-11-28 (results/09-11). Phase 3 closed 2026-11-29 (results/12-13).
+> Phase 4 reached **v1 of every layer** the same day — tested, measured where a model-free metric exists,
+> five of six gate checks met — but not the full layers its 103–142 hours describe: the gaps are listed
+> under each item and in results/13 §3. The dates above stay as planned until the remaining work is
+> re-estimated from those gaps.

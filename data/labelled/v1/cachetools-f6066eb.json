@@ -1,0 +1,151 @@
+{
+  "id": "cachetools-f6066eb",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "f6066ebe4394766a4ca8aca3ff528a45209998fa",
+  "parent": "822397a5f03d82340784e3aceb0ab39499ec599c",
+  "title": "Improve @cached and @cachedmethod condition variant performance.",
+  "src_patch": "diff --git a/src/cachetools/_cached.py b/src/cachetools/_cached.py\nindex 00c57fc..6f9daa2 100644\n--- a/src/cachetools/_cached.py\n+++ b/src/cachetools/_cached.py\n@@ -25,7 +25,9 @@ def _condition_info(func, cache, key, lock, cond, info):\n         nonlocal hits, misses\n         k = key(*args, **kwargs)\n         with lock:\n-            cond.wait_for(lambda: k not in pending)\n+            # apparently significantly faster than cond.wait_for(...)\n+            while k in pending:\n+                cond.wait()\n             try:\n                 result = cache[k]\n                 hits += 1\n@@ -158,7 +160,9 @@ def _condition(func, cache, key, lock, cond):\n     def wrapper(*args, **kwargs):\n         k = key(*args, **kwargs)\n         with lock:\n-            cond.wait_for(lambda: k not in pending)\n+            # apparently significantly faster than cond.wait_for(...)\n+            while k in pending:\n+                cond.wait()\n             try:\n                 result = cache[k]\n                 return result\ndiff --git a/src/cachetools/_cachedmethod.py b/src/cachetools/_cachedmethod.py\nindex f62b6fe..58f7a85 100644\n--- a/src/cachetools/_cachedmethod.py\n+++ b/src/cachetools/_cachedmethod.py\n@@ -79,7 +79,9 @@ def _condition_info(method, cache, key, lock, cond, info):\n                 key = self.cache_key(*args, **kwargs)\n \n                 with lock:\n-                    cond.wait_for(lambda: key not in self.__pending)\n+                    # apparently significantly faster than cond.wait_for(...)\n+                    while key in self.__pending:\n+                        cond.wait()\n                     try:\n                         result = cache[key]\n                         self.__hits += 1\n@@ -193,7 +195,9 @@ def _condition(method, cache, key, lock, cond):\n         c = cache(self)\n         k = key(self, *args, **kwargs)\n         with lock(self):\n-            cond(self).wait_for(lambda: k not in pending)\n+            # apparently significantly faster than cond.wait_for(...)\n+            while k in pending:\n+                cond(self).wait()\n             try:\n                 return c[k]\n             except KeyError:\n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex 243250e..9b3a487 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -98,15 +98,15 @@ class DecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertEqual(len(cache), 0)\n         self.assertEqual(wrapper(0), 0)\n         self.assertEqual(lock.count, 3)\n-        self.assertEqual(cond.wait_count, 1)\n+        self.assertEqual(cond.wait_count, 0)\n         self.assertEqual(cond.notify_count, 1)\n         self.assertEqual(wrapper(1), 1)\n         self.assertEqual(lock.count, 6)\n-        self.assertEqual(cond.wait_count, 2)\n+        self.assertEqual(cond.wait_count, 0)\n         self.assertEqual(cond.notify_count, 2)\n         self.assertEqual(wrapper(1), 1)\n         self.assertEqual(lock.count, 7)\n-        self.assertEqual(cond.wait_count, 3)\n+        self.assertEqual(cond.wait_count, 0)\n         self.assertEqual(cond.notify_count, 2)\n \n     def test_decorator_lock_cond(self):\n@@ -118,15 +118,15 @@ class DecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertEqual(len(cache), 0)\n         self.assertEqual(wrapper(0), 0)\n         self.assertEqual(lock.count, 3)\n-        self.assertEqual(cond.wait_count, 1)\n+        self.assertEqual(cond.wait_count, 0)\n         self.assertEqual(cond.notify_count, 1)\n         self.assertEqual(wrapper(1), 1)\n         self.assertEqual(lock.count, 6)\n-        self.assertEqual(cond.wait_count, 2)\n+        self.assertEqual(cond.wait_count, 0)\n         self.assertEqual(cond.notify_count, 2)\n         self.assertEqual(wrapper(1), 1)\n         self.assertEqual(lock.count, 7)\n-        self.assertEqual(cond.wait_count, 3)\n+        self.assertEqual(cond.wait_count, 0)\n         self.assertEqual(cond.notify_count, 2)\n \n     def test_decorator_cond_error(self):\n@@ -138,7 +138,7 @@ class DecoratorTestMixin(SimplifiedTestCaseProtocol):\n             wrapper(0)\n         self.assertEqual(len(cache), 0)\n         self.assertEqual(lock.count, 2)\n-        self.assertEqual(cond.wait_count, 1)\n+        self.assertEqual(cond.wait_count, 0)\n         self.assertEqual(cond.notify_count, 1)\n \n         # verify pending set is cleaned up, otherwise this might deadlock\n@@ -146,7 +146,7 @@ class DecoratorTestMixin(SimplifiedTestCaseProtocol):\n             wrapper(0)\n         self.assertEqual(len(cache), 0)\n         self.assertEqual(lock.count, 4)\n-        self.assertEqual(cond.wait_count, 2)\n+        self.assertEqual(cond.wait_count, 0)\n         self.assertEqual(cond.notify_count, 2)\n \n     def test_decorator_wrapped(self):\ndiff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 2910584..1b15962 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -150,29 +150,29 @@ class MethodDecoratorTestMixin(SimplifiedTestCaseProtocol):\n \n         self.assertEqual(cached.get_cond(0), 0)\n         self.assertEqual(cached.cond.count, 3)\n-        self.assertEqual(cached.cond.wait_count, 1)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 1)\n         self.assertEqual(cached.get_cond(1), 1)\n         self.assertEqual(cached.cond.count, 6)\n-        self.assertEqual(cached.cond.wait_count, 2)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n         self.assertEqual(cached.get_cond(1), 1)\n         self.assertEqual(cached.cond.count, 7)\n-        self.assertEqual(cached.cond.wait_count, 3)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n         self.assertEqual(cached.get_cond(1.0), 1)\n         self.assertEqual(cached.cond.count, 8)\n-        self.assertEqual(cached.cond.wait_count, 4)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n         self.assertEqual(cached.get_cond(1.0), 1)\n         self.assertEqual(cached.cond.count, 9)\n-        self.assertEqual(cached.cond.wait_count, 5)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n \n         cached.cache.clear()\n         self.assertEqual(cached.get_cond(1), 2)\n         self.assertEqual(cached.cond.count, 12)\n-        self.assertEqual(cached.cond.wait_count, 6)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 3)\n \n     def test_decorator_info(self):\n@@ -255,19 +255,19 @@ class MethodDecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertEqual(cached.cond.count, 1)\n         self.assertEqual(wrapper(0), 0)\n         self.assertEqual(cached.cond.count, 4)\n-        self.assertEqual(cached.cond.wait_count, 1)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 1)\n         self.assertEqual(wrapper.cache_info(), (0, 1, maxsize, 1))\n         self.assertEqual(cached.cond.count, 5)\n         self.assertEqual(wrapper(1), 1)\n         self.assertEqual(cached.cond.count, 8)\n-        self.assertEqual(cached.cond.wait_count, 2)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n         self.assertEqual(wrapper.cache_info(), (0, 2, maxsize, 2))\n         self.assertEqual(cached.cond.count, 9)\n         self.assertEqual(wrapper(0), 0)\n         self.assertEqual(cached.cond.count, 10)\n-        self.assertEqual(cached.cond.wait_count, 3)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n         self.assertEqual(wrapper.cache_info(), (1, 2, maxsize, 2))\n         self.assertEqual(cached.cond.count, 11)\n@@ -279,13 +279,13 @@ class MethodDecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertEqual(cached.cond.count, 13)\n         self.assertEqual(wrapper(0), 2)\n         self.assertEqual(cached.cond.count, 16)\n-        self.assertEqual(cached.cond.wait_count, 4)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 3)\n         self.assertEqual(wrapper.cache_info(), (0, 1, maxsize, 1))\n         self.assertEqual(cached.cond.count, 17)\n         self.assertEqual(wrapper(0), 2)\n         self.assertEqual(cached.cond.count, 18)\n-        self.assertEqual(cached.cond.wait_count, 5)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 3)\n         self.assertEqual(wrapper.cache_info(), (1, 1, maxsize, 1))\n         self.assertEqual(cached.cond.count, 19)\n@@ -306,19 +306,19 @@ class MethodDecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertEqual(cached.lock.count, 1)\n         self.assertEqual(wrapper(0), 0)\n         self.assertEqual(cached.lock.count, 4)\n-        self.assertEqual(cached.cond.wait_count, 1)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 1)\n         self.assertEqual(wrapper.cache_info(), (0, 1, maxsize, 1))\n         self.assertEqual(cached.lock.count, 5)\n         self.assertEqual(wrapper(1), 1)\n         self.assertEqual(cached.lock.count, 8)\n-        self.assertEqual(cached.cond.wait_count, 2)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n         self.assertEqual(wrapper.cache_info(), (0, 2, maxsize, 2))\n         self.assertEqual(cached.lock.count, 9)\n         self.assertEqual(wrapper(0), 0)\n         self.assertEqual(cached.lock.count, 10)\n-        self.assertEqual(cached.cond.wait_count, 3)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n         self.assertEqual(wrapper.cache_info(), (1, 2, maxsize, 2))\n         self.assertEqual(cached.lock.count, 11)\n@@ -330,13 +330,13 @@ class MethodDecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertEqual(cached.lock.count, 13)\n         self.assertEqual(wrapper(0), 2)\n         self.assertEqual(cached.lock.count, 16)\n-        self.assertEqual(cached.cond.wait_count, 4)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 3)\n         self.assertEqual(wrapper.cache_info(), (0, 1, maxsize, 1))\n         self.assertEqual(cached.lock.count, 17)\n         self.assertEqual(wrapper(0), 2)\n         self.assertEqual(cached.lock.count, 18)\n-        self.assertEqual(cached.cond.wait_count, 5)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 3)\n         self.assertEqual(wrapper.cache_info(), (1, 1, maxsize, 1))\n         self.assertEqual(cached.lock.count, 19)\n@@ -352,14 +352,14 @@ class MethodDecoratorTestMixin(SimplifiedTestCaseProtocol):\n         with self.assertRaises(ValueError):\n             cached.get_cond_error(0)\n         self.assertEqual(cached.cond.count, 2)\n-        self.assertEqual(cached.cond.wait_count, 1)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 1)\n \n         # verify pending set is cleaned up, otherwise this might deadlock\n         with self.assertRaises(ValueError):\n             cached.get_cond_error(0)\n         self.assertEqual(cached.cond.count, 4)\n-        self.assertEqual(cached.cond.wait_count, 2)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n \n     def test_decorator_wrapped(self):\n@@ -701,36 +701,36 @@ class CacheMethodTest(unittest.TestCase, MethodDecoratorTestMixin):\n \n         self.assertEqual(cached.get_cond(0), 0)\n         self.assertEqual(cached.cond.count, 3)\n-        self.assertEqual(cached.cond.wait_count, 1)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 1)\n         self.assertEqual(cached.get_cond(1), 1)\n         self.assertEqual(cached.cond.count, 6)\n-        self.assertEqual(cached.cond.wait_count, 2)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 2)\n         self.assertEqual(cached.get_cond(1), 2)\n         self.assertEqual(cached.cond.count, 9)\n-        self.assertEqual(cached.cond.wait_count, 3)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 3)\n         self.assertEqual(cached.get_cond(1.0), 3)\n         self.assertEqual(cached.cond.count, 12)\n-        self.assertEqual(cached.cond.wait_count, 4)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 4)\n         self.assertEqual(cached.get_cond(1.0), 4)\n         self.assertEqual(cached.cond.count, 15)\n-        self.assertEqual(cached.cond.wait_count, 5)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 5)\n \n         self.assertEqual(cached.get_cond_info(0), 5)\n         self.assertEqual(cached.cond.count, 18)\n-        self.assertEqual(cached.cond.wait_count, 6)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 6)\n         self.assertEqual(cached.get_cond_info(1), 6)\n         self.assertEqual(cached.cond.count, 21)\n-        self.assertEqual(cached.cond.wait_count, 7)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 7)\n         self.assertEqual(cached.get_cond(1.0), 7)\n         self.assertEqual(cached.cond.count, 24)\n-        self.assertEqual(cached.cond.wait_count, 8)\n+        self.assertEqual(cached.cond.wait_count, 0)\n         self.assertEqual(cached.cond.notify_count, 8)\n \n     def test_shared_cache(self):\ndiff --git a/tests/test_threading.py b/tests/test_threading.py\nindex 866d216..6019c25 100644\n--- a/tests/test_threading.py\n+++ b/tests/test_threading.py\n@@ -1,9 +1,19 @@\n import unittest\n-from threading import Barrier, Condition, Lock, Thread\n+from threading import Barrier, Condition, Event, Lock, Thread\n \n from cachetools import LRUCache, cached, cachedmethod\n \n \n+class WaitCondition(Condition):\n+    def __init__(self):\n+        super().__init__()\n+        self.waiting = Event()\n+\n+    def wait(self, timeout=None):\n+        self.waiting.set()\n+        return super().wait(timeout)\n+\n+\n class ThreadingTest(unittest.TestCase):\n     NTHREADS = 10\n \n@@ -43,27 +53,66 @@ class ThreadingTest(unittest.TestCase):\n         for info in (False, True):\n             with self.subTest(info=info):\n                 cache = LRUCache(1)\n+                cond = WaitCondition()\n+                started = Event()\n+                release = Event()\n+                calls = []\n \n-                @cached(cache, condition=Condition(), info=info)\n-                def func():\n-                    result = object()\n-                    return result\n+                @cached(cache, condition=cond, info=info)\n+                def func(calls=calls, started=started, release=release):\n+                    calls.append(None)\n+                    started.set()\n+                    release.wait(self.TIMEOUT)\n+                    return object()\n \n-                self.run_cond_test(func, cache, info)\n+                self.run_cond_wait_test(func, cond, started, release, calls)\n \n     def test_cachedmethod_cond(self):\n         for info in (False, True):\n             with self.subTest(info=info):\n                 cache = LRUCache(1)\n-                cond = Condition()\n+                cond = WaitCondition()\n+                started = Event()\n+                release = Event()\n+                calls = []\n \n                 class Cached:\n                     @cachedmethod(lambda _: cache, condition=lambda _: cond, info=info)\n-                    def method(self):\n-                        result = object()\n-                        return result\n+                    def method(\n+                        self,\n+                        calls=calls,\n+                        started=started,\n+                        release=release,\n+                        timeout=self.TIMEOUT,\n+                    ):\n+                        calls.append(None)\n+                        started.set()\n+                        release.wait(timeout)\n+                        return object()\n+\n+                func = Cached().method\n+                self.run_cond_wait_test(func, cond, started, release, calls)\n+\n+    def run_cond_wait_test(self, func, cond, started, release, calls):\n+        results = [None] * 2\n+\n+        def run(index):\n+            results[index] = func()\n \n-                self.run_cond_test(Cached().method, cache, info)\n+        first = Thread(target=run, args=[0])\n+        first.start()\n+        self.assertTrue(started.wait(self.TIMEOUT))\n+        second = Thread(target=run, args=[1])\n+        second.start()\n+        # second caller must block on the pending key\n+        self.assertTrue(cond.waiting.wait(self.TIMEOUT))\n+        release.set()\n+        for thread in (first, second):\n+            thread.join(timeout=self.TIMEOUT)\n+            self.assertFalse(thread.is_alive())\n+        self.assertEqual(len(calls), 1)\n+        self.assertIsNotNone(results[0])\n+        self.assertIs(results[0], results[1])\n \n     def run_lock_test(self, func, cache, info):\n         self.run_threading_test(func, cache)\n",
+  "src_files": [
+    "src/cachetools/_cached.py",
+    "src/cachetools/_cachedmethod.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py",
+    "tests/test_cachedmethod.py",
+    "tests/test_threading.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_cond",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_cond_error",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_lock_cond",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_cond",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_cond_error",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_lock_cond",
+    "tests/test_cachedmethod.py::CacheMethodTest::test_cond_nospace",
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_cond",
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_cond_error",
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_cond_info",
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_lock_cond_info",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_cond",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_cond_error",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_cond_info",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_lock_cond_info"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.CacheWrapperTest::test_decorator_cond",
+    "tests.test_cached.CacheWrapperTest::test_decorator_cond_error",
+    "tests.test_cached.CacheWrapperTest::test_decorator_lock_cond",
+    "tests.test_cached.DictWrapperTest::test_decorator_cond",
+    "tests.test_cached.DictWrapperTest::test_decorator_cond_error",
+    "tests.test_cached.DictWrapperTest::test_decorator_lock_cond",
+    "tests.test_cachedmethod.CacheMethodTest::test_cond_nospace",
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_cond",
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_cond_error",
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_cond_info",
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_lock_cond_info",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_cond",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_cond_error",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_cond_info",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_lock_cond_info"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_cond",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cached.py:101: in test_decorator_cond\n    self.assertEqual(cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_cond_error",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cached.py:141: in test_decorator_cond_error\n    self.assertEqual(cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_lock_cond",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cached.py:121: in test_decorator_lock_cond\n    self.assertEqual(cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_cond",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cached.py:101: in test_decorator_cond\n    self.assertEqual(cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_cond_error",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cached.py:141: in test_decorator_cond_error\n    self.assertEqual(cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_lock_cond",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cached.py:121: in test_decorator_lock_cond\n    self.assertEqual(cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_cond_nospace",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cachedmethod.py:704: in test_cond_nospace\n    self.assertEqual(cached.cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_cond",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cachedmethod.py:153: in test_decorator_cond\n    self.assertEqual(cached.cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_cond_error",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cachedmethod.py:355: in test_decorator_cond_error\n    self.assertEqual(cached.cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_cond_info",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cachedmethod.py:258: in test_decorator_cond_info\n    self.assertEqual(cached.cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_lock_cond_info",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cachedmethod.py:309: in test_decorator_lock_cond_info\n    self.assertEqual(cached.cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_cond",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cachedmethod.py:153: in test_decorator_cond\n    self.assertEqual(cached.cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_cond_error",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cachedmethod.py:355: in test_decorator_cond_error\n    self.assertEqual(cached.cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_cond_info",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cachedmethod.py:258: in test_decorator_cond_info\n    self.assertEqual(cached.cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_lock_cond_info",
+      "kind": "failure",
+      "message": "AssertionError: 1 != 0",
+      "text": "tests/test_cachedmethod.py:309: in test_decorator_lock_cond_info\n    self.assertEqual(cached.cond.wait_count, 0)\nE   AssertionError: 1 != 0"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

@@ -1,0 +1,53 @@
+{
+  "id": "humanize-906a38c",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "906a38cb957e37ada2cb3574102b56a3dbc5e4e9",
+  "parent": "6d89dfa96779eeca96654c48a3d6106942cf1a6c",
+  "title": "naturaltime rounds to nearest when provided with a float value.",
+  "src_patch": "diff --git a/src/humanize/time.py b/src/humanize/time.py\nindex 3e7c2dd..f0b24fa 100644\n--- a/src/humanize/time.py\n+++ b/src/humanize/time.py\n@@ -84,7 +84,7 @@ def _date_and_delta(\n         delta = value\n     else:\n         try:\n-            value = value if precise else int(value)\n+            value = value if precise else round(value)\n             delta = dt.timedelta(seconds=value)\n             date = now - delta\n         except (ValueError, TypeError):\n",
+  "test_patch": "diff --git a/tests/test_time.py b/tests/test_time.py\nindex ae77b68..ff76200 100644\n--- a/tests/test_time.py\n+++ b/tests/test_time.py\n@@ -172,8 +172,9 @@ def test_naturaldelta(test_input: float | dt.timedelta, expected: str) -> None:\n         (NOW - dt.timedelta(days=365 + 35), \"1 year, 1 month ago\"),\n         (dt.timedelta(days=-10000), \"27 years from now\"),\n         (dt.timedelta(days=365 + 35), \"1 year, 1 month ago\"),\n-        (23.5, \"23 seconds ago\"),\n-        # (23.9, \"24 seconds ago\"),\n+        (22.5, \"22 seconds ago\"),\n+        (23.5, \"24 seconds ago\"),\n+        (23.9, \"24 seconds ago\"),\n         (30, \"30 seconds ago\"),\n         (NOW - dt.timedelta(days=365 * 2 + 65), \"2 years ago\"),\n         (NOW - dt.timedelta(days=365 + 4), \"1 year, 4 days ago\"),\n@@ -221,7 +222,8 @@ def test_naturaltime(\n         (NOW - dt.timedelta(days=365 + 35), \"1 year, 35 days ago\"),\n         (dt.timedelta(days=-10000), \"27 years from now\"),\n         (dt.timedelta(days=365 + 35), \"1 year, 35 days ago\"),\n-        (23.5, \"23 seconds ago\"),\n+        (22.5, \"22 seconds ago\"),\n+        (23.5, \"24 seconds ago\"),\n         (30, \"30 seconds ago\"),\n         (NOW - dt.timedelta(days=365 * 2 + 65), \"2 years ago\"),\n         (NOW - dt.timedelta(days=365 + 4), \"1 year, 4 days ago\"),\n",
+  "src_files": [
+    "src/humanize/time.py"
+  ],
+  "test_files": [
+    "tests/test_time.py"
+  ],
+  "selector": [
+    "tests/test_time.py::test_naturaltime",
+    "tests/test_time.py::test_naturaltime_nomonths"
+  ],
+  "fail_to_pass": [
+    "tests.test_time::test_naturaltime[23.5-24 seconds ago]",
+    "tests.test_time::test_naturaltime[23.9-24 seconds ago]",
+    "tests.test_time::test_naturaltime_nomonths[23.5-24 seconds ago]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_time::test_naturaltime[23.5-24 seconds ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 seconds ago' == '24 seconds ago'\n  \n  - 24 seconds ago\n  ?  ^\n  + 23 seconds ago\n  ?  ^",
+      "text": "tests/test_time.py:187: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert '23 seconds ago' == '24 seconds ago'\nE     \nE     - 24 seconds ago\nE     ?  ^\nE     + 23 seconds ago\nE     ?  ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime[23.9-24 seconds ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 seconds ago' == '24 seconds ago'\n  \n  - 24 seconds ago\n  ?  ^\n  + 23 seconds ago\n  ?  ^",
+      "text": "tests/test_time.py:187: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\nE   AssertionError: assert '23 seconds ago' == '24 seconds ago'\nE     \nE     - 24 seconds ago\nE     ?  ^\nE     + 23 seconds ago\nE     ?  ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime_nomonths[23.5-24 seconds ago]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 seconds ago' == '24 seconds ago'\n  \n  - 24 seconds ago\n  ?  ^\n  + 23 seconds ago\n  ?  ^",
+      "text": "tests/test_time.py:236: in test_naturaltime_nomonths\n    assert humanize.naturaltime(test_input, months=False) == expected\nE   AssertionError: assert '23 seconds ago' == '24 seconds ago'\nE     \nE     - 24 seconds ago\nE     ?  ^\nE     + 23 seconds ago\nE     ?  ^"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "We used to round down. Now we round to the nearest.",
+  "notes": ""
+}

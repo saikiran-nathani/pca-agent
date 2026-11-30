@@ -1,0 +1,64 @@
+{
+  "id": "marshmallow-76bc28a",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "76bc28ae74e723760d54f097290ba85e717d5fe4",
+  "parent": "ea26aeb08c37c4e4c5bd323689c873d14f13d58d",
+  "title": "fix: add `file` handling to URL fields (#2800)",
+  "src_patch": "diff --git a/src/marshmallow/validate.py b/src/marshmallow/validate.py\nindex 98e181ac..d56912a3 100644\n--- a/src/marshmallow/validate.py\n+++ b/src/marshmallow/validate.py\n@@ -216,6 +216,7 @@ class URL(Validator):\n             raise ValidationError(message)\n \n         # Check first if the scheme is valid\n+        scheme = None\n         if \"://\" in value:\n             scheme = value.split(\"://\")[0].lower()\n             if scheme not in self.schemes:\n@@ -225,7 +226,14 @@ class URL(Validator):\n             relative=self.relative, absolute=self.absolute, require_tld=self.require_tld\n         )\n \n-        if not regex.search(value):\n+        # Hostname is optional for file URLS. If absent it means `localhost`.\n+        # Fill it in for the validation if needed\n+        if scheme == \"file\" and value.startswith(\"file:///\"):\n+            matched = regex.search(value.replace(\"file:///\", \"file://localhost/\", 1))\n+        else:\n+            matched = regex.search(value)\n+\n+        if not matched:\n             raise ValidationError(message)\n \n         return value\n",
+  "test_patch": "diff --git a/tests/test_validate.py b/tests/test_validate.py\nindex 866276de..783e9006 100644\n--- a/tests/test_validate.py\n+++ b/tests/test_validate.py\n@@ -205,6 +205,40 @@ def test_url_custom_scheme():\n     assert validator(url) == url\n \n \n+@pytest.mark.parametrize(\n+    \"valid_url\",\n+    (\n+        \"file:///tmp/tmp1234\",\n+        \"file://localhost/tmp/tmp1234\",\n+        \"file:///C:/Users/test/file.txt\",\n+        \"file://localhost/C:/Program%20Files/file.exe\",\n+        \"file:///home/user/documents/test.pdf\",\n+        \"file:///tmp/test%20file.txt\",\n+        \"file:///\",\n+        \"file://localhost/\",\n+    ),\n+)\n+def test_url_accepts_valid_file_urls(valid_url):\n+    validator = validate.URL(schemes={\"file\"})\n+    assert validator(valid_url) == valid_url\n+\n+\n+@pytest.mark.parametrize(\n+    \"invalid_url\",\n+    (\n+        \"file://\",\n+        \"file:/tmp/file.txt\",\n+        \"file:tmp/file.txt\",\n+        \"file://hostname/path\",\n+        \"file:///tmp/test file.txt\",\n+    ),\n+)\n+def test_url_rejects_invalid_file_urls(invalid_url):\n+    validator = validate.URL(schemes={\"file\"})\n+    with pytest.raises(ValidationError, match=\"Not a valid URL.\"):\n+        assert validator(invalid_url)\n+\n+\n def test_url_relative_and_custom_schemes():\n     validator = validate.URL(relative=True)\n     # By default, ws not allowed\n",
+  "src_files": [
+    "src/marshmallow/validate.py"
+  ],
+  "test_files": [
+    "tests/test_validate.py"
+  ],
+  "selector": [
+    "tests/test_validate.py::test_url_accepts_valid_file_urls"
+  ],
+  "fail_to_pass": [
+    "tests.test_validate::test_url_accepts_valid_file_urls[file:///C:/Users/test/file.txt]",
+    "tests.test_validate::test_url_accepts_valid_file_urls[file:///]",
+    "tests.test_validate::test_url_accepts_valid_file_urls[file:///home/user/documents/test.pdf]",
+    "tests.test_validate::test_url_accepts_valid_file_urls[file:///tmp/test%20file.txt]",
+    "tests.test_validate::test_url_accepts_valid_file_urls[file:///tmp/tmp1234]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_validate::test_url_accepts_valid_file_urls[file:///tmp/tmp1234]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:223: in test_url_accepts_valid_file_urls\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:229: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    },
+    {
+      "test": "tests.test_validate::test_url_accepts_valid_file_urls[file:///C:/Users/test/file.txt]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:223: in test_url_accepts_valid_file_urls\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:229: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    },
+    {
+      "test": "tests.test_validate::test_url_accepts_valid_file_urls[file:///home/user/documents/test.pdf]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:223: in test_url_accepts_valid_file_urls\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:229: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    },
+    {
+      "test": "tests.test_validate::test_url_accepts_valid_file_urls[file:///tmp/test%20file.txt]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:223: in test_url_accepts_valid_file_urls\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:229: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    },
+    {
+      "test": "tests.test_validate::test_url_accepts_valid_file_urls[file:///]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:223: in test_url_accepts_valid_file_urls\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:229: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* fix: add `file` handling to URL fields\n\nRequires a modicum of special handling due to hostnames being\noptional.\n\nFixes: Issue #2249\n\n* Add more tests cases; update changelog\n\n---------\n\nCo-authored-by: Steven Loria <sloria1@gmail.com>",
+  "notes": ""
+}

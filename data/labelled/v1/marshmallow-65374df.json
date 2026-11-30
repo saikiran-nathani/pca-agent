@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-65374df",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "65374df0c31cdc45acc4435741779298201306a2",
+  "parent": "070dde08bad456e743a0d2e1842c142a799a9568",
+  "title": "Fix OneOf.options() emitting phantom entries when labels outnumber choices (#2909)",
+  "src_patch": "diff --git a/src/marshmallow/validate.py b/src/marshmallow/validate.py\nindex ca551149..abe3f9dc 100644\n--- a/src/marshmallow/validate.py\n+++ b/src/marshmallow/validate.py\n@@ -5,7 +5,6 @@ from __future__ import annotations\n import re\n import typing\n from abc import ABC, abstractmethod\n-from itertools import zip_longest\n from operator import attrgetter\n \n from marshmallow.exceptions import ValidationError\n@@ -626,9 +625,17 @@ class OneOf(Validator):\n             of an attribute of the choice objects. Defaults to `str()`.\n         \"\"\"\n         valuegetter = valuegetter if callable(valuegetter) else attrgetter(valuegetter)\n-        pairs = zip_longest(self.choices, self.labels, fillvalue=\"\")\n+        choices = tuple(self.choices)\n+        labels = tuple(self.labels)\n+        # Pad labels with empty strings if fewer than choices, truncate if more\n+        padded_labels = labels[: len(choices)] + (\"\",) * max(\n+            0, len(choices) - len(labels)\n+        )\n \n-        return ((valuegetter(choice), label) for choice, label in pairs)\n+        return (\n+            (valuegetter(choice), label)\n+            for choice, label in zip(choices, padded_labels, strict=True)\n+        )\n \n \n class ContainsOnly(OneOf):\n",
+  "test_patch": "diff --git a/tests/test_validate.py b/tests/test_validate.py\nindex e5cb33a3..d2a28c8f 100644\n--- a/tests/test_validate.py\n+++ b/tests/test_validate.py\n@@ -726,13 +726,17 @@ def test_oneof_options():\n     assert list(oneof.options()) == expected\n \n     oneof = validate.OneOf([1, 2], [\"one\", \"two\", \"three\"])\n-    expected = [(\"1\", \"one\"), (\"2\", \"two\"), (\"\", \"three\")]\n+    expected = [(\"1\", \"one\"), (\"2\", \"two\")]\n     assert list(oneof.options()) == expected\n \n     oneof = validate.OneOf([1, 2])\n     expected = [(\"1\", \"\"), (\"2\", \"\")]\n     assert list(oneof.options()) == expected\n \n+    # Empty choices with extra labels should produce no options\n+    oneof = validate.OneOf(choices=[], labels=[\"extra\"])\n+    assert list(oneof.options()) == []\n+\n \n def test_oneof_text():\n     oneof = validate.OneOf([1, 2, 3], [\"one\", \"two\", \"three\"])\n",
+  "src_files": [
+    "src/marshmallow/validate.py"
+  ],
+  "test_files": [
+    "tests/test_validate.py"
+  ],
+  "selector": [
+    "tests/test_validate.py::test_oneof_options"
+  ],
+  "fail_to_pass": [
+    "tests.test_validate::test_oneof_options"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_validate::test_oneof_options",
+      "kind": "failure",
+      "message": "AssertionError: assert [('1', 'one')...('', 'three')] == [('1', 'one'), ('2', 'two')]\n  \n  Left contains one more item: ('', 'three')\n  Use -v to get more diff",
+      "text": "tests/test_validate.py:730: in test_oneof_options\n    assert list(oneof.options()) == expected\nE   AssertionError: assert [('1', 'one')...('', 'three')] == [('1', 'one'), ('2', 'two')]\nE     \nE     Left contains one more item: ('', 'three')\nE     Use -v to get more diff"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* fix(validate): truncate OneOf.options() to choices length\n\n* style(validate): add strict=True to zip call for ruff B905\n\n* Update authors and changelog\n\n---------\n\nCo-authored-by: Steven Loria <git@stevenloria.com>",
+  "notes": ""
+}

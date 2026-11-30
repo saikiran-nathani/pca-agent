@@ -165,7 +165,16 @@ Written now, while it is cheap to say.
 | `src/pca/agent/` | The repair loop, the span-edit format, the container bridge, and promotion — the only writer to your repository |
 | `src/pca/eval/` | Answer extraction and pass@k. Carried over from ULTRON |
 | `docs/design/` | The model-independent design, adopted 2026-11-27 |
-| `results/` | One record per step: what was measured, what broke, what is still unknown |
+| `src/pca/eval/` | Phase 3: the labelled-set harvester, context recall, the oracle model, the results store; phase 4: site and candidate recall |
+| `src/pca/index/` | Phase 4.1: the project index — symbols, call edges and full-text search in SQLite, incremental |
+| `src/pca/check/` | Phase 4.3: static checks, the tamper guard, flaky detection, new-test validation |
+| `src/pca/gateway/` | Phase 4.4: answer cache, usage ledger, secret redaction for any non-local backend |
+| `src/pca/intent/` | Phase 4.5: requirement → typed frame → candidate code → pick, with a glossary (types are a draft, R1) |
+| `src/pca/plan/` | Phase 4.6: the fix planner, the task graph and a resumable runner with a journal |
+| `src/pca/pure/` | Phase 4.7: edits that need no model — a project-wide rename that refuses when unsure |
+| `src/pca/complete/` | Phase 4.8: fill-in-the-middle, quiet when unsure |
+| `data/labelled/` | Validated items from real repositories' bug-fix history, with source and licence |
+| `results/` | One record per step: what was measured, what broke, what is still unknown; `results/store/` holds every measurement |
 | `CLAUDE.md` | What the two machines are, what fits on them, and what not to suggest |
 | `PLAN.md` | The phased build, with hours |
 | `DECISIONS.md` | What is still open, and what each one blocks |
@@ -177,6 +186,60 @@ Run it from the checkout, no install needed:
 ```bash
 scripts/pca --help
 ```
+
+Measure it, with no model (phase 3):
+
+```bash
+scripts/pca eval recall
+```
+
+```bash
+scripts/pca eval oracle
+```
+
+```bash
+scripts/pca eval report
+```
+
+`recall` asks whether the context shows the lines a real fix changes; `oracle` runs the real loop
+with a model that is right whenever it can see the code, so anything it does not fix is PCA's
+fault; `report` rebuilds `results/phase3-report.md` from the results store. The labelled set they
+read is built by `pca eval harvest` from a repository's own bug-fix history. Phase 4 adds
+`pca eval sites` (does the plan name every place the fix changed?), `pca eval candidates` (does a
+search with the requirement's words find that code?), `pca eval runner` (tasks per hour, and work
+lost after real kills) and `pca eval fim` (blanked `return` expressions: exact, wrong or quiet).
+
+New behaviour arrives as an opt-in feature, measured against the default before it becomes one
+(`--feature NAME`, recorded with every result): `multi-node` runs the fix as a plan, one likely edit
+site at a time; `static-check` refuses a patch that cannot run before the container is paid for;
+`zoom-signatures` lists the helpers the context had no room for; `advertise-create` tells the model it
+may create a file. results/13 has each one's numbers.
+
+The engine, one command per layer, each `--json`, none writing to your repository:
+
+```bash
+scripts/pca index --repo ~/code/calc --search "total price"
+```
+
+```bash
+scripts/pca plan tests/test_calc.py::test_total --repo ~/code/calc
+```
+
+```bash
+scripts/pca explain "sum the prices of the items" --repo ~/code/calc --offline
+```
+
+```bash
+scripts/pca rename total grand_total --repo ~/code/calc
+```
+
+```bash
+scripts/pca call '{"command": "check", "files": ["pkg/calc.py"], "repo": "/path/to/calc"}'
+```
+
+`plan` shows the task graph for approval and runs nothing; `rename` prints a diff; `complete FILE LINE
+COL` asks a fill-in-the-middle model and stays quiet when unsure (`--line` stops at the end of the
+line); `call` takes any command as one JSON object, so a tool can drive PCA without parsing flags.
 
 Run the gates:
 

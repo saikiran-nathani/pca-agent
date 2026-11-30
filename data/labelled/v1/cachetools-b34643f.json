@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-b34643f",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "b34643f37174751df37016899f4e7f5f6b189012",
+  "parent": "36d4e87f3fd6ec557323e150dcb40123312f2730",
+  "title": "Fix @cachedmethod class access with receiver as keyword argument.",
+  "src_patch": "diff --git a/src/cachetools/_descriptor.py b/src/cachetools/_descriptor.py\nindex 596483a..6942d30 100644\n--- a/src/cachetools/_descriptor.py\n+++ b/src/cachetools/_descriptor.py\n@@ -111,16 +111,36 @@ class _Unbound:\n     def __init__(self, descriptor):\n         functools.update_wrapper(self, descriptor.__wrapped__)\n         self.__descriptor = descriptor\n+        self.__receiver = None  # name of the wrapped method's first parameter\n \n     # Receiver is taken from *args so autospec'd instances accept any call,\n     # as they did before class access returned a callable.\n     def __call__(self, /, *args, **kwargs):\n-        if not args:\n-            msg = \"Cannot call @cachedmethod through the class without an instance\"\n-            raise TypeError(msg)\n-        obj, *args = args\n+        if args:\n+            obj, *args = args\n+        else:\n+            obj = self.__pop_receiver(kwargs)\n         return self.__descriptor.__get__(obj)(*args, **kwargs)\n \n+    def __pop_receiver(self, kwargs):\n+        # the receiver may also be passed by keyword, as for a plain function\n+        if self.__receiver is None:\n+            import inspect\n+\n+            self.__receiver = \"\"\n+            try:\n+                param = next(iter(inspect.signature(self).parameters.values()))\n+            except (ValueError, StopIteration):\n+                pass  # no signature, or no parameters at all\n+            else:\n+                if param.kind is param.POSITIONAL_OR_KEYWORD:\n+                    self.__receiver = param.name\n+        try:\n+            return kwargs.pop(self.__receiver)\n+        except KeyError:\n+            msg = \"Cannot call @cachedmethod through the class without an instance\"\n+            raise TypeError(msg) from None\n+\n \n class _ClassMethodDescriptor(_MethodDescriptor):\n     \"\"\"Descriptor base class supporting deprecated @classmethod use.\"\"\"\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 3d08e53..f1638a5 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -813,6 +813,41 @@ class UnboundMethodTest(unittest.TestCase):\n         with self.assertRaises(TypeError):\n             Cached.get()  # type: ignore\n \n+    def test_class_call_keyword_receiver(self):\n+        cached = Cached(Cache(2))\n+        self.assertEqual(Cached.get(self=cached, value=1), 0)  # type: ignore\n+        self.assertEqual(Cached.get(cached, value=1), 0)\n+        self.assertEqual(Cached.get(self=cached, value=2), 1)  # type: ignore\n+        self.assertEqual(cached.count, 2)\n+        with self.assertRaises(TypeError):\n+            Cached.get(value=1)\n+\n+        class Named:\n+            def __init__(self, cache):\n+                self.cache = cache\n+\n+            @cachedmethod(lambda this: this.cache)\n+            def get(this, value):\n+                return value\n+\n+            @cachedmethod(lambda self: self.cache)\n+            def get_posonly(self, /, value):\n+                return value\n+\n+            @cachedmethod(lambda self: self.cache)  # type: ignore\n+            def get_noargs():\n+                return 42\n+\n+        named = Named(Cache(2))\n+        self.assertEqual(Named.get(this=named, value=1), 1)  # type: ignore\n+        self.assertEqual(Named.get(named, value=1), 1)\n+        with self.assertRaises(TypeError):\n+            Named.get(self=named, value=1)  # type: ignore\n+        with self.assertRaises(TypeError):\n+            Named.get_posonly(self=named, value=1)  # type: ignore\n+        with self.assertRaises(TypeError):\n+            Named.get_noargs()\n+\n     def test_class_access_identity(self):\n         self.assertIs(Cached.get, Cached.get)\n         self.assertIs(Cached.get_info, Cached.get_info)\n",
+  "src_files": [
+    "src/cachetools/_descriptor.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::UnboundMethodTest::test_class_call_keyword_receiver"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.UnboundMethodTest::test_class_call_keyword_receiver"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.UnboundMethodTest::test_class_call_keyword_receiver",
+      "kind": "failure",
+      "message": "TypeError: Cannot call @cachedmethod through the class without an instance",
+      "text": "tests/test_cachedmethod.py:818: in test_class_call_keyword_receiver\n    self.assertEqual(Cached.get(self=cached, value=1), 0)  # type: ignore\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/cachetools/_descriptor.py:120: in __call__\n    raise TypeError(msg)\nE   TypeError: Cannot call @cachedmethod through the class without an instance"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

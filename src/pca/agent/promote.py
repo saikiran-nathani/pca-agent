@@ -85,6 +85,7 @@ def _save(path: str, obj: dict) -> None:
 def _atomic_write(path: str, data: bytes) -> None:
     """Sibling temp file, fsync, rename. Same directory, so the rename cannot cross filesystems."""
     mode = os.stat(path).st_mode & 0o7777 if os.path.exists(path) else 0o644
+    os.makedirs(os.path.dirname(path), exist_ok=True)  # a created file may live in a new package
     fd, tmp = tempfile.mkstemp(prefix=".pca-", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "wb") as fh:
@@ -114,7 +115,8 @@ def _stage(repo: str, files: list[str], patch: str) -> dict[str, bytes]:
         for rel in files:
             dst = os.path.join(stage, rel)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(os.path.join(repo, rel), dst)
+            if os.path.exists(os.path.join(repo, rel)):  # a file the patch creates has nothing to copy
+                shutil.copy2(os.path.join(repo, rel), dst)
         # Outside any git repository on purpose: `git apply` then behaves as a plain patch tool
         # that still refuses paths escaping the directory.
         r = subprocess.run(["git", "apply", "--whitespace=nowarn", "-"], input=patch, cwd=stage,
@@ -152,7 +154,7 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[st
         return PromoteResult("refused", "final.diff does not match the diff that was verified")
 
     repo = state["repo"]
-    pre: dict[str, str] = final.get("preimages") or {}
+    pre: dict[str, str | None] = final.get("preimages") or {}  # None: the patch creates the file
     if not pre:
         return PromoteResult("refused", "no pre-image hashes recorded; cannot prove the files are unchanged")
     files = sorted(pre)
@@ -162,6 +164,8 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[st
         if full is None:
             return PromoteResult("refused", f"{rel} is a symlink or outside the repository")
         if _sha(full) != pre[rel]:
+            if pre[rel] is None:
+                return PromoteResult("refused", f"{rel} now exists, but the patch creates it; re-run pca fix")
             return PromoteResult("refused", f"{rel} changed since the patch was verified; re-run pca fix")
 
     try:
@@ -171,6 +175,8 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[st
 
     backup = os.path.join(run_dir, "backup")
     for rel in files:
+        if pre[rel] is None:
+            continue  # nothing to back up: revert deletes what promotion created
         dst = os.path.join(backup, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(os.path.join(repo, rel), dst)
@@ -216,12 +222,23 @@ def revert(run_dir: str) -> PromoteResult:
             to_restore.append(rel)
         elif cur != h["pre"]:
             return PromoteResult("refused", f"{rel} was edited after promotion; not overwriting your changes")
+    # Every backup is read and checked BEFORE any file is touched; the first version checked each one
+    # as it restored it, so a corrupt backup late in the list left the earlier files restored.
+    restore: dict[str, bytes | None] = {}
     for rel in to_restore:
+        if files[rel]["pre"] is None:
+            restore[rel] = None  # promotion created it: undo by deleting
+            continue
         with open(os.path.join(run_dir, "backup", rel), "rb") as fh:
             data = fh.read()
         if _sha_bytes(data) != files[rel]["pre"]:
             return PromoteResult("refused", f"the backup of {rel} is corrupt; restore it by hand")
-        _atomic_write(os.path.join(repo, rel), data)
+        restore[rel] = data
+    for rel, data in restore.items():
+        if data is None:
+            os.unlink(os.path.join(repo, rel))
+        else:
+            _atomic_write(os.path.join(repo, rel), data)
     j["state"] = "reverted"
     _save(jpath, j)
     return PromoteResult("reverted", f"restored {len(to_restore)} file(s)", sorted(files))

@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-56e0fd5",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "56e0fd5c73ecc8a203618290238431b2f4e79570",
+  "parent": "c128aa5e538ba73a1ffd18f1f8608473e702a3b0",
+  "title": "Fail early if @cachedmethod.cache is not callable.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex f51b9ac..c2dd42a 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -866,6 +866,9 @@ def cachedmethod(cache, key=keys.methodkey, lock=None, condition=None, info=Fals\n     \"\"\"\n     from ._cachedmethod import _wrapper\n \n+    if not callable(cache):\n+        raise TypeError(\"cache must be callable\")\n+\n     def decorator(method):\n         make_info = CacheInfo._make_info if info else None\n         return _wrapper(method, cache, key, lock, condition, make_info)\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 72dd91a..506a9ef 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -1002,6 +1002,13 @@ class WeakRefMethodTest(unittest.TestCase):\n \n \n class NoneMethodTest(unittest.TestCase):\n+    def test_decorator(self):\n+        for cache in (None, Cache(2)):\n+            with self.assertRaisesRegex(TypeError, \"callable\"):\n+                cachedmethod(cache)  # type: ignore\n+            with self.assertRaisesRegex(TypeError, \"callable\"):\n+                cachedmethod(cache, info=True)  # type: ignore\n+\n     def test_none_info(self):\n         cached = Cached(None)\n         wrapper = cached.get_info\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::NoneMethodTest::test_decorator"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.NoneMethodTest::test_decorator"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.NoneMethodTest::test_decorator",
+      "kind": "failure",
+      "message": "AssertionError: TypeError not raised",
+      "text": "tests/test_cachedmethod.py:1007: in test_decorator\n    with self.assertRaisesRegex(TypeError, \"callable\"):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: TypeError not raised"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

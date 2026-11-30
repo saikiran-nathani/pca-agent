@@ -1,0 +1,77 @@
+{
+  "id": "cachetools-41e4b16",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "41e4b1616a292e26ebac3c5f68a8c5d5e43edc68",
+  "parent": "952e3bbd70de9d0a5d7699621b69219503ddbe6a",
+  "title": "Fix @cached stacking behavior.",
+  "src_patch": "diff --git a/src/cachetools/_cached.py b/src/cachetools/_cached.py\nindex cfe26a7..00c57fc 100644\n--- a/src/cachetools/_cached.py\n+++ b/src/cachetools/_cached.py\n@@ -11,6 +11,10 @@ import warnings\n # over ease of maintenance, thus providing separate wrappers for\n # all valid combinations of decorator parameters lock, condition and\n # info.\n+#\n+# Each wrapper calls functools.update_wrapper() before setting its own\n+# attributes, so func.__dict__ cannot override wrapper state, e.g. when\n+# stacking decorators.\n \n \n def _condition_info(func, cache, key, lock, cond, info):\n@@ -52,6 +56,7 @@ def _condition_info(func, cache, key, lock, cond, info):\n         with lock:\n             return info(hits, misses)\n \n+    functools.update_wrapper(wrapper, func)\n     wrapper.cache_clear = cache_clear\n     wrapper.cache_info = cache_info\n     return wrapper\n@@ -90,6 +95,7 @@ def _locked_info(func, cache, key, lock, info):\n         with lock:\n             return info(hits, misses)\n \n+    functools.update_wrapper(wrapper, func)\n     wrapper.cache_clear = cache_clear\n     wrapper.cache_info = cache_info\n     return wrapper\n@@ -122,6 +128,7 @@ def _unlocked_info(func, cache, key, info):\n     def cache_info():\n         return info(hits, misses)\n \n+    functools.update_wrapper(wrapper, func)\n     wrapper.cache_clear = cache_clear\n     wrapper.cache_info = cache_info\n     return wrapper\n@@ -139,6 +146,7 @@ def _uncached_info(func, info):\n         nonlocal misses\n         misses = 0\n \n+    functools.update_wrapper(wrapper, func)\n     wrapper.cache_clear = cache_clear\n     wrapper.cache_info = lambda: info(0, misses)\n     return wrapper\n@@ -173,6 +181,7 @@ def _condition(func, cache, key, lock, cond):\n         with lock:\n             cache.clear()\n \n+    functools.update_wrapper(wrapper, func)\n     wrapper.cache_clear = cache_clear\n     return wrapper\n \n@@ -199,6 +208,7 @@ def _locked(func, cache, key, lock):\n         with lock:\n             cache.clear()\n \n+    functools.update_wrapper(wrapper, func)\n     wrapper.cache_clear = cache_clear\n     return wrapper\n \n@@ -217,6 +227,7 @@ def _unlocked(func, cache, key):\n             pass  # value too large\n         return v\n \n+    functools.update_wrapper(wrapper, func)\n     wrapper.cache_clear = lambda: cache.clear()\n     return wrapper\n \n@@ -225,6 +236,7 @@ def _uncached(func):\n     def wrapper(*args, **kwargs):\n         return func(*args, **kwargs)\n \n+    functools.update_wrapper(wrapper, func)\n     wrapper.cache_clear = lambda: None\n     return wrapper\n \n@@ -265,5 +277,4 @@ def _wrapper(func, cache, key, lock=None, cond=None, info=None):\n     wrapper.cache_key = key\n     wrapper.cache_lock = lock if lock is not None else cond\n     wrapper.cache_condition = cond\n-\n-    return functools.update_wrapper(wrapper, func)\n+    return wrapper\n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex e6c2587..71e63d5 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -316,6 +316,21 @@ class CacheWrapperTest(unittest.TestCase, DecoratorTestMixin):\n         self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n         self.assertEqual(lock.count, 13)\n \n+    def test_stacked_decorators(self):\n+        inner_cache = self.cache(2)\n+        outer_cache = self.cache(2)\n+        inner_wrapper = cachetools.cached(inner_cache, info=True)(self.func)\n+        outer_wrapper = cachetools.cached(outer_cache, info=True)(inner_wrapper)\n+        self.assertIs(outer_wrapper.__wrapped__, inner_wrapper)\n+        self.assertIs(outer_wrapper.cache, outer_cache)\n+        self.assertEqual(outer_wrapper(0), 0)\n+        self.assertEqual(outer_wrapper(0), 0)\n+        self.assertEqual(outer_wrapper.cache_info(), (1, 1, 2, 1))\n+        self.assertEqual(inner_wrapper.cache_info(), (0, 1, 2, 1))\n+        outer_wrapper.cache_clear()\n+        self.assertEqual(len(outer_cache), 0)\n+        self.assertEqual(len(inner_cache), 1)\n+\n     def test_zero_size_cache_decorator(self):\n         cache = self.cache(0)\n         wrapper = cachetools.cached(cache)(self.func)\ndiff --git a/tests/test_func.py b/tests/test_func.py\nindex a8019e0..95ee223 100644\n--- a/tests/test_func.py\n+++ b/tests/test_func.py\n@@ -132,6 +132,24 @@ class DecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertEqual(cached.get.cache_info(), (0, 0, 2, 0))\n         self.assertEqual(Cached.get.cache_info(), (0, 0, 2, 0))\n \n+    def test_stacked_decorators(self):\n+        inner_wrapper = self.decorator(maxsize=2)(lambda n: n)\n+        outer_wrapper = self.decorator(maxsize=3, typed=True)(inner_wrapper)\n+        self.assertIs(outer_wrapper.__wrapped__, inner_wrapper)\n+        self.assertEqual(\n+            inner_wrapper.cache_parameters(), {\"maxsize\": 2, \"typed\": False}\n+        )\n+        self.assertEqual(\n+            outer_wrapper.cache_parameters(), {\"maxsize\": 3, \"typed\": True}\n+        )\n+        self.assertEqual(outer_wrapper(1), 1)\n+        self.assertEqual(outer_wrapper(1), 1)\n+        self.assertEqual(outer_wrapper.cache_info(), (1, 1, 3, 1))\n+        self.assertEqual(inner_wrapper.cache_info(), (0, 1, 2, 1))\n+        outer_wrapper.cache_clear()\n+        self.assertEqual(outer_wrapper.cache_info(), (0, 0, 3, 0))\n+        self.assertEqual(inner_wrapper.cache_info(), (0, 1, 2, 1))\n+\n \n class FIFODecoratorTest(unittest.TestCase, DecoratorTestMixin):\n     DECORATOR = staticmethod(cachetools.func.fifo_cache)\n",
+  "src_files": [
+    "src/cachetools/_cached.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py",
+    "tests/test_func.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::CacheWrapperTest::test_stacked_decorators",
+    "tests/test_func.py::FIFODecoratorTest::test_stacked_decorators",
+    "tests/test_func.py::LFUDecoratorTest::test_stacked_decorators",
+    "tests/test_func.py::LRUDecoratorTest::test_stacked_decorators",
+    "tests/test_func.py::RRDecoratorTest::test_stacked_decorators",
+    "tests/test_func.py::TTLDecoratorTest::test_stacked_decorators"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.CacheWrapperTest::test_stacked_decorators",
+    "tests.test_func.FIFODecoratorTest::test_stacked_decorators",
+    "tests.test_func.LFUDecoratorTest::test_stacked_decorators",
+    "tests.test_func.LRUDecoratorTest::test_stacked_decorators",
+    "tests.test_func.RRDecoratorTest::test_stacked_decorators",
+    "tests.test_func.TTLDecoratorTest::test_stacked_decorators"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_stacked_decorators",
+      "kind": "failure",
+      "message": "AssertionError: Cache({}, maxsize=2, currsize=0) is not Cache({}, maxsize=2, currsize=0)",
+      "text": "tests/test_cached.py:325: in test_stacked_decorators\n    self.assertIs(outer_wrapper.cache, outer_cache)\nE   AssertionError: Cache({}, maxsize=2, currsize=0) is not Cache({}, maxsize=2, currsize=0)"
+    },
+    {
+      "test": "tests.test_func.FIFODecoratorTest::test_stacked_decorators",
+      "kind": "failure",
+      "message": "AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)",
+      "text": "tests/test_func.py:147: in test_stacked_decorators\n    self.assertEqual(outer_wrapper.cache_info(), (1, 1, 3, 1))\nE   AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)"
+    },
+    {
+      "test": "tests.test_func.LFUDecoratorTest::test_stacked_decorators",
+      "kind": "failure",
+      "message": "AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)",
+      "text": "tests/test_func.py:147: in test_stacked_decorators\n    self.assertEqual(outer_wrapper.cache_info(), (1, 1, 3, 1))\nE   AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)"
+    },
+    {
+      "test": "tests.test_func.LRUDecoratorTest::test_stacked_decorators",
+      "kind": "failure",
+      "message": "AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)",
+      "text": "tests/test_func.py:147: in test_stacked_decorators\n    self.assertEqual(outer_wrapper.cache_info(), (1, 1, 3, 1))\nE   AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)"
+    },
+    {
+      "test": "tests.test_func.RRDecoratorTest::test_stacked_decorators",
+      "kind": "failure",
+      "message": "AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)",
+      "text": "tests/test_func.py:147: in test_stacked_decorators\n    self.assertEqual(outer_wrapper.cache_info(), (1, 1, 3, 1))\nE   AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)"
+    },
+    {
+      "test": "tests.test_func.TTLDecoratorTest::test_stacked_decorators",
+      "kind": "failure",
+      "message": "AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)",
+      "text": "tests/test_func.py:147: in test_stacked_decorators\n    self.assertEqual(outer_wrapper.cache_info(), (1, 1, 3, 1))\nE   AssertionError: CacheInfo(hits=0, misses=1, maxsize=2, currsize=1) != (1, 1, 3, 1)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-c0fdf6a",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "c0fdf6abab38040947d6fe2e38c507401d5e2350",
+  "parent": "978d34d40cdbf3b4cbfce104f3166032cc4ea028",
+  "title": "Fix TLRUCache silently keeping stale value on expired overwrite",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 350122c..0989386 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -627,10 +627,26 @@ class TLRUCache(_TimedCache):\n         else:\n             return cache_getitem(self, key)\n \n-    def __setitem__(self, key, value, cache_setitem=Cache.__setitem__):\n+    def __setitem__(\n+        self,\n+        key,\n+        value,\n+        cache_setitem=Cache.__setitem__,\n+        cache_delitem=Cache.__delitem__,\n+    ):\n         with self.timer as time:\n             expires = self.__ttu(key, value, time)\n             if not (time < expires):\n+                # The new value is already expired, so it is not stored.\n+                # If the key still holds a previous (possibly still valid)\n+                # value, drop it as well -- otherwise the assignment would\n+                # be silently ignored and the stale value would persist.\n+                try:\n+                    self.__items.pop(key).removed = True\n+                except KeyError:\n+                    pass\n+                else:\n+                    cache_delitem(self, key)\n                 return  # skip expired items\n             self.expire(time)\n             cache_setitem(self, key, value)\n",
+  "test_patch": "diff --git a/tests/test_tlru.py b/tests/test_tlru.py\nindex b1263d7..b0dac65 100644\n--- a/tests/test_tlru.py\n+++ b/tests/test_tlru.py\n@@ -144,6 +144,26 @@ class TLRUCacheTest(unittest.TestCase, CacheTestMixin):\n         self.assertEqual(cache[4], 4)\n         self.assertEqual(cache[5], 5)\n \n+    def test_overwrite_existing_with_expired(self):\n+        # Overwriting an existing key with an already-expired value must not\n+        # silently retain the previous value: the assignment cannot store the\n+        # new (dead-on-arrival) value, so the key has to be evicted instead.\n+        def ttu(_k, value, t):\n+            return t + value\n+\n+        cache = TLRUCache[int, int, int](maxsize=2, ttu=ttu, timer=Timer())\n+        cache[1] = 5\n+        self.assertEqual(cache[1], 5)\n+        self.assertEqual(len(cache), 1)\n+        self.assertEqual(cache.currsize, 1)\n+\n+        cache[1] = 0  # ttu -> t, i.e. not (t < t): immediately expired\n+        self.assertNotIn(1, cache)\n+        self.assertIsNone(cache.get(1))\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(cache.currsize, 0)\n+        self.assertEqual(set(cache), set())\n+\n     def test_ttu_expire(self):\n         def ttu(_k, _v, t):\n             return t + 3\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_tlru.py"
+  ],
+  "selector": [
+    "tests/test_tlru.py::TLRUCacheTest::test_overwrite_existing_with_expired"
+  ],
+  "fail_to_pass": [
+    "tests.test_tlru.TLRUCacheTest::test_overwrite_existing_with_expired"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_tlru.TLRUCacheTest::test_overwrite_existing_with_expired",
+      "kind": "failure",
+      "message": "AssertionError: 1 unexpectedly found in TLRUCache({1: 5}, maxsize=2, currsize=1)",
+      "text": "tests/test_tlru.py:161: in test_overwrite_existing_with_expired\n    self.assertNotIn(1, cache)\nE   AssertionError: 1 unexpectedly found in TLRUCache({1: 5}, maxsize=2, currsize=1)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "Assigning an already-expired value (ttu yields a time that is not in the\nfuture) to an existing key returned early before storing it, but left the\nprevious entry untouched.  As a result the assignment was silently ignored\nand the cache kept returning the old value, violating the mapping contract\nthat `cache[key] = value` either stores `value` or removes the key.\n\nDrop the existing entry in that case so the key is evicted instead of\nretaining a stale value.",
+  "notes": ""
+}

@@ -40,7 +40,18 @@ ROOT = Path(__file__).resolve().parent.parent
 # context (phase 2.2, host only for the same reason), 18 for the loop and its edit
 # format (phase 2.3, host only: the loop calls the container, it does not run in it), 13 for
 # promotion (phase 2.4, the only writer to the user's repository), 14 for the CLI and 14
-# for environments (phase 2.5-2.6), and one more verify() case in the container. A number the runner asserts is a gate; the same number written
+# for environments (phase 2.5-2.6), one more verify() case in the container, and 9 from the
+# M0 gate's three infrastructure fixes (results/09), and 4 for docstring folding and the
+# failing-line callee (results/10), and 15 for keeping the best patch, every failing case,
+# retargeting, line endings, the window guard and diverging retries, and 11 for the whole-suite
+# regression check and showing the patch that did not survive (results/11), and 21 for phase 3:
+# the harvester, recall, the oracle, the store, module spans, test windowing, CREATE, eval run and
+# the eval commands, and the opt-in features (56 in all, results/12), and 133 for phase 4 v1: the
+# index, check chain, gateway, intent, the plan graph, journal, runner and fix planner, the rename,
+# completion, the engine commands with JSON in, site and candidate recall, the promoted features and the
+# review's fixes, and 37 more from the second wave: plans run through the loop, static checks in the
+# loop, the index's imports and references, zoom signatures, the completion benchmark, fatal errors in
+# the runner and repo-relative failure paths (results/13). A number the runner asserts is a gate; the same number written
 # into prose is drift with a date on it, which is why it lives here and not in
 # the README.
 #
@@ -48,10 +59,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # gate's EXPECTED_RAN. This one catches a suite that shrank. That one catches a
 # suite that shrank, went red, or skipped -- it can be exact because it runs one
 # known platform, where this script also runs on a Mac whose collection differs.
-MIN_COLLECTED_TESTS = 142
+MIN_COLLECTED_TESTS = 407
 
 # How many checks each machine must actually run. Raise these when you add one.
-DECLARED_CHECKS = {"Darwin": 6, "Linux": 9}
+DECLARED_CHECKS = {"Darwin": 7, "Linux": 10}
 
 MIN_PYTHON = (3, 12)
 
@@ -197,6 +208,32 @@ def check_sandbox_invariants_are_present() -> Result:
 # TUF only
 # --------------------------------------------------------------------------
 
+def check_held_out_never_scored() -> Result:
+    """PLAN 3.3: the held-out half is scored exactly once, in phase 5 (5.4). Until then the store must
+    hold no record on a held-out item -- and there must BE held-out items, or this protects nothing."""
+    import json
+
+    held = set()
+    for f in sorted((ROOT / "data" / "labelled").glob("v*/*.json")):
+        try:
+            item = json.loads(f.read_text())
+        except ValueError as exc:
+            return Result("held-out half never scored", False, f"{f.name}: unreadable ({exc})")
+        if item.get("split") == "held-out":
+            held.add(item["id"])
+    if not held:
+        return Result("held-out half never scored", False, "no held-out items found: nothing to protect")
+    store = ROOT / "results" / "store" / "records.jsonl"
+    lines = store.read_text().splitlines() if store.exists() else []
+    touched = sorted({r["item"] for r in map(json.loads, filter(str.strip, lines)) if r.get("item") in held})
+    return Result(
+        "held-out half never scored",
+        not touched,
+        f"{len(held)} held-out items, {len(lines)} store records, none on a held-out item"
+        if not touched else f"scored before phase 5: {', '.join(touched[:5])}",
+    )
+
+
 def check_cuda_allocates() -> Result:
     """Allocate, do not ask.
 
@@ -256,6 +293,7 @@ COMMON = [
     check_pytest_timeout_is_active,
     check_collected_test_count,
     check_sandbox_invariants_are_present,
+    check_held_out_never_scored,
 ]
 LINUX_ONLY = [check_cuda_allocates, check_torchvision_matches_torch, check_bf16_supported]
 

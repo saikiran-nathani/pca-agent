@@ -1,0 +1,37 @@
+{
+  "id": "marshmallow-0f285ed",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "0f285ede97a63f78538a75a0b2f2c4923ed7c47d",
+  "parent": "a454a88e8ce9ff563371be46918f597de2e05454",
+  "title": "Don't provide None as default context",
+  "src_patch": "diff --git a/src/marshmallow/context.py b/src/marshmallow/context.py\nindex 5eab172a..a21a027c 100644\n--- a/src/marshmallow/context.py\n+++ b/src/marshmallow/context.py\n@@ -5,9 +5,7 @@ import contextvars\n \n \n class Context(contextlib.AbstractContextManager):\n-    _current_context: contextvars.ContextVar = contextvars.ContextVar(\n-        \"context\", default=None\n-    )\n+    _current_context: contextvars.ContextVar = contextvars.ContextVar(\"context\")\n \n     def __init__(self, context):\n         self.context = context\ndiff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex e0c2adec..61410831 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -1950,10 +1950,7 @@ class Function(Field):\n \n     def _call_or_raise(self, func, value, attr):\n         if len(utils.get_func_args(func)) > 1:\n-            if (context := Context.get()) is None:\n-                msg = f\"No context available for Function field {attr!r}\"\n-                raise ValidationError(msg)\n-            return func(value, context)\n+            return func(value, Context.get())\n         return func(value)\n \n \n",
+  "test_patch": "diff --git a/tests/test_schema.py b/tests/test_schema.py\nindex c48190ef..d97cfa83 100644\n--- a/tests/test_schema.py\n+++ b/tests/test_schema.py\n@@ -2167,13 +2167,21 @@ class TestContext:\n     def test_context_load_dump(self):\n         class ContextField(fields.Integer):\n             def _serialize(self, value, attr, obj, **kwargs):\n-                if (context := Context.get()) is not None:\n+                try:\n+                    context = Context.get()\n+                except LookupError:\n+                    pass\n+                else:\n                     value *= context.get(\"factor\", 1)\n                 return super()._serialize(value, attr, obj, **kwargs)\n \n             def _deserialize(self, value, attr, data, **kwargs):\n                 val = super()._deserialize(value, attr, data, **kwargs)\n-                if (context := Context.get()) is not None:\n+                try:\n+                    context = Context.get()\n+                except LookupError:\n+                    pass\n+                else:\n                     val *= context.get(\"factor\", 1)\n                 return val\n \n@@ -2212,17 +2220,6 @@ class TestContext:\n             data = serializer.dump(noncollab)\n             assert data[\"is_collab\"] is False\n \n-    def test_function_field_raises_error_when_context_not_available(self):\n-        # only has a function field\n-        class UserFunctionContextSchema(Schema):\n-            is_collab = fields.Function(lambda user, ctx: user in ctx[\"blog\"])\n-\n-        owner = User(\"Joe\")\n-        serializer = UserFunctionContextSchema()\n-        msg = \"No context available for Function field {!r}\".format(\"is_collab\")\n-        with pytest.raises(ValidationError, match=msg):\n-            serializer.dump(owner)\n-\n     def test_function_field_handles_bound_serializer(self):\n         class SerializeA:\n             def __call__(self, value):\n",
+  "src_files": [
+    "src/marshmallow/context.py",
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/test_schema.py"
+  ],
+  "selector": [
+    "tests/test_schema.py::TestContext::test_context_load_dump"
+  ],
+  "fail_to_pass": [
+    "tests.test_schema.TestContext::test_context_load_dump"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_schema.TestContext::test_context_load_dump",
+      "kind": "failure",
+      "message": "AttributeError: 'NoneType' object has no attribute 'get'",
+      "text": "tests/test_schema.py:2193: in test_context_load_dump\n    assert ctx_schema.load({\"ctx_fld\": 1}) == {\"ctx_fld\": 1}\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/schema.py:696: in load\n    return self._do_load(\nsrc/marshmallow/schema.py:835: in _do_load\n    result = self._deserialize(\nsrc/marshmallow/schema.py:638: in _deserialize\n    value = self._call_and_store(\nsrc/marshmallow/schema.py:471: in _call_and_store\n    value = getter_func(data)\n            ^^^^^^^^^^^^^^^^^\nsrc/marshmallow/schema.py:631: in getter\n    return field_obj.deserialize(\nsrc/marshmallow/fields.py:334: in deserialize\n    output = self._deserialize(value, attr, data, **kwargs)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_schema.py:2185: in _deserialize\n    val *= context.get(\"factor\", 1)\n           ^^^^^^^^^^^\nE   AttributeError: 'NoneType' object has no attribute 'get'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

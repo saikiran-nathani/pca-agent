@@ -183,3 +183,37 @@ def test_recover_leaves_a_finished_promotion_alone(repo, baseline, tmp_path):
     P.promote(run)
     assert P.recover(run).status == "nothing"
     assert FIXED_LINE in Path(repo, "pkg/calc.py").read_text()
+
+
+# -- promoting a patch that creates a file (results/12) ------------------------------------------
+
+def created_run(tmp_path) -> tuple[str, str]:
+    repo = tmp_path / "cr"
+    (repo / "pkg").mkdir(parents=True)
+    (repo / "pkg" / "a.py").write_text("a = 1\n")
+    patch = _diff("pkg/new.py", None, "def new():\n    return 1\n") + _diff("pkg/a.py", "a = 1\n", "a = 2\n")
+    run = tmp_path / "run_cr"
+    run.mkdir()
+    (run / "state.json").write_text(json.dumps({"status": "fixed", "repo": str(repo)}))
+    (run / "final.diff").write_text(patch)
+    (run / "final.json").write_text(json.dumps({
+        "patch_sha256": sha(patch.encode()), "selector": ["t.py"],
+        "preimages": {"pkg/new.py": None, "pkg/a.py": sha(b"a = 1\n")}}))
+    return str(repo), str(run)
+
+
+def test_promote_creates_the_file_and_revert_deletes_it(tmp_path):
+    repo, run = created_run(tmp_path)
+    r = P.promote(run)
+    assert r.ok and Path(repo, "pkg/new.py").read_text() == "def new():\n    return 1\n"
+    assert Path(repo, "pkg/a.py").read_text() == "a = 2\n"
+    assert P.revert(run).status == "reverted"
+    assert not Path(repo, "pkg/new.py").exists() and Path(repo, "pkg/a.py").read_text() == "a = 1\n"
+
+
+def test_a_file_that_appeared_since_verification_is_refused(tmp_path):
+    repo, run = created_run(tmp_path)
+    Path(repo, "pkg/new.py").write_text("# someone else's file\n")
+    r = P.promote(run)
+    assert r.status == "refused" and "now exists" in r.detail
+    assert Path(repo, "pkg/new.py").read_text() == "# someone else's file\n"  # untouched

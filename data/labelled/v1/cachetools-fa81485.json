@@ -1,0 +1,77 @@
+{
+  "id": "cachetools-fa81485",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "fa8148536763cbe487bf41732296d120c10c5126",
+  "parent": "7f6228eb3769fea9207a7fa0f22af623413a9b35",
+  "title": "Do not set wrapper.cache_info to None if info = False.",
+  "src_patch": "diff --git a/src/cachetools/_cached.py b/src/cachetools/_cached.py\nindex 6f9daa2..73257c3 100644\n--- a/src/cachetools/_cached.py\n+++ b/src/cachetools/_cached.py\n@@ -275,7 +275,6 @@ def _wrapper(func, cache, key, lock=None, cond=None, info=None):\n             wrapper = _locked(func, cache, key, lock)\n         else:\n             wrapper = _unlocked(func, cache, key)\n-        wrapper.cache_info = None\n \n     wrapper.cache = cache\n     wrapper.cache_key = key\n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex de4ecca..4b747fc 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -173,6 +173,7 @@ class DecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertIs(wrapper.cache_key, cachetools.keys.hashkey)\n         self.assertIs(wrapper.cache_lock, None)\n         self.assertIs(wrapper.cache_condition, None)\n+        self.assertFalse(hasattr(wrapper, \"cache_info\"))\n \n     def test_decorator_attributes_lock(self):\n         cache = self.cache(2)\n@@ -183,6 +184,7 @@ class DecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertIs(wrapper.cache_key, cachetools.keys.hashkey)\n         self.assertIs(wrapper.cache_lock, lock)\n         self.assertIs(wrapper.cache_condition, None)\n+        self.assertFalse(hasattr(wrapper, \"cache_info\"))\n \n     def test_decorator_attributes_cond(self):\n         cache = self.cache(2)\n@@ -193,6 +195,7 @@ class DecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertIs(wrapper.cache_key, cachetools.keys.hashkey)\n         self.assertIs(wrapper.cache_lock, lock)\n         self.assertIs(wrapper.cache_condition, cond)\n+        self.assertFalse(hasattr(wrapper, \"cache_info\"))\n \n     def test_decorator_clear(self):\n         cache = self.cache(2)\ndiff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 261ae7c..03ca873 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -382,26 +382,30 @@ class MethodDecoratorTestMixin(SimplifiedTestCaseProtocol):\n         cached = Cached(cache)\n \n         self.assertIs(cached.get.cache, cache)\n+        self.assertEqual(cached.get.cache_key(42), keys.methodkey(cached, 42))\n         self.assertIs(cached.get.cache_lock, None)\n         self.assertIs(cached.get.cache_condition, None)\n-        self.assertEqual(cached.get.cache_key(42), keys.methodkey(cached, 42))\n+        self.assertFalse(hasattr(cached.get, \"cache_info\"))\n \n         self.assertIs(cached.get_lock.cache, cache)\n+        self.assertEqual(cached.get_lock.cache_key(42), keys.methodkey(cached, 42))\n         self.assertIs(cached.get_lock.cache_lock, cached.lock)\n         self.assertIs(cached.get_lock.cache_condition, None)\n-        self.assertEqual(cached.get_lock.cache_key(42), keys.methodkey(cached, 42))\n+        self.assertFalse(hasattr(cached.get_lock, \"cache_info\"))\n \n         self.assertIs(cached.get_cond.cache, cache)\n+        self.assertEqual(cached.get_cond.cache_key(42), keys.methodkey(cached, 42))\n         self.assertIs(cached.get_cond.cache_lock, cached.cond)\n         self.assertIs(cached.get_cond.cache_condition, cached.cond)\n-        self.assertEqual(cached.get_cond.cache_key(42), keys.methodkey(cached, 42))\n+        self.assertFalse(hasattr(cached.get_cond, \"cache_info\"))\n \n         self.assertIs(cached.get_lock_cond_info.cache, cache)\n-        self.assertIs(cached.get_lock_cond_info.cache_lock, cached.lock)\n-        self.assertIs(cached.get_lock_cond_info.cache_condition, cached.cond)\n         self.assertEqual(\n             cached.get_lock_cond_info.cache_key(42), keys.methodkey(cached, 42)\n         )\n+        self.assertIs(cached.get_lock_cond_info.cache_lock, cached.lock)\n+        self.assertIs(cached.get_lock_cond_info.cache_condition, cached.cond)\n+        self.assertTrue(hasattr(cached.get_lock_cond_info, \"cache_info\"))\n \n     def test_decorator_clear(self):\n         cache = self.cache(2)\n",
+  "src_files": [
+    "src/cachetools/_cached.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py",
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_attributes",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_attributes_cond",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_attributes_lock",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_attributes",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_attributes_cond",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_attributes_lock"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.CacheWrapperTest::test_decorator_attributes",
+    "tests.test_cached.CacheWrapperTest::test_decorator_attributes_cond",
+    "tests.test_cached.CacheWrapperTest::test_decorator_attributes_lock",
+    "tests.test_cached.DictWrapperTest::test_decorator_attributes",
+    "tests.test_cached.DictWrapperTest::test_decorator_attributes_cond",
+    "tests.test_cached.DictWrapperTest::test_decorator_attributes_lock"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_attributes",
+      "kind": "failure",
+      "message": "AssertionError: True is not false",
+      "text": "tests/test_cached.py:176: in test_decorator_attributes\n    self.assertFalse(hasattr(wrapper, \"cache_info\"))\nE   AssertionError: True is not false"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_attributes_cond",
+      "kind": "failure",
+      "message": "AssertionError: True is not false",
+      "text": "tests/test_cached.py:198: in test_decorator_attributes_cond\n    self.assertFalse(hasattr(wrapper, \"cache_info\"))\nE   AssertionError: True is not false"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_attributes_lock",
+      "kind": "failure",
+      "message": "AssertionError: True is not false",
+      "text": "tests/test_cached.py:187: in test_decorator_attributes_lock\n    self.assertFalse(hasattr(wrapper, \"cache_info\"))\nE   AssertionError: True is not false"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_attributes",
+      "kind": "failure",
+      "message": "AssertionError: True is not false",
+      "text": "tests/test_cached.py:176: in test_decorator_attributes\n    self.assertFalse(hasattr(wrapper, \"cache_info\"))\nE   AssertionError: True is not false"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_attributes_cond",
+      "kind": "failure",
+      "message": "AssertionError: True is not false",
+      "text": "tests/test_cached.py:198: in test_decorator_attributes_cond\n    self.assertFalse(hasattr(wrapper, \"cache_info\"))\nE   AssertionError: True is not false"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_attributes_lock",
+      "kind": "failure",
+      "message": "AssertionError: True is not false",
+      "text": "tests/test_cached.py:187: in test_decorator_attributes_lock\n    self.assertFalse(hasattr(wrapper, \"cache_info\"))\nE   AssertionError: True is not false"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

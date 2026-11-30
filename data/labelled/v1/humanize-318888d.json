@@ -1,0 +1,53 @@
+{
+  "id": "humanize-318888d",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "318888db38ac12e5aaf3144546a11b8ebe60555d",
+  "parent": "d16e6352c9785c5ab86de0133222bd22e89b0db2",
+  "title": "Fix `OverflowError` in `naturaltime`/`precisedelta` for far-future dates (#479)",
+  "src_patch": "diff --git a/src/humanize/time.py b/src/humanize/time.py\nindex 7c4a28e..f8e0a58 100644\n--- a/src/humanize/time.py\n+++ b/src/humanize/time.py\n@@ -61,10 +61,7 @@ def _abs_timedelta(delta: dt.timedelta) -> dt.timedelta:\n     Returns:\n         datetime.timedelta: Absolute timedelta.\n     \"\"\"\n-    if delta.days < 0:\n-        now = _now()\n-        return now - (now + delta)\n-    return delta\n+    return abs(delta)\n \n \n def _date_and_delta(\n",
+  "test_patch": "diff --git a/tests/test_time.py b/tests/test_time.py\nindex 887a3fc..1882acd 100644\n--- a/tests/test_time.py\n+++ b/tests/test_time.py\n@@ -196,6 +196,8 @@ def test_naturaldelta_too_large_value_raises() -> None:\n         (NOW - dt.timedelta(days=365 + 35), \"1 year, 1 month ago\"),\n         (dt.timedelta(days=-10000), \"27 years from now\"),\n         (dt.timedelta(days=365 + 35), \"1 year, 1 month ago\"),\n+        (dt.datetime(9999, 12, 31), \"7,995 years from now\"),\n+        (dt.timedelta(days=-800_000), \"2,192 years from now\"),\n         (22.5, \"22 seconds ago\"),\n         (23.5, \"24 seconds ago\"),\n         (23.9, \"24 seconds ago\"),\n@@ -645,6 +647,11 @@ def test_precisedelta_one_unit_enough(\n         (dt.timedelta(days=32), \"seconds\", \"1 month and 1 day\"),\n         (dt.timedelta(days=62), \"seconds\", \"2 months and 1 day\"),\n         (dt.timedelta(days=92), \"seconds\", \"3 months\"),\n+        (\n+            dt.timedelta(days=-800_000),\n+            \"seconds\",\n+            \"2,191 years, 9 months and 10 days\",\n+        ),\n         (dt.timedelta(days=31), \"days\", \"1 month\"),\n         (dt.timedelta(days=32), \"days\", \"1 month and 1 day\"),\n         (dt.timedelta(days=62), \"days\", \"2 months and 1 day\"),\n",
+  "src_files": [
+    "src/humanize/time.py"
+  ],
+  "test_files": [
+    "tests/test_time.py"
+  ],
+  "selector": [
+    "tests/test_time.py::test_naturaltime",
+    "tests/test_time.py::test_precisedelta_multiple_units"
+  ],
+  "fail_to_pass": [
+    "tests.test_time::test_naturaltime[test_input29-7,995 years from now]",
+    "tests.test_time::test_naturaltime[test_input30-2,192 years from now]",
+    "tests.test_time::test_precisedelta_multiple_units[val13-seconds-2,191 years, 9 months and 10 days]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_time::test_naturaltime[test_input29-7,995 years from now]",
+      "kind": "failure",
+      "message": "OverflowError: date value out of range",
+      "text": "tests/test_time.py:213: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:298: in naturaltime\n    date, delta = _date_and_delta(value, now=now)\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:94: in _date_and_delta\n    return date, _abs_timedelta(delta)\n                 ^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:66: in _abs_timedelta\n    return now - (now + delta)\n                  ^^^^^^^^^^^\n/usr/local/lib/python3.12/site-packages/freezegun/api.py:367: in __add__\n    result = real_datetime.__add__(self, other)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   OverflowError: date value out of range"
+    },
+    {
+      "test": "tests.test_time::test_naturaltime[test_input30-2,192 years from now]",
+      "kind": "failure",
+      "message": "OverflowError: date value out of range",
+      "text": "tests/test_time.py:213: in test_naturaltime\n    assert humanize.naturaltime(test_input) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:298: in naturaltime\n    date, delta = _date_and_delta(value, now=now)\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:94: in _date_and_delta\n    return date, _abs_timedelta(delta)\n                 ^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:66: in _abs_timedelta\n    return now - (now + delta)\n                  ^^^^^^^^^^^\n/usr/local/lib/python3.12/site-packages/freezegun/api.py:367: in __add__\n    result = real_datetime.__add__(self, other)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   OverflowError: date value out of range"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_multiple_units[val13-seconds-2,191 years, 9 months and 10 days]",
+      "kind": "failure",
+      "message": "OverflowError: date value out of range",
+      "text": "tests/test_time.py:664: in test_precisedelta_multiple_units\n    assert humanize.precisedelta(val, minimum_unit=min_unit) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:551: in precisedelta\n    date, delta = _date_and_delta(value, precise=True)\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:94: in _date_and_delta\n    return date, _abs_timedelta(delta)\n                 ^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/time.py:66: in _abs_timedelta\n    return now - (now + delta)\n                  ^^^^^^^^^^^\nE   OverflowError: date value out of range"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "Co-authored-by: Hugo van Kemenade <1324225+hugovk@users.noreply.github.com>",
+  "notes": ""
+}

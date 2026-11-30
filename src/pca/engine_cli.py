@@ -1,0 +1,359 @@
+"""Phase 4's engine functions on the command line -- JSON out with --json, and JSON in with `pca call`.
+
+    pca index   [--repo DIR] [--search WORDS | --symbol NAME | --callers NAME | --measure]
+    pca plan    TEST_ID... [--repo DIR] [--max-nodes N] [--traceback-file F]   the task graph, for approval
+    pca explain REQUIREMENT [--repo DIR] [--model NAME | --offline]           anchors, paths in, tests, questions
+    pca complete FILE LINE COL [--model NAME]                                fill-in-the-middle, quiet when unsure
+    pca check   FILE... [--repo DIR]                                         parse, compile, lint: no container
+    pca rename  OLD NEW [--repo DIR] [--defined-in PATH]                     a pure-code step: prints the diff
+    pca call    REQUEST_JSON                                                 any command, as one JSON object
+
+Every handler returns (result dict, exit code), exactly like `pca fix`: 0 done, 1 ran and did not get
+there (a refusal, a failing check), 2 could not run. None of them writes to the repository: the
+index lives under ~/.cache/pca, a rename prints its diff, a plan is shown before anything runs.
+"""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import hashlib
+import json
+import os
+from pathlib import Path
+
+DEFAULT_FIM_MODEL = os.environ.get("PCA_FIM_MODEL", "qwen2.5-coder:1.5b-base")
+
+
+def add_parsers(sub, default_model: str) -> None:
+    ix = sub.add_parser("index", help="build or update the project index; search it")
+    ix.add_argument("--repo", default=".")
+    ix.add_argument("--search", default="", help="words to look for in names, docstrings and paths")
+    ix.add_argument("--symbol", default="", help="every definition of a name")
+    ix.add_argument("--callers", default="", help="every definition that calls a name")
+    ix.add_argument("--k", type=int, default=8)
+    ix.add_argument("--measure", action="store_true", help="time build, update and query on a copy")
+    ix.add_argument("--db", default=None, help="index file (default: ~/.cache/pca/index/<repo hash>.sqlite)")
+
+    pl = sub.add_parser("plan", help="the task graph for failing tests: nodes, evidence, order (runs nothing)")
+    pl.add_argument("selector", nargs="+")
+    pl.add_argument("--repo", default=".")
+    pl.add_argument("--max-nodes", type=int, default=6)
+    pl.add_argument("--traceback-file", default=None, help="a saved failure, instead of running the tests")
+
+    ex = sub.add_parser("explain", help="what a requirement touches: anchors, paths in, tests, open questions")
+    ex.add_argument("requirement")
+    ex.add_argument("--repo", default=".")
+    ex.add_argument("--model", default=default_model)
+    ex.add_argument("--offline", action="store_true", help="no model: the index search alone")
+    ex.add_argument("--k", type=int, default=5)
+
+    co = sub.add_parser("complete", help="fill in the middle at FILE:LINE:COL; quiet when unsure")
+    co.add_argument("file")
+    co.add_argument("line", type=int)
+    co.add_argument("col", type=int)
+    co.add_argument("--model", default=DEFAULT_FIM_MODEL)
+    co.add_argument("--max-tokens", type=int, default=64)
+    co.add_argument("--line", dest="line_mode", action="store_true", help="complete only to the end of the line")
+
+    ck = sub.add_parser("check", help="static checks: parse, compile, ruff's can-not-run rules")
+    ck.add_argument("files", nargs="+")
+    ck.add_argument("--repo", default=".")
+
+    rn = sub.add_parser("rename", help="rename a module-level function or class everywhere; prints the diff")
+    rn.add_argument("old")
+    rn.add_argument("new")
+    rn.add_argument("--repo", default=".")
+    rn.add_argument("--defined-in", default=None)
+
+    ca = sub.add_parser("call", help="run any command from one JSON object: {\"command\": ..., <its options>}")
+    ca.add_argument("request", help="JSON text, or - to read it from stdin")
+
+
+COMMANDS = ("index", "plan", "explain", "complete", "check", "rename")
+
+
+# -- index ---------------------------------------------------------------------------------------
+
+def _sym(s) -> dict:
+    return {"path": s.path, "kind": s.kind, "name": s.name, "start": s.start, "end": s.end, "doc": s.doc}
+
+
+def cmd_index(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.index.project import ProjectIndex, measure
+    repo = os.path.abspath(a.repo)
+    if not os.path.isdir(repo):
+        return {"error": f"not a directory: {repo}"}, 2
+    if a.measure:
+        return {"repo": repo, "measure": measure(repo)}, 0
+    pi = ProjectIndex.open(repo, a.db)
+    try:
+        st = pi.update()
+        out: dict = {"repo": repo, "update": vars(st), "stats": pi.stats()}
+        if a.search:
+            out["results"] = [{**_sym(c.symbol), "score": c.score} for c in pi.search(a.search, a.k)]
+        elif a.symbol:
+            out["results"] = [_sym(s) for s in pi.symbols(a.symbol)]
+        elif a.callers:
+            out["results"] = [_sym(s) for s in pi.callers(a.callers)]
+        return out, 0
+    finally:
+        pi.close()
+
+
+# -- plan ----------------------------------------------------------------------------------------
+
+def cmd_plan(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.agent.bridge import VerifierUnavailable
+    from pca.agent.loop import nodeid_from_junit
+    from pca.context.spans import index
+    from pca.plan.fixplan import plan_fix
+    repo = os.path.abspath(a.repo)
+    if bad := _no_repo(repo):
+        return bad
+    if a.traceback_file:
+        if not os.path.isfile(a.traceback_file):
+            return {"error": f"no such traceback file: {a.traceback_file}"}, 2
+        trace, nodeid, baseline = Path(a.traceback_file).read_text(), "", "from file"
+        if "::" in a.selector[0]:
+            nodeid = a.selector[0]
+    else:
+        try:
+            rep = deps.make_verifier(repo)(None, a.selector)
+        except VerifierUnavailable as e:
+            return {"error": f"cannot run the tests: {e}"}, 2
+        if rep.ok:
+            return {"status": "passing", "detail": "the tests already pass: nothing to plan"}, 0
+        if not rep.failures:
+            return {"status": rep.status, "error": f"no failures to plan from ({rep.status}): {rep.detail}"}, 2
+        nodeid = nodeid_from_junit(rep.failures[0].test, repo)
+        trace = "\n".join(f.text for f in rep.failures)
+        baseline = f"{rep.status}: {rep.failed + rep.errored} of {rep.total} failing"
+    plan = plan_fix(index(repo), selector=list(a.selector), nodeid=nodeid, traceback=trace, max_nodes=a.max_nodes)
+    return {"status": "planned", "baseline": baseline, "plan": plan.to_dict(), "batches": plan.batches(),
+            "text": plan.render(),
+            "note": "shown for approval; running a plan node by node with the model is not wired yet"}, 0
+
+
+# -- explain ---------------------------------------------------------------------------------------
+
+def _code_sha_of(repo: str):
+    def sha(path: str, symbol: str) -> str:
+        from pca.context.spans import Index, index_source
+        f = Path(repo, path)
+        if not f.is_file():
+            return ""
+        idx = Index(repo)
+        index_source(path, f.read_bytes(), idx)
+        spans = idx.by_path.get(path, [])
+        exact = [s for s in spans if s.name == symbol]
+        short = [s for s in spans if s.short == symbol]
+        # The exact name first: "parse" is the module-level def, not A.parse. A short name only
+        # counts when it is unambiguous -- hashing the wrong span would keep a stale entry alive.
+        hit = exact[0] if exact else (short[0] if len(short) == 1 else None)
+        return hashlib.sha256(hit.text.encode()).hexdigest()[:16] if hit else ""
+    return sha
+
+
+def cmd_explain(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.index.project import ProjectIndex
+    from pca.sandbox.verify import TEST_PATH
+    repo = os.path.abspath(a.repo)
+    if bad := _no_repo(repo):
+        return bad
+    pi = ProjectIndex.open(repo)
+    try:
+        pi.update()
+        out: dict = {"requirement": a.requirement, "frame": None, "picks": [], "questions": [], "warnings": [],
+                     "model_calls": 0, "data": "not built: data flow is not indexed yet (PLAN 4.1)"}
+        anchors = []
+        if not a.offline:
+            from pca.gateway import Gateway
+            from pca.intent import Glossary, resolve
+            from pca.model.client import OLLAMA_URL, ModelError
+            gl_dir = Path.home() / ".cache" / "pca" / "glossary"
+            gl_dir.mkdir(parents=True, exist_ok=True)
+            gl = Glossary(str(gl_dir / f"{hashlib.sha256(repo.encode()).hexdigest()[:16]}.sqlite"), _code_sha_of(repo))
+            gw = Gateway(deps.make_client(a.model, os.environ.get("PCA_OLLAMA_URL", OLLAMA_URL)))
+            try:
+                res = resolve(gw, pi, a.requirement, gl)
+            except ModelError as e:
+                return {"error": f"model unavailable: {e}; use --offline for the index search alone"}, 2
+            out.update(frame={"type": res.frame.type, "slots": res.frame.slots, "problems": res.frame.problems},
+                       picks=[{"slot": p.slot, "phrase": p.phrase, "symbol": _sym(p.choice) if p.choice else None,
+                               "new": p.is_new, "votes": p.votes, "confidence": p.confidence, "ask": p.ask}
+                              for p in res.picks],
+                       questions=res.questions, warnings=res.warnings, model_calls=res.calls)
+            anchors = [p.choice for p in res.picks if p.choice is not None]
+        found = [c.symbol for c in pi.search(a.requirement, a.k * 2)]
+        code = [s for s in found if not TEST_PATH.search(s.path)]
+        if not anchors:
+            anchors = code[: a.k]
+            if not anchors:
+                out["questions"].append("Nothing in the code matches the requirement's words: which file or function is it about?")
+        out["anchors"] = [_sym(s) for s in anchors]
+        out["paths_in"] = {s.name: [_sym(c) for c in pi.callers(s.short) if not TEST_PATH.search(c.path)]
+                           for s in anchors}
+        out["calls"] = {s.name: [_sym(c) for c in pi.callees(s.path, s.start)] for s in anchors}
+        out["tests"] = {s.name: [_sym(c) for c in pi.callers(s.short) if TEST_PATH.search(c.path)]
+                        for s in anchors}
+        keys = {(s.path, s.start) for s in anchors}
+        out["reuse"] = [_sym(s) for s in code if (s.path, s.start) not in keys][: a.k]
+        return out, 0
+    finally:
+        pi.close()
+
+
+# -- complete --------------------------------------------------------------------------------------
+
+def cmd_complete(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.complete import suggest_file
+    from pca.gateway import Gateway
+    from pca.model.client import OLLAMA_URL, ModelError
+    if not os.path.isfile(a.file):
+        return {"error": f"no such file: {a.file}"}, 2
+    gw = Gateway(deps.make_client(a.model, os.environ.get("PCA_OLLAMA_URL", OLLAMA_URL)))
+    try:
+        s = suggest_file(gw, a.file, a.line, a.col, max_tokens=a.max_tokens,
+                         stop=["\n"] if getattr(a, "line_mode", False) else None)
+    except ValueError as e:
+        return {"error": str(e)}, 2
+    except ModelError as e:
+        return {"error": f"model unavailable: {e}"}, 2
+    return {**vars(s), "cache_hits": gw.usage.cache_hits}, 0
+
+
+# -- check -----------------------------------------------------------------------------------------
+
+def cmd_check(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.check import run_static
+    files: dict[str, str] = {}
+    skipped = []
+    for f in a.files:
+        p = Path(a.repo, f)
+        if p.suffix != ".py":
+            skipped.append(f"{f}: not a Python file")
+        elif not p.is_file():
+            return {"error": f"no such file: {p}"}, 2
+        else:
+            files[f] = p.read_text(encoding="utf-8", errors="replace")
+    if not files:
+        return {"error": "nothing to check: no Python files were given", "notes": skipped}, 2
+    r = run_static(files)
+    return {"ok": r.ok, "issues": [vars(i) for i in r.issues], "notes": r.notes + skipped, "ms": r.ms,
+            "checked": sorted(files)}, (0 if r.ok else 1)
+
+
+# -- rename ----------------------------------------------------------------------------------------
+
+def _python_files(repo: str) -> dict[str, str]:
+    from pca.sandbox.verify import IGNORE
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(repo):
+        ignored = IGNORE(dirpath, dirnames + filenames)
+        dirnames[:] = sorted(d for d in dirnames if d not in ignored)
+        for fn in sorted(filenames):
+            if fn.endswith(".py") and fn not in ignored:
+                full = os.path.join(dirpath, fn)
+                if not os.path.islink(full):
+                    out[os.path.relpath(full, repo).replace(os.sep, "/")] = Path(full).read_text(
+                        encoding="utf-8", errors="replace")
+    return out
+
+
+def _no_repo(repo: str) -> tuple[dict, int] | None:
+    return None if os.path.isdir(repo) else ({"error": f"not a directory: {repo}"}, 2)
+
+
+def cmd_rename(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.pure import rename_symbol
+    repo = os.path.abspath(a.repo)
+    if bad := _no_repo(repo):
+        return bad
+    files = _python_files(repo)
+    r = rename_symbol(files, a.old, a.new, defined_in=a.defined_in)
+    diff = "".join("".join(difflib.unified_diff(files[p].splitlines(keepends=True), t.splitlines(keepends=True),
+                                                f"a/{p}", f"b/{p}")) for p, t in sorted(r.files.items()))
+    return {"ok": r.ok, "refused": r.refused, "sites": r.sites, "files": sorted(r.files), "diff": diff,
+            "tokens": 0, "note": "nothing was written; apply the diff with `git apply`"}, (0 if r.ok else 1)
+
+
+# -- JSON in ---------------------------------------------------------------------------------------
+
+def _coerce(act: argparse.Action, v):
+    """A JSON value checked and converted the way argparse treats the same flag's text."""
+    many = act.nargs in ("+", "*") or isinstance(act, argparse._AppendAction)
+    if many:
+        if not isinstance(v, list):
+            raise ValueError(f"{act.dest} takes a list, not {type(v).__name__}")
+        if act.nargs == "+" and not v:
+            raise ValueError(f"{act.dest} needs at least one value")
+        return [_one(act, x) for x in v]
+    if isinstance(act, (argparse._StoreTrueAction, argparse._StoreFalseAction)):
+        if not isinstance(v, bool):
+            raise ValueError(f"{act.dest} is true or false, not {v!r}")
+        return v
+    if isinstance(v, (list, dict)):
+        raise ValueError(f"{act.dest} takes one value, not a {type(v).__name__}")
+    return _one(act, v)
+
+
+def _one(act: argparse.Action, x):
+    if x is not None:
+        if isinstance(x, bool):  # bool is an int to Python; true for --k is a mistake, not 1
+            raise ValueError(f"{act.dest}: expected {getattr(act.type, '__name__', 'text')}, got {x!r}")
+        try:
+            x = act.type(x) if act.type is not None else str(x)
+        except (TypeError, ValueError) as err:
+            raise ValueError(f"{act.dest}: {err}") from None
+    if act.choices is not None and x not in act.choices:
+        raise ValueError(f"{act.dest} must be one of {sorted(act.choices)}, not {x!r}")
+    return x
+
+
+def _fill(p: argparse.ArgumentParser, request: dict, values: dict, required: list[str], path: str,
+          actions: dict | None = None) -> None:
+    for act in p._actions:
+        if isinstance(act, argparse._HelpAction):
+            continue
+        if isinstance(act, argparse._SubParsersAction):  # a command, or a nested one (`eval recall`)
+            name = request.get(act.dest)
+            choices = sorted(c for c in act.choices if c != "call")
+            if name not in choices:
+                raise ValueError(f"{path}{act.dest} must be one of {choices}, not {name!r}")
+            values[act.dest] = name
+            _fill(act.choices[name], request, values, required, f"{path}{name} ", actions)
+            continue
+        if actions is not None:
+            actions[act.dest] = act
+        values.setdefault(act.dest, act.default)
+        if act.required or (not act.option_strings and act.nargs not in ("?", "*")):
+            required.append(act.dest)
+
+
+def namespace_from_json(p: argparse.ArgumentParser, request: dict) -> argparse.Namespace:
+    """The Namespace argparse would build for `request` = {"command": name, option: value, ...}: each
+    (sub)command's own defaults, overridden by the request. Unknown options and missing required ones
+    are errors, never silently ignored -- a typo must not run the command with a default instead."""
+    values: dict = {}
+    required: list[str] = []
+    actions: dict[str, argparse.Action] = {}
+    _fill(p, request, values, required, "", actions)
+    unknown = sorted(set(request) - set(values))
+    if unknown:
+        raise ValueError(f"unknown option(s) for {request['command']}: {unknown}; "
+                         f"known: {sorted(set(values) - {'command', 'json'})}")
+    values.update({k: _coerce(actions[k], v) if k in actions else v for k, v in request.items()})
+    missing = [d for d in required if values.get(d) in (None, [], "")]
+    if missing:
+        raise ValueError(f"{request['command']} needs {missing}")
+    values["json"] = True
+    return argparse.Namespace(**values)
+
+
+def load_request(text: str, stdin) -> dict:
+    raw = stdin.read() if text == "-" else text
+    req = json.loads(raw)
+    if not isinstance(req, dict):
+        raise ValueError("a request is one JSON object")
+    return req

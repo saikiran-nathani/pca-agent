@@ -6,6 +6,8 @@
     pca recover RUN
     pca status [RUN]
     pca env [--repo DIR] [--check]     build the project's dependency image (the only network step)
+    pca index | plan | explain | complete | check | rename ...   phase 4's engine (pca.engine_cli)
+    pca call REQUEST_JSON              any command as one JSON object in, one JSON object out
 
 **Every command builds one result dict.** `--json` prints it as a single JSON object on stdout;
 without it, the same dict is rendered for a person. There is no second code path for humans, so
@@ -44,6 +46,9 @@ from pca.agent.loop import TERMINAL, fix
 from pca.model.client import OLLAMA_URL, ModelError, OllamaClient
 
 DEFAULT_MODEL = os.environ.get("PCA_MODEL", "qwen2.5-coder:32b")  # DECISIONS L1, 2026-11-27
+# Retries must diverge: with 0 then 0.4, 3 of 8 gate runs ended re-proposing a failed patch
+# (results/10). Seeded per attempt, so a rerun of the same run is still reproducible.
+TEMPERATURES = (0.0, 0.4, 0.7, 0.9)
 RUNS_ROOT = Path(os.environ.get("PCA_RUNS", Path.home() / ".local" / "state" / "pca" / "runs"))
 
 EXIT_DONE, EXIT_NOT_DONE, EXIT_ERROR = 0, 1, 2
@@ -60,6 +65,21 @@ class Deps:
     make_verifier: Callable[[str], object] = _default_verifier
     clock: Callable[[], float] = time.monotonic
     now: Callable[[], str] = field(default=lambda: time.strftime("%Y%m%d-%H%M%S"))
+
+
+def model_propose(client, answer_tokens: int, tokens: dict):
+    """The loop's `propose` for a real model: rising temperature, seeded, token-counted. Shared by
+    `pca fix` and `pca eval run`, so the measured loop and the shipped loop are the same loop."""
+    def propose(prompt: str, n: int):
+        c = client.chat([{"role": "user", "content": prompt}], max_tokens=answer_tokens,
+                        temperature=TEMPERATURES[min(n, len(TEMPERATURES)) - 1], seed=n)
+        tokens["prompt"] += c.prompt_tokens
+        tokens["completion"] += c.completion_tokens
+        tokens["calls"] += 1
+        tokens["prompt_ms"] = tokens.get("prompt_ms", 0) + getattr(c, "prompt_ms", 0)
+        tokens["gen_ms"] = tokens.get("gen_ms", 0) + getattr(c, "gen_ms", 0)
+        return c  # the loop reads .text and .stop, so a truncated answer is reported as one
+    return propose
 
 
 def _is_local(url: str) -> bool:
@@ -89,7 +109,13 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     if a.resume:
         run_dir = os.path.abspath(a.resume)
     else:
-        run_dir = str(RUNS_ROOT / f"{os.path.basename(repo)}-{deps.now()}")
+        # Two runs started in the same second must not share a folder: the second would overwrite
+        # the first's state.json and attempts.
+        base = RUNS_ROOT / f"{os.path.basename(repo)}-{deps.now()}"
+        run_path, k = base, 2
+        while run_path.exists():
+            run_path, k = Path(f"{base}-{k}"), k + 1
+        run_dir = str(run_path)
 
     tokens = {"prompt": 0, "completion": 0, "calls": 0}
     try:
@@ -98,19 +124,22 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     except (VerifierUnavailable, ModelError) as e:
         return {"error": str(e), "run_dir": run_dir}, EXIT_ERROR
 
-    def propose(prompt: str, n: int) -> str:
-        # Temperature 0 first; a little variety after a failure, seeded so a rerun is the same.
-        c = client.chat([{"role": "user", "content": prompt}], max_tokens=512,
-                        temperature=0.0 if n == 1 else 0.4, seed=n)
-        tokens["prompt"] += c.prompt_tokens
-        tokens["completion"] += c.completion_tokens
-        tokens["calls"] += 1
-        return c.text
+    propose = model_propose(client, a.answer_tokens, tokens)
 
     t0 = deps.clock()
     try:
-        r = fix(repo, a.selector, propose, verifier, run_dir, max_attempts=a.max_attempts,
-                budget=a.budget, resume=bool(a.resume), log=log)
+        from pca.agent.env import suite_args
+        suite = None if a.no_suite_check else suite_args(repo)
+        from pca.agent.features import enabled
+        if enabled("multi-node"):
+            # PLAN 4.6: one node per likely edit site, each through a short focused loop, then a check.
+            # Writes the same final.diff/final.json/state.json, so `pca promote` works unchanged; a second
+            # call with --resume replays the plan journal instead of starting over.
+            from pca.plan.loopstep import fix_with_plan
+            r = fix_with_plan(repo, a.selector, propose, verifier, run_dir, budget=a.budget, suite=suite, log=log)
+        else:
+            r = fix(repo, a.selector, propose, verifier, run_dir, max_attempts=a.max_attempts,
+                    budget=a.budget, suite=suite, resume=bool(a.resume), log=log)
     except (VerifierUnavailable, ModelError) as e:
         # The run folder holds every completed step; `--resume RUN` continues from it.
         return {"error": f"{type(e).__name__}: {e}", "run_dir": run_dir,
@@ -127,6 +156,9 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
         "seconds": round(deps.clock() - t0, 1),
         "tokens": tokens,
         "tokens_sent_off_machine": sent,
+        "best": r.best,  # the best partial patch when the run did not fix it: {"attempt", "passed", "total"}
+        "suite_check": not a.no_suite_check,
+        "features": __import__("pca.agent.features", fromlist=["active"]).active(),
     }
     if r.ok:
         out["next"] = f"pca promote {run_dir}"
@@ -212,6 +244,18 @@ def cmd_status(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
 # ------------------------------------------------------------------------------- rendering
 
 
+def _eval(a: argparse.Namespace, log) -> tuple[dict, int]:
+    from pca.eval import commands as eval_commands
+    result, code = eval_commands.handle(a, log)
+    return {"eval_command": a.eval_command, **result}, code
+
+
+def _engine_handlers() -> dict:
+    from pca import engine_cli as E
+    return {"index": E.cmd_index, "plan": E.cmd_plan, "explain": E.cmd_explain, "complete": E.cmd_complete,
+            "check": E.cmd_check, "rename": E.cmd_rename}
+
+
 def render(command: str, d: dict) -> str:
     """The person-facing view of exactly the dict --json prints."""
     if "error" in d:
@@ -227,8 +271,24 @@ def render(command: str, d: dict) -> str:
         if d.get("next"):
             lines += [f"  review    {d['run_dir']}/final.diff", f"  apply     {d['next']}"]
         else:
+            if d.get("best"):
+                b = d["best"]
+                lines.append(f"  best      attempt {b['attempt']}: {b['passed']} of {b['total']} passing · {d['run_dir']}/best.diff")
             lines.append(f"  run       {d['run_dir']}")
         return "\n".join(lines)
+    if command == "eval":
+        from pca.eval import commands as eval_commands
+        return eval_commands.render(d)
+    if command == "plan" and "text" in d:
+        return f"{d['text']}\n  baseline  {d['baseline']}\n  note      {d['note']}"
+    if command == "rename":
+        return d["diff"].rstrip("\n") if d["ok"] else f"  refused   {d['refused']}"
+    if command == "complete":
+        return d["text"] if d["text"] else f"  quiet     {d['quiet']}"
+    if command == "check":
+        rows = [f"  {i['path']}:{i['line']}: {i['code']} {i['message']}" for i in d["issues"]]
+        return "\n".join([f"  {'ok' if d['ok'] else 'issues':9} {len(d['checked'])} file(s) · {d['ms']} ms", *rows,
+                          *[f"  note      {n}" for n in d["notes"]]])
     if command == "env":
         lines = [f"  {'built' if d['built'] else 'not built':9} {d['image']}",
                  f"  from      {', '.join(d['sources']) or '-'} · {len(d['requirements'])} requirement(s)"]
@@ -267,8 +327,18 @@ def parser() -> argparse.ArgumentParser:
     f.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model (default: {DEFAULT_MODEL})")
     f.add_argument("--url", default=OLLAMA_URL, help="model server URL")
     f.add_argument("--max-attempts", type=int, default=4)
-    f.add_argument("--budget", type=int, default=1024, help="context budget in tokens")
+    # 1,024 came from the 1.5B-on-4GB plan. Under DECISIONS S9 the package follows the model; on
+    # humanize #354 1,016 of 1,024 were used and the file's imports were dropped (results/10).
+    # 2,048 estimated tokens is ~1,450 real ones, well inside the client's 8,192-token window.
+    f.add_argument("--budget", type=int, default=2048, help="context budget in tokens")
+    # A span rewrite costs output tokens in proportion to the span: humanize's intcomma, with its
+    # docstring, is ~650 tokens. 2048 + a ~1.3k prompt fits the client's 4096-token window.
+    f.add_argument("--answer-tokens", type=int, default=2048, help="output limit per model answer")
     f.add_argument("--resume", metavar="RUN", help="continue an interrupted run folder")
+    f.add_argument("--feature", action="append", default=[], metavar="NAME",
+                   help="turn on an opt-in behaviour (see pca.agent.features); repeatable")
+    f.add_argument("--no-suite-check", action="store_true",
+                   help="skip the whole-suite regression check (a fix is then only proven on the selected tests)")
 
     pr = sub.add_parser("promote", help="write a fixed run's diff into the repository, then re-verify")
     pr.add_argument("run")
@@ -280,12 +350,19 @@ def parser() -> argparse.ArgumentParser:
     en.add_argument("--repo", default=".")
     en.add_argument("--check", action="store_true", help="only report whether it is built")
 
+    from pca.eval import commands as eval_commands
+    eval_commands.add_parser(sub)
+
+    from pca import engine_cli
+    engine_cli.add_parsers(sub, DEFAULT_MODEL)
+
     st = sub.add_parser("status", help="one run, or the most recent runs")
     st.add_argument("run", nargs="?")
     st.add_argument("--limit", type=int, default=10)
 
-    for sp in sub.choices.values():
-        sp.add_argument("--json", action="store_true", help="print one JSON object instead of text")
+    for name, sp in sub.choices.items():
+        if name != "eval":  # its own subcommands carry --json
+            sp.add_argument("--json", action="store_true", help="print one JSON object instead of text")
     return p
 
 
@@ -297,6 +374,22 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None,
         a = parser().parse_args(argv)
     except SystemExit as e:  # argparse already printed why
         return EXIT_ERROR if e.code else EXIT_DONE
+    if a.command == "call":
+        # JSON in: the request becomes the Namespace argparse would have built, then runs through the
+        # same handlers -- one code path, so `pca call` and the flags cannot disagree (DECISIONS S11).
+        from pca import engine_cli
+        try:
+            a = engine_cli.namespace_from_json(parser(), engine_cli.load_request(a.request, sys.stdin))
+        except ValueError as e:  # bad JSON included: JSONDecodeError is a ValueError
+            print(json.dumps({"command": "call", "error": str(e)}), file=out)
+            return EXIT_ERROR
+    if getattr(a, "feature", None):
+        from pca.agent import features
+        try:
+            features.turn_on(a.feature)
+        except ValueError as e:
+            print(json.dumps({"command": a.command, "error": str(e)}) if a.json else f"  error     {e}", file=out)
+            return EXIT_ERROR
 
     def log(msg: str) -> None:
         # The loop logs its terminal status too; the summary below already says it, and it is the
@@ -308,6 +401,8 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None,
         "fix": cmd_fix, "promote": cmd_promote, "status": cmd_status, "env": cmd_env,
         "revert": lambda a, _deps, _log: _undo(promotion.revert, a),
         "recover": lambda a, _deps, _log: _undo(promotion.recover, a),
+        "eval": lambda a, _deps, log: _eval(a, log),
+        **_engine_handlers(),
     }
     result, code = handlers[a.command](a, deps, log)
     result = {"command": a.command, **result}

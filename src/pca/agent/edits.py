@@ -31,30 +31,66 @@ from dataclasses import dataclass, field
 import tree_sitter_python as tsp
 from tree_sitter import Language, Parser
 
-from pca.context.spans import Chosen
+from pca.context.spans import ELIDED, Chosen
 from pca.sandbox.verify import TEST_PATH
 
 _PY = Language(tsp.language())
 
-# "EDIT 3", "EDIT [03]", "### EDIT 3", then a fenced block, language tag optional.
-_EDIT = re.compile(r"EDIT\s*\[?0*(\d+)\]?[^\n]*\n+\s*```[\w+-]*[ \t]*\n(.*?)\n?```", re.S)
+# "EDIT 3", "EDIT [03]", "### EDIT 3" -- or "CREATE path/to/new.py" -- on a line of its own; the
+# fenced block follows. One scanner for both, so a block always ends at the next header of either kind.
+_HEAD = re.compile(r"^[#*\s]*(?:EDIT\s*\[?0*(\d+)\]?|CREATE\s+([^\s`*]+))[^\n]*$", re.M)
+_OPEN = re.compile(r"^[ \t]*(`{3,})[\w+-]*[ \t]*\n", re.M)
+
+
+def _blocks(answer: str) -> list[tuple[str, str, str]]:
+    """[(kind, target, code)] for every header followed by a fenced block; kind is EDIT or CREATE."""
+    heads = list(_HEAD.finditer(answer))
+    out = []
+    for i, h in enumerate(heads):
+        seg = answer[h.end(): heads[i + 1].start() if i + 1 < len(heads) else len(answer)]
+        m = _OPEN.search(seg)
+        if not m:
+            continue
+        body = seg[m.end():]
+        n = len(m.group(1))
+        close = re.search(rf"^ {{0,3}}`{{{n},}}[ \t]*$", body, re.M)
+        if close:
+            kind, target = ("EDIT", h.group(1)) if h.group(1) else ("CREATE", h.group(2))
+            out.append((kind, target, body[: close.start()].rstrip("\n")))
+    return out
+
+
+def parse_creates(answer: str) -> list[tuple[str, str]]:
+    """Every (repo-relative path, file content) a CREATE block asks for."""
+    return [(target, code) for kind, target, code in _blocks(answer) if kind == "CREATE"]
 
 
 def parse_edits(answer: str) -> list[tuple[int, str]]:
-    """Every (span id, new code) pair in the answer, in order. Nothing found → []."""
-    return [(int(m.group(1)), m.group(2)) for m in _EDIT.finditer(answer)]
+    """Every (span id, new code) pair in the answer, in order. Nothing found → [].
+
+    **The closing fence follows CommonMark:** a line of only backticks, at least as long as the
+    opening fence, indented at most 3 spaces. A fence *inside* the code -- a docstring's
+    ```` ```pycon ```` example, indented with the function body -- does not end the block. The
+    first version ended at the first ``` anywhere, which cut humanize's `intcomma` off inside its
+    docstring and refused a correct answer four times as a syntax error (M0 gate, 2026-11-28).
+    """
+    return [(int(target), code) for kind, target, code in _blocks(answer) if kind == "EDIT"]
 
 
 @dataclass
 class PatchResult:
     ok: bool
-    patch: str = ""
+    patch: str = ""   # unified diff against the ORIGINAL repository, all changes so far included
     detail: str = ""  # why it was refused; fed back to the model verbatim
     files: list[str] = field(default_factory=list)
     spans: list[int] = field(default_factory=list)
-    # sha256 of each touched file as it was read. Promotion (2.4) refuses unless the repository
-    # still holds exactly these bytes, so what lands is what verify() measured.
-    preimages: dict[str, str] = field(default_factory=dict)
+    # sha256 of each touched file in the ORIGINAL repository. Promotion (2.4) refuses unless the
+    # repository still holds exactly these bytes, so what lands is what verify() measured.
+    preimages: dict[str, str | None] = field(default_factory=dict)  # None: the file does not exist yet
+    # The full new text of every file that differs from the original: the next overlay, if this
+    # attempt becomes the best so far.
+    after: dict[str, str] = field(default_factory=dict)
+    retargeted: list[str] = field(default_factory=list)  # "EDIT 3 → 2 (total)", said in the transcript
 
 
 def _indent(line: str) -> str:
@@ -79,12 +115,56 @@ def _reindent(new: str, original: str) -> str:
     return "\n".join(out)
 
 
-def _diff(path: str, before: str, after: str) -> str:
+def _diff(path: str, before: str | None, after: str) -> str:
+    """Unified diff; `before=None` is a new file, written with the /dev/null header git apply expects."""
     out = []
-    for line in difflib.unified_diff(before.splitlines(keepends=True), after.splitlines(keepends=True),
-                                     f"a/{path}", f"b/{path}"):
+    for line in difflib.unified_diff((before or "").splitlines(keepends=True), after.splitlines(keepends=True),
+                                     "/dev/null" if before is None else f"a/{path}", f"b/{path}"):
         out.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
     return "".join(out)
+
+
+def _restore_docstring(code: str, original: str) -> str | None:
+    """Put the original docstring back into a rewrite that dropped the folded marker (the default
+    since 2026-11-29, results/13): replace the function's first-statement string if it has one, else
+    insert the original before the first statement. None if the code is not one function definition."""
+    tree = Parser(_PY).parse(code.encode())
+    fn = next((n for n in tree.root_node.named_children if n.type in ("function_definition", "decorated_definition")), None)
+    if fn is not None and fn.type == "decorated_definition":
+        fn = fn.child_by_field_name("definition")
+    body = fn.child_by_field_name("body") if fn is not None else None
+    stmts = [c for c in body.named_children if c.type != "comment"] if body is not None else []
+    if not stmts:
+        return None
+    raw = code.encode()
+    first = stmts[0]
+    if first.type == "expression_statement" and first.named_children and first.named_children[0].type == "string":
+        lit = first.named_children[0]
+        return (raw[: lit.start_byte] + original.encode() + raw[lit.end_byte:]).decode()
+    line_start = raw.rfind(b"\n", 0, first.start_byte) + 1
+    indent = raw[line_start: first.start_byte].decode()
+    return (raw[:line_start] + f"{indent}{original}\n".encode() + raw[line_start:]).decode()
+
+
+def _defines(code: str, name: str) -> bool:
+    """Does `code` still define `name` (a function, method or class)?"""
+    return bool(re.search(rf"^\s*(?:async\s+def|def|class)\s+{re.escape(name)}\b", code, re.M))
+
+
+def _compile_error(src: str, path: str) -> str:
+    """What CPython's compiler rejects that a grammar does not: `return` outside a function, `await`
+    outside async, bad assignment targets. Compiling executes nothing. The tree-sitter check alone
+    passed a `return` at module level on humanize 0f5d294, and it cost a container run (results/12)."""
+    import warnings
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # SyntaxWarnings (e.g. odd escapes) are not refusals
+            compile(src, path, "exec", dont_inherit=True)
+    except SyntaxError as e:
+        return f"line {e.lineno}: {e.msg}"
+    except ValueError as e:  # e.g. a null byte
+        return str(e)
+    return ""
 
 
 def _syntax_error(src: str) -> str:
@@ -100,32 +180,108 @@ def _syntax_error(src: str) -> str:
     return "somewhere"
 
 
-def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]]) -> PatchResult:
-    """Turn span edits into one unified diff against `repo`, or say exactly why not."""
-    if not edits:
+_DEF = re.compile(r"^\s*(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
+
+
+def _defined_name(code: str) -> str:
+    """The name of the first def or class in `code`, skipping decorators and blank lines."""
+    for line in code.splitlines():
+        if not line.strip() or line.lstrip().startswith("@"):
+            continue
+        m = _DEF.match(line)
+        return m.group(1) if m else ""
+    return ""
+
+
+def _editable(c: Chosen) -> bool:
+    return not c.truncated and not TEST_PATH.search(c.span.path)
+
+
+def _retarget(n: int, code: str, chosen: list[Chosen]) -> int:
+    """Move an edit to the span whose name its code defines, when the label clearly disagrees.
+
+    Small models get the number wrong and the code right: results/06 has the 1.5B model rewriting
+    `def total(` under the label of span 3 (a test file's imports). Only when the code's def/class
+    name matches exactly one editable span, and the labelled span is not that name, is the edit
+    moved -- and the move is reported, never silent. The tests still decide whether it was right.
+    """
+    name = _defined_name(code)
+    if not name:
+        return n
+    labelled = chosen[n - 1] if 1 <= n <= len(chosen) else None
+    if labelled is not None and labelled.span.short == name:
+        return n
+    matches = [i for i, c in enumerate(chosen, 1)
+               if c.span.kind in ("function", "method", "class") and c.span.short == name and _editable(c)]
+    return matches[0] if len(matches) == 1 else n
+
+
+def _read(path: str) -> str:
+    # newline="" keeps \r\n as it is. Text mode would turn it into \n, so a CRLF file never matched
+    # the index (which reads bytes) and every edit to it was refused as stale.
+    with open(path, encoding="utf-8", newline="") as fh:
+        return fh.read()
+
+
+def _new_file_problem(repo: str, path: str, overlay: dict[str, str]) -> str:
+    norm = os.path.normpath(path).replace(os.sep, "/")
+    if os.path.isabs(path) or norm.startswith("..") or norm != path.strip("/"):
+        return "must be a plain path inside the repository"
+    if not norm.endswith(".py"):
+        return "must be a Python file"
+    if TEST_PATH.search(norm):
+        return "is a test file; tests are the oracle"
+    full = os.path.realpath(os.path.join(repo, norm))
+    if not full.startswith(os.path.realpath(repo) + os.sep):
+        return "resolves outside the repository"
+    if os.path.lexists(os.path.join(repo, norm)) and norm not in overlay:
+        return "already exists; edit its spans instead"
+    return ""
+
+
+def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
+                overlay: dict[str, str] | None = None, creates: list[tuple[str, str]] = ()) -> PatchResult:
+    """Turn span edits into one unified diff against `repo`, or say exactly why not.
+
+    `overlay` is the loop's best patch so far (full file texts). Edits apply on top of it, and the
+    diff returned is cumulative -- overlay plus this attempt -- against the original repository,
+    with the original files' hashes as pre-images.
+    """
+    overlay = overlay or {}
+    if not edits and not creates:
         return PatchResult(False, detail="no EDIT blocks found. Answer with EDIT <n> and a ```python block.")
 
     by_file: dict[str, list[tuple[Chosen, str, int]]] = {}
+    moved: list[str] = []
+    seen: dict[int, str] = {}
     for n, code in edits:
+        t = _retarget(n, code, chosen)
+        if t != n:
+            moved.append(f"EDIT {n} → {t} ({chosen[t - 1].span.name})")
+            n = t
         if not 1 <= n <= len(chosen):
             return PatchResult(False, detail=f"EDIT {n}: there is no span [{n:02d}] (spans are 1-{len(chosen)}).")
         c = chosen[n - 1]
-        if c.truncated:
-            return PatchResult(False, detail=f"EDIT {n}: span [{n:02d}] is shown partially (windowed) and cannot be rewritten.")
         if TEST_PATH.search(c.span.path):
             # verify() would restore it anyway; refusing here saves a container run and tells
-            # the model why, instead of letting it watch its edit silently vanish.
+            # the model why, instead of letting it watch its edit silently vanish. Checked before
+            # "windowed": a large failing test is shown windowed, and qwen3 was told three times its
+            # edit was "partial" when the real reason was that tests are the oracle (results/12).
             return PatchResult(False, detail=f"EDIT {n}: span [{n:02d}] is in a test file. Tests are the oracle; fix the code under test.")
+        if c.truncated:
+            return PatchResult(False, detail=f"EDIT {n}: span [{n:02d}] is shown partially (windowed) and cannot be rewritten.")
+        if n in seen:
+            if seen[n].strip() == code.strip():
+                continue  # the same edit sent twice is unambiguous: apply it once (3 refusals in 66 attempts, results/13)
+            return PatchResult(False, detail=f"EDIT {n} appears twice with different code. Send one EDIT per span.")
+        seen[n] = code
         by_file.setdefault(c.span.path, []).append((c, code, n))
 
-    diffs, files, ids = [], [], []
-    pre: dict[str, str] = {}
+    ids: list[int] = []
+    new_texts: dict[str, str] = {}
+    changed = False
     for path, items in sorted(by_file.items()):
-        full = os.path.join(repo, path)
-        with open(full, encoding="utf-8") as fh:
-            before = fh.read()
-        with open(full, "rb") as fh:
-            pre[path] = hashlib.sha256(fh.read()).hexdigest()
+        before = overlay[path] if path in overlay else _read(os.path.join(repo, path))
         lines = before.splitlines(keepends=True)
         items.sort(key=lambda t: t[0].start)
         for (a, _, na), (b, _, nb) in itertools.pairwise(items):
@@ -136,18 +292,61 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]]) -
             current = "".join(lines[c.start - 1:c.end])
             if current.rstrip() != c.span.text.rstrip():
                 return PatchResult(False, detail=f"EDIT {n}: {path} changed since it was read; refusing a stale edit.")
-            new = _reindent(code, c.span.text).rstrip("\n") + "\n"
+            new = _reindent(code, c.text if c.elided else c.span.text).rstrip("\n") + "\n"
+            if c.elided:
+                # The model saw the docstring folded to ELIDED. Put the original back; a rewrite
+                # that dropped the marker would delete the docstring, so it is refused instead.
+                a, b = c.span.doc
+                if ELIDED in new:
+                    new = new.replace(ELIDED, c.span.text[a:b], 1)
+                elif not _defines(new, c.span.short):
+                    pass  # the function itself is deleted or replaced: its docstring goes with it
+                elif restored := _restore_docstring(new, c.span.text[a:b]):
+                    new = restored  # the marker was dropped: the original docstring goes back (results/13)
+                else:
+                    return PatchResult(False, detail=f"EDIT {n}: span [{n:02d}] showed its docstring as {ELIDED}. "
+                                                     "Keep that line exactly as it is; PCA restores the docstring.")
             lines[c.start - 1:c.end] = new.splitlines(keepends=True)
             ids.append(n)
         after = "".join(lines)
-        where = _syntax_error(after)
+        where = _syntax_error(after) or _compile_error(after, path)
         if where:
             return PatchResult(False, detail=f"the edited {path} does not parse ({where}). Rewrite the whole span, keeping valid Python.")
-        if after != before:
-            diffs.append(_diff(path, before, after))
-            files.append(path)
+        changed = changed or after != before
+        new_texts[path] = after
 
+    for path, code in creates:
+        path = path.strip()
+        problem = _new_file_problem(repo, path, overlay)
+        if problem:
+            return PatchResult(False, detail=f"CREATE {path}: {problem}.")
+        text = code.rstrip("\n") + "\n"
+        where = _syntax_error(text) or _compile_error(text, path)
+        if where:
+            return PatchResult(False, detail=f"CREATE {path}: the new file does not parse ({where}).")
+        changed = changed or overlay.get(path) != text
+        new_texts[path] = text
+
+    if not changed:
+        return PatchResult(False, detail="the edits change nothing: the new code is identical to the code shown.")
+
+    # Cumulative: everything the overlay already changed, plus this attempt, against the original.
+    final = {**overlay, **new_texts}
+    diffs, files, after_map, pre = [], [], {}, {}
+    for path in sorted(final):
+        full = os.path.join(repo, path)
+        original = _read(full) if os.path.exists(full) else None  # None: a file this patch creates
+        if final[path] == original:
+            continue
+        diffs.append(_diff(path, original, final[path]))
+        files.append(path)
+        after_map[path] = final[path]
+        if original is None:
+            pre[path] = None  # promotion checks it is still absent, and revert deletes it
+        else:
+            with open(full, "rb") as fh:
+                pre[path] = hashlib.sha256(fh.read()).hexdigest()
     if not diffs:
-        return PatchResult(False, detail="the edits change nothing: the new code is identical to the old.")
+        return PatchResult(False, detail="the edits undo every change so far: the code would be back to the original.")
     return PatchResult(True, patch="".join(diffs), files=files, spans=sorted(ids),
-                       preimages={f: pre[f] for f in files})
+                       preimages=pre, after=after_map, retargeted=moved)

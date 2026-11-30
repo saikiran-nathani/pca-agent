@@ -1,0 +1,133 @@
+{
+  "id": "cachetools-2609f06",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "2609f068f909197d46c1ad84083fb3b1226db3de",
+  "parent": "b34643f37174751df37016899f4e7f5f6b189012",
+  "title": "Fix #417: Re-enable pickling of objects with cached methods.",
+  "src_patch": "diff --git a/src/cachetools/_cachedmethod.py b/src/cachetools/_cachedmethod.py\nindex 665cf41..f62b6fe 100644\n--- a/src/cachetools/_cachedmethod.py\n+++ b/src/cachetools/_cachedmethod.py\n@@ -17,16 +17,24 @@ def _none(_):\n class _WrapperBase:\n     \"\"\"Wrapper base class providing default implementations for properties.\"\"\"\n \n-    def __init__(self, obj, method, cache, key, lock=None, cond=None):\n+    def __init__(self, obj, descriptor, method, cache, key, lock=None, cond=None):\n         if isinstance(obj, type):\n             _warn_classmethod(stacklevel=5)\n         functools.update_wrapper(self, method)\n         self._obj = obj  # protected\n+        self.__descriptor = descriptor\n         self.__cache = cache\n         self.__key = functools.partial(key, obj)\n         self.__lock = lock if lock is not None else _none\n         self.__cond = cond if cond is not None else _none\n \n+    def __reduce__(self):\n+        # rebuild via the descriptor instead of pickling unpicklable\n+        # internals, e.g. __wrapped__, lock/cond closures; note that\n+        # this will also reset hits and misses counts for *Info*\n+        # wrappers\n+        return (self.__descriptor.__get__, (self._obj,))\n+\n     def __call__(self, *args, **kwargs):\n         raise NotImplementedError()  # pragma: no cover\n \n@@ -59,8 +67,8 @@ class _WrapperBase:\n def _condition_info(method, cache, key, lock, cond, info):\n     class Descriptor(_MethodDescriptor):\n         class Wrapper(_WrapperBase):\n-            def __init__(self, obj):\n-                super().__init__(obj, method, cache, key, lock, cond)\n+            def __init__(self, obj, descriptor):\n+                super().__init__(obj, descriptor, method, cache, key, lock, cond)\n                 self.__hits = self.__misses = 0\n                 self.__pending = set()\n \n@@ -107,8 +115,8 @@ def _condition_info(method, cache, key, lock, cond, info):\n def _locked_info(method, cache, key, lock, info):\n     class Descriptor(_MethodDescriptor):\n         class Wrapper(_WrapperBase):\n-            def __init__(self, obj):\n-                super().__init__(obj, method, cache, key, lock)\n+            def __init__(self, obj, descriptor):\n+                super().__init__(obj, descriptor, method, cache, key, lock)\n                 self.__hits = self.__misses = 0\n \n             def __call__(self, *args, **kwargs):\n@@ -147,8 +155,8 @@ def _locked_info(method, cache, key, lock, info):\n def _unlocked_info(method, cache, key, info):\n     class Descriptor(_MethodDescriptor):\n         class Wrapper(_WrapperBase):\n-            def __init__(self, obj):\n-                super().__init__(obj, method, cache, key)\n+            def __init__(self, obj, descriptor):\n+                super().__init__(obj, descriptor, method, cache, key)\n                 self.__hits = self.__misses = 0\n \n             def __call__(self, *args, **kwargs):\n@@ -214,8 +222,8 @@ def _condition(method, cache, key, lock, cond):\n \n     class Descriptor(_ClassMethodDescriptor):\n         class Wrapper(_WrapperBase):\n-            def __init__(self, obj):\n-                super().__init__(obj, method, cache, key, lock, cond)\n+            def __init__(self, obj, descriptor):\n+                super().__init__(obj, descriptor, method, cache, key, lock, cond)\n                 self.__pending = set()\n \n             def __call__(self, *args, **kwargs):\n@@ -254,8 +262,8 @@ def _locked(method, cache, key, lock):\n \n     class Descriptor(_ClassMethodDescriptor):\n         class Wrapper(_WrapperBase):\n-            def __init__(self, obj):\n-                super().__init__(obj, method, cache, key, lock)\n+            def __init__(self, obj, descriptor):\n+                super().__init__(obj, descriptor, method, cache, key, lock)\n \n             def __call__(self, *args, **kwargs):\n                 return wrapper(self._obj, *args, **kwargs)\n@@ -288,8 +296,8 @@ def _unlocked(method, cache, key):\n \n     class Descriptor(_ClassMethodDescriptor):\n         class Wrapper(_WrapperBase):\n-            def __init__(self, obj):\n-                super().__init__(obj, method, cache, key)\n+            def __init__(self, obj, descriptor):\n+                super().__init__(obj, descriptor, method, cache, key)\n \n             def __call__(self, *args, **kwargs):\n                 return wrapper(self._obj, *args, **kwargs)\ndiff --git a/src/cachetools/_descriptor.py b/src/cachetools/_descriptor.py\nindex 6942d30..8726fa0 100644\n--- a/src/cachetools/_descriptor.py\n+++ b/src/cachetools/_descriptor.py\n@@ -26,12 +26,14 @@ class _MethodDescriptor:\n     \"\"\"Descriptor class implementing the basic descriptor protocol.\"\"\"\n \n     def __init__(self, deprecated=False):\n+        self.__owner = None\n         self.__attrname = None\n         self.__deprecated = deprecated\n         self.__unbound = None\n \n     def __set_name__(self, owner, name):\n         if self.__attrname is None:\n+            self.__owner = owner\n             self.__attrname = name\n         elif name != self.__attrname:\n             raise TypeError(\n@@ -45,7 +47,7 @@ class _MethodDescriptor:\n             return self.__get_unbound()\n         elif self.__attrname is not None:\n             # replace descriptor instance with wrapper in instance dict\n-            wrapper = self.Wrapper(obj)  # type: ignore\n+            wrapper = self.Wrapper(obj, self)  # type: ignore\n             try:\n                 descriptor = next(\n                     (\n@@ -86,12 +88,21 @@ class _MethodDescriptor:\n                     raise TypeError(msg) from None\n         elif self.__deprecated:\n             # deprecated @classmethod, warning already raised elsewhere\n-            wrapper = self.Wrapper(obj)  # type: ignore\n+            wrapper = self.Wrapper(obj, self)  # type: ignore\n         else:\n             msg = \"Cannot use @cachedmethod instance without calling __set_name__ on it\"\n             raise TypeError(msg) from None\n         return wrapper\n \n+    def __reduce__(self):\n+        # pickle and copy by reference, so wrappers and their keys in\n+        # \"__cachetools_cachedmethods\" can be pickled and deep-copied\n+        return (self._lookup, (self.__owner, self.__attrname))\n+\n+    @staticmethod\n+    def _lookup(owner, name):\n+        return owner.__dict__[name]\n+\n     def __get_unbound(self):\n         # Created once and shared by all class accesses; objtype is not\n         # used for instance lookups, so it need not be bound here.\n@@ -113,6 +124,16 @@ class _Unbound:\n         self.__descriptor = descriptor\n         self.__receiver = None  # name of the wrapped method's first parameter\n \n+    def __reduce__(self):\n+        # pickle and copy by reference, as functions are\n+        return (self.__descriptor.__get__, (None,))\n+\n+    # bind like a method when aliased in another class body\n+    def __get__(self, obj, objtype=None):\n+        if obj is None:\n+            return self\n+        return self.__descriptor.__get__(obj)\n+\n     # Receiver is taken from *args so autospec'd instances accept any call,\n     # as they did before class access returned a callable.\n     def __call__(self, /, *args, **kwargs):\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex f1638a5..2910584 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -1,5 +1,6 @@\n import unittest\n import warnings\n+from collections.abc import Callable\n \n from cachetools import Cache, cachedmethod, keys\n \n@@ -69,6 +70,18 @@ class Cached:\n     def get_lock_cond_info(self, value):\n         return self.__get(value)\n \n+    get_aliased = cachedmethod(lambda self: self.cache)(__get)\n+\n+\n+class CachedChild(Cached):\n+    def __init__(self, cache, child_cache):\n+        super().__init__(cache)\n+        self.child_cache = child_cache\n+\n+    @cachedmethod(lambda self: self.child_cache, info=True)\n+    def get_info(self, value):\n+        return super().get_info(value) + 1\n+\n \n class Unhashable(Cached):\n     # https://github.com/tkem/cachetools/issues/107\n@@ -421,6 +434,121 @@ class MethodDecoratorTestMixin(SimplifiedTestCaseProtocol):\n         self.assertEqual(len(cache), 0)\n         self.assertEqual(cached.cond.count, 4)\n \n+    def test_decorator_pickle(self):\n+        import pickle\n+\n+        cache = self.cache(3)\n+        cached = Cached(cache)\n+        self.assertEqual(len(cache), 0)\n+\n+        unpickled = pickle.loads(pickle.dumps(cached))\n+        self.assertEqual(len(unpickled.get_cond.cache), 0)\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(unpickled.get_cond(0), 0)\n+        self.assertEqual(len(unpickled.get_cond.cache), 1)\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(unpickled.get_cond(1), 1)\n+        self.assertEqual(len(unpickled.get_cond.cache), 2)\n+        self.assertEqual(len(cache), 0)\n+\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(cached.get_cond(0), 0)\n+        self.assertEqual(len(cache), 1)\n+\n+        unpickled = pickle.loads(pickle.dumps(cached))\n+        self.assertEqual(len(unpickled.get_cond.cache), 1)\n+        self.assertEqual(len(cache), 1)\n+        self.assertEqual(unpickled.get_cond(0), 0)\n+        self.assertEqual(len(unpickled.get_cond.cache), 1)\n+        self.assertEqual(len(cache), 1)\n+        self.assertEqual(unpickled.get_cond(1), 1)\n+        self.assertEqual(len(unpickled.get_cond.cache), 2)\n+        self.assertEqual(len(cache), 1)\n+\n+    def test_decorator_pickle_info(self):\n+        import pickle\n+\n+        cache = self.cache(3)\n+        cached = Cached(cache)\n+        maxsize = cache.maxsize if isinstance(cache, Cache) else None\n+        self.assertEqual(len(cache), 0)\n+\n+        # hits and misses will be reset when unpickling - since these\n+        # are primarily used for debugging/tuning, this is probably OK\n+        unpickled = pickle.loads(pickle.dumps(cached))\n+        self.assertEqual(unpickled.get_cond_info.cache_info(), (0, 0, maxsize, 0))\n+        self.assertEqual(unpickled.get_cond_info(0), 0)\n+        self.assertEqual(unpickled.get_cond_info.cache_info(), (0, 1, maxsize, 1))\n+        self.assertEqual(unpickled.get_cond_info(1), 1)\n+        self.assertEqual(unpickled.get_cond_info.cache_info(), (0, 2, maxsize, 2))\n+        self.assertEqual(len(cache), 0)\n+\n+        self.assertEqual(cached.get_cond_info(0), 0)\n+        self.assertEqual(len(cache), 1)\n+\n+        unpickled = pickle.loads(pickle.dumps(cached))\n+        self.assertEqual(unpickled.get_cond_info.cache_info(), (0, 0, maxsize, 1))\n+        self.assertEqual(unpickled.get_cond_info(0), 0)\n+        self.assertEqual(unpickled.get_cond_info.cache_info(), (1, 0, maxsize, 1))\n+        self.assertEqual(unpickled.get_cond_info(1), 1)\n+        self.assertEqual(unpickled.get_cond_info.cache_info(), (1, 1, maxsize, 2))\n+        self.assertEqual(unpickled.get_cond_info(0), 0)\n+        self.assertEqual(unpickled.get_cond_info.cache_info(), (2, 1, maxsize, 2))\n+        self.assertEqual(len(cache), 1)\n+\n+    def test_decorator_pickle_super(self):\n+        import pickle\n+\n+        self._test_copy_super(lambda obj: pickle.loads(pickle.dumps(obj)))\n+\n+    def test_decorator_deepcopy_super(self):\n+        import copy\n+\n+        self._test_copy_super(copy.deepcopy)\n+\n+    def _test_copy_super(self, copyfunc: Callable[[CachedChild], CachedChild]):\n+        base_cache = self.cache(3)\n+        maxsize = base_cache.maxsize if isinstance(base_cache, Cache) else None\n+        cached = CachedChild(base_cache, self.cache(3))\n+        self.assertEqual(cached.get_info(0), 1)\n+\n+        copied = copyfunc(cached)\n+        child = copied.get_info\n+        base = super(CachedChild, copied).get_info\n+        self.assertIsNot(base, child)\n+        self.assertIs(base, super(CachedChild, copied).get_info)\n+        self.assertIs(child.cache, copied.child_cache)\n+        self.assertIs(base.cache, copied.cache)\n+        self.assertEqual(len(vars(copied)[\"__cachetools_cachedmethods\"]), 1)\n+        # hits and misses are reset\n+        self.assertEqual(child.cache_info(), (0, 0, maxsize, 1))\n+        self.assertEqual(base.cache_info(), (0, 0, maxsize, 1))\n+\n+        self.assertEqual(copied.get_info(0), 1)\n+        self.assertEqual(child.cache_info(), (1, 0, maxsize, 1))\n+        self.assertEqual(base.cache_info(), (0, 0, maxsize, 1))\n+        self.assertEqual(copied.get_info(1), 2)\n+        self.assertEqual(child.cache_info(), (1, 1, maxsize, 2))\n+        self.assertEqual(base.cache_info(), (0, 1, maxsize, 2))\n+        self.assertEqual(len(vars(copied)[\"__cachetools_cachedmethods\"]), 1)\n+        self.assertEqual(len(base_cache), 1)\n+\n+    def test_decorator_pickle_aliased(self):\n+        import pickle\n+\n+        cache = self.cache(3)\n+        cached = Cached(cache)\n+        self.assertEqual(len(cache), 0)\n+\n+        self.assertEqual(cached.get_aliased(0), 0)\n+        self.assertEqual(len(cache), 1)\n+\n+        unpickled = pickle.loads(pickle.dumps(cached))\n+        self.assertEqual(len(unpickled.get_aliased.cache), 1)\n+        self.assertEqual(unpickled.get_aliased(0), 0)\n+        self.assertEqual(len(unpickled.get_aliased.cache), 1)\n+        self.assertEqual(len(cache), 1)\n+\n     def test_decorator_slots(self):\n \n         class Slots:\n@@ -863,6 +991,30 @@ class UnboundMethodTest(unittest.TestCase):\n         self.assertEqual(Cached.get.__wrapped__(cached, 1), 1)\n         self.assertEqual(len(cached.cache), 0)\n \n+    def test_class_access_pickle(self):\n+        import pickle\n+\n+        for proto in range(pickle.HIGHEST_PROTOCOL + 1):\n+            with self.subTest(proto=proto):\n+                self.assertIs(pickle.loads(pickle.dumps(Cached.get, proto)), Cached.get)\n+\n+    def test_class_access_copy(self):\n+        import copy\n+\n+        self.assertIs(copy.copy(Cached.get), Cached.get)\n+        self.assertIs(copy.deepcopy(Cached.get), Cached.get)\n+\n+    def test_class_access_alias(self):\n+        class Alias(Cached):\n+            alias = Cached.get\n+\n+        self.assertIs(Alias.alias, Cached.get)\n+        cached = Alias(Cache(2))\n+        self.assertEqual(cached.alias(1), 0)\n+        self.assertEqual(cached.alias(1), 0)\n+        self.assertIs(cached.alias, cached.get)\n+        self.assertEqual(len(cached.cache), 1)\n+\n     def test_autospec_no_warnings(self):\n         import unittest.mock\n \n",
+  "src_files": [
+    "src/cachetools/_cachedmethod.py",
+    "src/cachetools/_descriptor.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_deepcopy_super",
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_pickle",
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_pickle_aliased",
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_pickle_info",
+    "tests/test_cachedmethod.py::CacheMethodTest::test_decorator_pickle_super",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_deepcopy_super",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_pickle",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_pickle_aliased",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_pickle_info",
+    "tests/test_cachedmethod.py::DictMethodTest::test_decorator_pickle_super",
+    "tests/test_cachedmethod.py::UnboundMethodTest::test_class_access_alias",
+    "tests/test_cachedmethod.py::UnboundMethodTest::test_class_access_copy",
+    "tests/test_cachedmethod.py::UnboundMethodTest::test_class_access_pickle"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_deepcopy_super",
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_pickle",
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_pickle_aliased",
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_pickle_info",
+    "tests.test_cachedmethod.CacheMethodTest::test_decorator_pickle_super",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_deepcopy_super",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_pickle",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_pickle_aliased",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_pickle_info",
+    "tests.test_cachedmethod.DictMethodTest::test_decorator_pickle_super",
+    "tests.test_cachedmethod.UnboundMethodTest::test_class_access_alias",
+    "tests.test_cachedmethod.UnboundMethodTest::test_class_access_copy",
+    "tests.test_cachedmethod.UnboundMethodTest::test_class_access_pickle"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_deepcopy_super",
+      "kind": "failure",
+      "message": "AssertionError: 2 != 1",
+      "text": "tests/test_cachedmethod.py:507: in test_decorator_deepcopy_super\n    self._test_copy_super(copy.deepcopy)\ntests/test_cachedmethod.py:522: in _test_copy_super\n    self.assertEqual(len(vars(copied)[\"__cachetools_cachedmethods\"]), 1)\nE   AssertionError: 2 != 1"
+    },
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_pickle",
+      "kind": "failure",
+      "message": "AttributeError: Can't get local object '_condition.<locals>.Descriptor.Wrapper'",
+      "text": "tests/test_cachedmethod.py:458: in test_decorator_pickle\n    unpickled = pickle.loads(pickle.dumps(cached))\n                             ^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: Can't get local object '_condition.<locals>.Descriptor.Wrapper'"
+    },
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_pickle_aliased",
+      "kind": "failure",
+      "message": "AttributeError: Can't get local object '_unlocked.<locals>.Descriptor.Wrapper'",
+      "text": "tests/test_cachedmethod.py:546: in test_decorator_pickle_aliased\n    unpickled = pickle.loads(pickle.dumps(cached))\n                             ^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: Can't get local object '_unlocked.<locals>.Descriptor.Wrapper'"
+    },
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_pickle_info",
+      "kind": "failure",
+      "message": "AttributeError: Can't get local object '_condition_info.<locals>.Descriptor.Wrapper'",
+      "text": "tests/test_cachedmethod.py:489: in test_decorator_pickle_info\n    unpickled = pickle.loads(pickle.dumps(cached))\n                             ^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: Can't get local object '_condition_info.<locals>.Descriptor.Wrapper'"
+    },
+    {
+      "test": "tests.test_cachedmethod.CacheMethodTest::test_decorator_pickle_super",
+      "kind": "failure",
+      "message": "AttributeError: Can't get local object '_unlocked_info.<locals>.Descriptor.Wrapper'",
+      "text": "tests/test_cachedmethod.py:502: in test_decorator_pickle_super\n    self._test_copy_super(lambda obj: pickle.loads(pickle.dumps(obj)))\ntests/test_cachedmethod.py:515: in _test_copy_super\n    copied = copyfunc(cached)\n             ^^^^^^^^^^^^^^^^\ntests/test_cachedmethod.py:502: in <lambda>\n    self._test_copy_super(lambda obj: pickle.loads(pickle.dumps(obj)))\n                                                   ^^^^^^^^^^^^^^^^^\nE   AttributeError: Can't get local object '_unlocked_info.<locals>.Descriptor.Wrapper'"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_deepcopy_super",
+      "kind": "failure",
+      "message": "AssertionError: 2 != 1",
+      "text": "tests/test_cachedmethod.py:507: in test_decorator_deepcopy_super\n    self._test_copy_super(copy.deepcopy)\ntests/test_cachedmethod.py:522: in _test_copy_super\n    self.assertEqual(len(vars(copied)[\"__cachetools_cachedmethods\"]), 1)\nE   AssertionError: 2 != 1"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_pickle",
+      "kind": "failure",
+      "message": "AttributeError: Can't get local object '_condition.<locals>.Descriptor.Wrapper'",
+      "text": "tests/test_cachedmethod.py:458: in test_decorator_pickle\n    unpickled = pickle.loads(pickle.dumps(cached))\n                             ^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: Can't get local object '_condition.<locals>.Descriptor.Wrapper'"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_pickle_aliased",
+      "kind": "failure",
+      "message": "AttributeError: Can't get local object '_unlocked.<locals>.Descriptor.Wrapper'",
+      "text": "tests/test_cachedmethod.py:546: in test_decorator_pickle_aliased\n    unpickled = pickle.loads(pickle.dumps(cached))\n                             ^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: Can't get local object '_unlocked.<locals>.Descriptor.Wrapper'"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_pickle_info",
+      "kind": "failure",
+      "message": "AttributeError: Can't get local object '_condition_info.<locals>.Descriptor.Wrapper'",
+      "text": "tests/test_cachedmethod.py:489: in test_decorator_pickle_info\n    unpickled = pickle.loads(pickle.dumps(cached))\n                             ^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: Can't get local object '_condition_info.<locals>.Descriptor.Wrapper'"
+    },
+    {
+      "test": "tests.test_cachedmethod.DictMethodTest::test_decorator_pickle_super",
+      "kind": "failure",
+      "message": "AttributeError: Can't get local object '_unlocked_info.<locals>.Descriptor.Wrapper'",
+      "text": "tests/test_cachedmethod.py:502: in test_decorator_pickle_super\n    self._test_copy_super(lambda obj: pickle.loads(pickle.dumps(obj)))\ntests/test_cachedmethod.py:515: in _test_copy_super\n    copied = copyfunc(cached)\n             ^^^^^^^^^^^^^^^^\ntests/test_cachedmethod.py:502: in <lambda>\n    self._test_copy_super(lambda obj: pickle.loads(pickle.dumps(obj)))\n                                                   ^^^^^^^^^^^^^^^^^\nE   AttributeError: Can't get local object '_unlocked_info.<locals>.Descriptor.Wrapper'"
+    },
+    {
+      "test": "tests.test_cachedmethod.UnboundMethodTest::test_class_access_alias",
+      "kind": "failure",
+      "message": "AttributeError: 'int' object has no attribute 'cache'",
+      "text": "tests/test_cachedmethod.py:1013: in test_class_access_alias\n    self.assertEqual(cached.alias(1), 0)\n                     ^^^^^^^^^^^^^^^\nsrc/cachetools/_descriptor.py:123: in __call__\n    return self.__descriptor.__get__(obj)(*args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/cachetools/_cachedmethod.py:295: in __call__\n    return wrapper(self._obj, *args, **kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/cachetools/_cachedmethod.py:272: in wrapper\n    c = cache(self)\n        ^^^^^^^^^^^\ntests/test_cachedmethod.py:22: in <lambda>\n    @cachedmethod(lambda self: self.cache)\n                               ^^^^^^^^^^\nE   AttributeError: 'int' object has no attribute 'cache'"
+    },
+    {
+      "test": "tests.test_cachedmethod.UnboundMethodTest::test_class_access_copy",
+      "kind": "failure",
+      "message": "AssertionError: <cachetools._descriptor._Unbound object at 0xffffbd00f380> is not <cachetools._descriptor._Unbound object at 0xffffbd011c70>",
+      "text": "tests/test_cachedmethod.py:1004: in test_class_access_copy\n    self.assertIs(copy.copy(Cached.get), Cached.get)\nE   AssertionError: <cachetools._descriptor._Unbound object at 0xffffbd00f380> is not <cachetools._descriptor._Unbound object at 0xffffbd011c70>"
+    },
+    {
+      "test": "tests.test_cachedmethod.UnboundMethodTest::test_class_access_pickle",
+      "kind": "failure",
+      "message": "_pickle.PicklingError: Can't pickle <function Cached.get at 0xffffbd029bc0>: it's not the same object as tests.test_cachedmethod.Cached.get",
+      "text": "tests/test_cachedmethod.py:999: in test_class_access_pickle\n    self.assertIs(pickle.loads(pickle.dumps(Cached.get, proto)), Cached.get)\n                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   _pickle.PicklingError: Can't pickle <function Cached.get at 0xffffbd029bc0>: it's not the same object as tests.test_cachedmethod.Cached.get"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

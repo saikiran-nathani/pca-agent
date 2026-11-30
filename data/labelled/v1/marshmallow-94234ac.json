@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-94234ac",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "94234acd1a98e5fd8b21ba3e8f78ac87a4996949",
+  "parent": "0f073e6413f3ace8d44e3c7be55df02b696eb30f",
+  "title": "Handle post_load methods that append to data (#2797)",
+  "src_patch": "diff --git a/src/marshmallow/schema.py b/src/marshmallow/schema.py\nindex 44c15d5b..828bb1f0 100644\n--- a/src/marshmallow/schema.py\n+++ b/src/marshmallow/schema.py\n@@ -15,6 +15,7 @@ import warnings\n from abc import ABCMeta\n from collections import OrderedDict, defaultdict\n from collections.abc import Mapping\n+from itertools import zip_longest\n \n from marshmallow import base, class_registry, types\n from marshmallow import fields as ma_fields\n@@ -1291,7 +1292,7 @@ class Schema(base.SchemaABC, metaclass=SchemaMeta):\n                 if pass_original:\n                     data = [\n                         processor(item, original, many=many, **kwargs)\n-                        for item, original in zip(data, original_data)\n+                        for item, original in zip_longest(data, original_data)\n                     ]\n                 else:\n                     data = [processor(item, many=many, **kwargs) for item in data]\n",
+  "test_patch": "diff --git a/tests/test_decorators.py b/tests/test_decorators.py\nindex 0a305405..ca5d2e29 100644\n--- a/tests/test_decorators.py\n+++ b/tests/test_decorators.py\n@@ -925,3 +925,26 @@ def test_decorator_post_load_with_nested_original_and_pass_many(\n \n     schema = ExampleSchema()\n     assert schema.load(data) == data\n+\n+\n+# https://github.com/marshmallow-code/marshmallow/issues/1755\n+def test_post_load_method_that_appends_to_data():\n+    class MySchema(Schema):\n+        foo = fields.Int()\n+\n+        @post_load(pass_many=True)\n+        def append_to_data(self, data, **kwargs):\n+            data.append({\"foo\": 42})\n+            return data\n+\n+        @post_load(pass_many=False, pass_original=True)\n+        def noop(self, data, original_data, **kwargs):\n+            if original_data is None:  # added item\n+                assert data == {\"foo\": 42}\n+            else:\n+                assert original_data == {\"foo\": 24}\n+                assert data == {\"foo\": 24}\n+            return data\n+\n+    schema = MySchema(many=True)\n+    assert schema.load([{\"foo\": 24}]) == [{\"foo\": 24}, {\"foo\": 42}]\n",
+  "src_files": [
+    "src/marshmallow/schema.py"
+  ],
+  "test_files": [
+    "tests/test_decorators.py"
+  ],
+  "selector": [
+    "tests/test_decorators.py::test_post_load_method_that_appends_to_data"
+  ],
+  "fail_to_pass": [
+    "tests.test_decorators::test_post_load_method_that_appends_to_data"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_decorators::test_post_load_method_that_appends_to_data",
+      "kind": "failure",
+      "message": "AssertionError: assert [{'foo': 24}] == [{'foo': 24}, {'foo': 42}]\n  \n  Right contains one more item: {'foo': 42}\n  Use -v to get more diff",
+      "text": "tests/test_decorators.py:950: in test_post_load_method_that_appends_to_data\n    assert schema.load([{\"foo\": 24}]) == [{\"foo\": 24}, {\"foo\": 42}]\nE   AssertionError: assert [{'foo': 24}] == [{'foo': 24}, {'foo': 42}]\nE     \nE     Right contains one more item: {'foo': 42}\nE     Use -v to get more diff"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

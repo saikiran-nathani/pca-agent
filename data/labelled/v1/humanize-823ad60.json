@@ -1,0 +1,73 @@
+{
+  "id": "humanize-823ad60",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "823ad6096e1e5ba82ea876ce761fc2efebd76157",
+  "parent": "7574e0cc377d80db0d2756fc2c5e0b8799a6f8b4",
+  "title": "Fix `naturalsize()` rounding rollover at unit boundaries (#329)",
+  "src_patch": "diff --git a/src/humanize/filesize.py b/src/humanize/filesize.py\nindex c495fed..315261a 100644\n--- a/src/humanize/filesize.py\n+++ b/src/humanize/filesize.py\n@@ -97,6 +97,12 @@ def naturalsize(\n         return f\"{int(bytes_)}B\" if gnu else _(\"%d Bytes\") % int(bytes_)\n \n     exp = int(min(log(abs_bytes, base), len(suffix)))\n+    # The suffix is chosen from the unrounded byte count, but `format` rounds the\n+    # mantissa afterward; rounding can push it up to `base` (e.g. 999999 is\n+    # 999.999 kB, which formats to \"1000.0 kB\"). When that happens and a larger\n+    # suffix is available, step up one suffix so the result reads \"1.0 MB\".\n+    if exp < len(suffix) and abs(float(format % (abs_bytes / (base**exp)))) >= base:\n+        exp += 1\n     space = \"\" if gnu else \" \"\n     ret: str = format % (bytes_ / (base**exp)) + space + _(suffix[exp - 1])\n     return ret\n",
+  "test_patch": "diff --git a/tests/test_filesize.py b/tests/test_filesize.py\nindex 04774d9..e695639 100644\n--- a/tests/test_filesize.py\n+++ b/tests/test_filesize.py\n@@ -82,6 +82,15 @@ import humanize\n         ([1.123456789, False, True], \"1B\"),\n         ([1.123456789 * 10**3, False, True], \"1.1K\"),\n         ([1.123456789 * 10**6, False, True], \"1.1M\"),\n+        # Rounding must not leave the mantissa at the base while a larger suffix\n+        # is available: 999999 is 999.999 kB, which the \"%.1f\" format rounds to\n+        # 1000.0 and must carry into 1.0 MB rather than render as \"1000.0 kB\".\n+        ([999999], \"1.0 MB\"),\n+        ([999999999], \"1.0 GB\"),\n+        ([999999999999], \"1.0 TB\"),\n+        ([1024**2 - 1, True], \"1.0 MiB\"),\n+        ([1024**3 - 1, True], \"1.0 GiB\"),\n+        ([1024**2 - 1, False, True], \"1.0M\"),\n     ],\n )\n def test_naturalsize(test_args: list[int] | list[int | bool], expected: str) -> None:\n",
+  "src_files": [
+    "src/humanize/filesize.py"
+  ],
+  "test_files": [
+    "tests/test_filesize.py"
+  ],
+  "selector": [
+    "tests/test_filesize.py::test_naturalsize"
+  ],
+  "fail_to_pass": [
+    "tests.test_filesize::test_naturalsize[test_args70-1.0 MB]",
+    "tests.test_filesize::test_naturalsize[test_args71-1.0 GB]",
+    "tests.test_filesize::test_naturalsize[test_args72-1.0 TB]",
+    "tests.test_filesize::test_naturalsize[test_args73-1.0 MiB]",
+    "tests.test_filesize::test_naturalsize[test_args74-1.0 GiB]",
+    "tests.test_filesize::test_naturalsize[test_args75-1.0M]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args70-1.0 MB]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1000.0 kB' == '1.0 MB'\n  \n  - 1.0 MB\n  + 1000.0 kB",
+      "text": "tests/test_filesize.py:97: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1000.0 kB' == '1.0 MB'\nE     \nE     - 1.0 MB\nE     + 1000.0 kB"
+    },
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args71-1.0 GB]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1000.0 MB' == '1.0 GB'\n  \n  - 1.0 GB\n  + 1000.0 MB",
+      "text": "tests/test_filesize.py:97: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1000.0 MB' == '1.0 GB'\nE     \nE     - 1.0 GB\nE     + 1000.0 MB"
+    },
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args72-1.0 TB]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1000.0 GB' == '1.0 TB'\n  \n  - 1.0 TB\n  + 1000.0 GB",
+      "text": "tests/test_filesize.py:97: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1000.0 GB' == '1.0 TB'\nE     \nE     - 1.0 TB\nE     + 1000.0 GB"
+    },
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args73-1.0 MiB]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1024.0 KiB' == '1.0 MiB'\n  \n  - 1.0 MiB\n  + 1024.0 KiB",
+      "text": "tests/test_filesize.py:97: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1024.0 KiB' == '1.0 MiB'\nE     \nE     - 1.0 MiB\nE     + 1024.0 KiB"
+    },
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args74-1.0 GiB]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1024.0 MiB' == '1.0 GiB'\n  \n  - 1.0 GiB\n  + 1024.0 MiB",
+      "text": "tests/test_filesize.py:97: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1024.0 MiB' == '1.0 GiB'\nE     \nE     - 1.0 GiB\nE     + 1024.0 MiB"
+    },
+    {
+      "test": "tests.test_filesize::test_naturalsize[test_args75-1.0M]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1024.0K' == '1.0M'\n  \n  - 1.0M\n  + 1024.0K",
+      "text": "tests/test_filesize.py:97: in test_naturalsize\n    assert humanize.naturalsize(*test_args) == expected\nE   AssertionError: assert '1024.0K' == '1.0M'\nE     \nE     - 1.0M\nE     + 1024.0K"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

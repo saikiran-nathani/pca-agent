@@ -1,0 +1,84 @@
+{
+  "id": "cachetools-d359866",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "d3598664ca921b11a35e42087b46a4686fa10f37",
+  "parent": "8f0d74a145f90e2672371b61aa8f82614adeefd7",
+  "title": "Fix #256: Deprecate @mru_cache decorator.",
+  "src_patch": "diff --git a/src/cachetools/func.py b/src/cachetools/func.py\nindex 0c09a60..3eafddf 100644\n--- a/src/cachetools/func.py\n+++ b/src/cachetools/func.py\n@@ -82,6 +82,10 @@ def mru_cache(maxsize=128, typed=False):\n     up to `maxsize` results based on a Most Recently Used (MRU)\n     algorithm.\n     \"\"\"\n+    from warnings import warn\n+\n+    warn(\"@mru_cache is deprecated\", DeprecationWarning, stacklevel=2)\n+\n     if maxsize is None:\n         return _cache({}, None, typed)\n     elif callable(maxsize):\n",
+  "test_patch": "diff --git a/tests/test_func.py b/tests/test_func.py\nindex 72e7589..d375c28 100644\n--- a/tests/test_func.py\n+++ b/tests/test_func.py\n@@ -100,30 +100,32 @@ class DecoratorTestMixin:\n \n \n class FIFODecoratorTest(unittest.TestCase, DecoratorTestMixin):\n-\n     DECORATOR = staticmethod(cachetools.func.fifo_cache)\n \n \n class LFUDecoratorTest(unittest.TestCase, DecoratorTestMixin):\n-\n     DECORATOR = staticmethod(cachetools.func.lfu_cache)\n \n \n class LRUDecoratorTest(unittest.TestCase, DecoratorTestMixin):\n-\n     DECORATOR = staticmethod(cachetools.func.lru_cache)\n \n \n class MRUDecoratorTest(unittest.TestCase, DecoratorTestMixin):\n+    def decorator(self, maxsize, **kwargs):\n+        import warnings\n \n-    DECORATOR = staticmethod(cachetools.func.mru_cache)\n+        with warnings.catch_warnings(record=True) as w:\n+            warnings.simplefilter(\"always\")\n+            d = cachetools.func.mru_cache(maxsize, **kwargs)\n+        self.assertEqual(len(w), 1)\n+        self.assertIs(w[0].category, DeprecationWarning)\n+        return d\n \n \n class RRDecoratorTest(unittest.TestCase, DecoratorTestMixin):\n-\n     DECORATOR = staticmethod(cachetools.func.rr_cache)\n \n \n class TTLDecoratorTest(unittest.TestCase, DecoratorTestMixin):\n-\n     DECORATOR = staticmethod(cachetools.func.ttl_cache)\n",
+  "src_files": [
+    "src/cachetools/func.py"
+  ],
+  "test_files": [
+    "tests/test_func.py"
+  ],
+  "selector": [
+    "tests/test_func.py::MRUDecoratorTest::test_decorator",
+    "tests/test_func.py::MRUDecoratorTest::test_decorator_clear",
+    "tests/test_func.py::MRUDecoratorTest::test_decorator_needs_rlock",
+    "tests/test_func.py::MRUDecoratorTest::test_decorator_nocache",
+    "tests/test_func.py::MRUDecoratorTest::test_decorator_typed",
+    "tests/test_func.py::MRUDecoratorTest::test_decorator_unbound",
+    "tests/test_func.py::MRUDecoratorTest::test_decorator_user_function"
+  ],
+  "fail_to_pass": [
+    "tests.test_func.MRUDecoratorTest::test_decorator",
+    "tests.test_func.MRUDecoratorTest::test_decorator_clear",
+    "tests.test_func.MRUDecoratorTest::test_decorator_needs_rlock",
+    "tests.test_func.MRUDecoratorTest::test_decorator_nocache",
+    "tests.test_func.MRUDecoratorTest::test_decorator_typed",
+    "tests.test_func.MRUDecoratorTest::test_decorator_unbound",
+    "tests.test_func.MRUDecoratorTest::test_decorator_user_function"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_func.MRUDecoratorTest::test_decorator",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_func.py:11: in test_decorator\n    cached = self.decorator(maxsize=2)(lambda n: n)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_func.py:121: in decorator\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    },
+    {
+      "test": "tests.test_func.MRUDecoratorTest::test_decorator_clear",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_func.py:22: in test_decorator_clear\n    cached = self.decorator(maxsize=2)(lambda n: n)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_func.py:121: in decorator\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    },
+    {
+      "test": "tests.test_func.MRUDecoratorTest::test_decorator_needs_rlock",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_func.py:79: in test_decorator_needs_rlock\n    cached = self.decorator(lambda n: n)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_func.py:121: in decorator\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    },
+    {
+      "test": "tests.test_func.MRUDecoratorTest::test_decorator_nocache",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_func.py:33: in test_decorator_nocache\n    cached = self.decorator(maxsize=0)(lambda n: n)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_func.py:121: in decorator\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    },
+    {
+      "test": "tests.test_func.MRUDecoratorTest::test_decorator_typed",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_func.py:55: in test_decorator_typed\n    cached = self.decorator(maxsize=2, typed=True)(lambda n: n)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_func.py:121: in decorator\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    },
+    {
+      "test": "tests.test_func.MRUDecoratorTest::test_decorator_unbound",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_func.py:44: in test_decorator_unbound\n    cached = self.decorator(maxsize=None)(lambda n: n)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_func.py:121: in decorator\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    },
+    {
+      "test": "tests.test_func.MRUDecoratorTest::test_decorator_user_function",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_func.py:68: in test_decorator_user_function\n    cached = self.decorator(lambda n: n)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_func.py:121: in decorator\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

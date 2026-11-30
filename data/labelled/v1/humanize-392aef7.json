@@ -1,0 +1,45 @@
+{
+  "id": "humanize-392aef7",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "392aef707c0e74341ab4a51420984e9ea6b566c5",
+  "parent": "ca892b368a535a79cc5e2181d052245b94fd6652",
+  "title": "Fix `naturaldelta` truncating years instead of rounding (#295)",
+  "src_patch": "diff --git a/src/humanize/time.py b/src/humanize/time.py\nindex 303bed2..82a8042 100644\n--- a/src/humanize/time.py\n+++ b/src/humanize/time.py\n@@ -256,6 +256,7 @@ def naturaldelta(\n \n         return _ngettext(\"1 year, %d day\", \"1 year, %d days\", days) % days\n \n+    years = round(delta.days / 365)\n     return _ngettext(\"%d year\", \"%d years\", years).replace(\"%d\", \"%s\") % intcomma(years)\n \n \n",
+  "test_patch": "diff --git a/tests/test_time.py b/tests/test_time.py\nindex c3743bb..f63b5cb 100644\n--- a/tests/test_time.py\n+++ b/tests/test_time.py\n@@ -127,6 +127,11 @@ def test_naturaldelta_nomonths(test_input: dt.timedelta, expected: str) -> None:\n         (dt.timedelta(days=9), \"9 days\"),\n         (dt.timedelta(days=365), \"a year\"),\n         (dt.timedelta(days=365 * 1_141), \"1,141 years\"),\n+        (dt.timedelta(days=365 * 2), \"2 years\"),\n+        (dt.timedelta(days=365 * 2.4), \"2 years\"),\n+        (dt.timedelta(days=365 * 2.6), \"3 years\"),\n+        (dt.timedelta(days=365 * 2.9), \"3 years\"),\n+        (dt.timedelta(days=365 * 3), \"3 years\"),\n         (\"NaN\", \"NaN\"),  # Returns non-numbers unchanged.\n         # largest possible timedelta\n         (dt.timedelta(days=999_999_999), \"2,739,726 years\"),\n",
+  "src_files": [
+    "src/humanize/time.py"
+  ],
+  "test_files": [
+    "tests/test_time.py"
+  ],
+  "selector": [
+    "tests/test_time.py::test_naturaldelta"
+  ],
+  "fail_to_pass": [
+    "tests.test_time::test_naturaldelta[test_input34-3 years]",
+    "tests.test_time::test_naturaldelta[test_input35-3 years]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input34-3 years]",
+      "kind": "failure",
+      "message": "AssertionError: assert '2 years' == '3 years'\n  \n  - 3 years\n  ? ^\n  + 2 years\n  ? ^",
+      "text": "tests/test_time.py:141: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert '2 years' == '3 years'\nE     \nE     - 3 years\nE     ? ^\nE     + 2 years\nE     ? ^"
+    },
+    {
+      "test": "tests.test_time::test_naturaldelta[test_input35-3 years]",
+      "kind": "failure",
+      "message": "AssertionError: assert '2 years' == '3 years'\n  \n  - 3 years\n  ? ^\n  + 2 years\n  ? ^",
+      "text": "tests/test_time.py:141: in test_naturaldelta\n    assert humanize.naturaldelta(test_input) == expected\nE   AssertionError: assert '2 years' == '3 years'\nE     \nE     - 3 years\nE     ? ^\nE     + 2 years\nE     ? ^"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "Co-authored-by: Hugo van Kemenade <1324225+hugovk@users.noreply.github.com>",
+  "notes": ""
+}

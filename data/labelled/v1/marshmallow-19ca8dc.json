@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-19ca8dc",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "19ca8dce2d5bde94509a4a89e495f35c695442d5",
+  "parent": "213ee3a020e24fb26ead3a2285ba0402c90080ce",
+  "title": "Fix Constant field rejecting None values during load (#2894)",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex 5d3d64a9..dc961e63 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -2065,10 +2065,10 @@ class Constant(Field[_ContantT]):\n     _CHECK_ATTRIBUTE = False\n \n     def __init__(self, constant: _ContantT, **kwargs: Unpack[_BaseFieldKwargs]):\n+        kwargs[\"load_default\"] = constant\n+        kwargs[\"dump_default\"] = constant\n         super().__init__(**kwargs)\n         self.constant = constant\n-        self.load_default = constant\n-        self.dump_default = constant\n \n     def _serialize(self, value, *args, **kwargs) -> _ContantT:\n         return self.constant\n",
+  "test_patch": "diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex 6d5b465d..7cbe28e4 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -1413,6 +1413,15 @@ class TestFieldDeserialization:\n         assert sch.load({})[\"foo\"] == 42\n         assert sch.load({\"foo\": 24})[\"foo\"] == 42\n \n+    def test_constant_none_allows_none_value(self):\n+        class MySchema(Schema):\n+            foo = fields.Constant(None)\n+\n+        sch = MySchema()\n+        assert sch.load({\"foo\": None})[\"foo\"] is None\n+        assert sch.load({})[\"foo\"] is None\n+        assert sch.load({\"foo\": \"ignored\"})[\"foo\"] is None\n+\n     def test_field_deserialization_with_user_validator_function(self):\n         field = fields.String(validate=predicate(lambda s: s.lower() == \"valid\"))\n         assert field.deserialize(\"Valid\") == \"Valid\"\n",
+  "src_files": [
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/test_deserialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestFieldDeserialization::test_constant_none_allows_none_value"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestFieldDeserialization::test_constant_none_allows_none_value"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestFieldDeserialization::test_constant_none_allows_none_value",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: {'foo': ['Field may not be null.']}",
+      "text": "tests/test_deserialization.py:1421: in test_constant_none_allows_none_value\n    assert sch.load({\"foo\": None})[\"foo\"] is None\n           ^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/schema.py:730: in load\n    return self._do_load(\nsrc/marshmallow/schema.py:938: in _do_load\n    raise exc\nE   marshmallow.exceptions.ValidationError: {'foo': ['Field may not be null.']}"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Fix Constant field rejecting None values during load\n\nSigned-off-by: Emmanuel Ferdman <emmanuelferdman@gmail.com>\n\n* Update changelog and AUTHORS\n\n---------\n\nSigned-off-by: Emmanuel Ferdman <emmanuelferdman@gmail.com>\nCo-authored-by: Steven Loria <git@stevenloria.com>",
+  "notes": ""
+}

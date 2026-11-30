@@ -1,0 +1,59 @@
+{
+  "id": "marshmallow-902f99c",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "902f99c4151d1f0c4c3b8e8dfbafc7b6a76aeaa6",
+  "parent": "3207be31474530f7c0685dfbd7b4faca5b35fbf5",
+  "title": "Fix URL validator rejecting a fragment after an empty path (#3016)",
+  "src_patch": "diff --git a/src/marshmallow/validate.py b/src/marshmallow/validate.py\nindex 3463a474..35c0e8bc 100644\n--- a/src/marshmallow/validate.py\n+++ b/src/marshmallow/validate.py\n@@ -157,7 +157,7 @@ class URL(Validator):\n                     r\"(?::\\d+)?\",\n                 )\n             )\n-            relative_part = r\"(?:/?|[/?]\\S+)\\Z\"\n+            relative_part = r\"(?:/?|[/?#]\\S+)\\Z\"\n \n             if relative:\n                 if absolute:\n",
+  "test_patch": "diff --git a/tests/test_validate.py b/tests/test_validate.py\nindex e16ee020..752e544e 100644\n--- a/tests/test_validate.py\n+++ b/tests/test_validate.py\n@@ -32,6 +32,8 @@ from marshmallow import ValidationError, validate\n         \"http://:pass@example.com\",\n         \"http://@example.com\",\n         \"http://AZaz09-._~%2A!$&'()*+,;=:@example.com\",\n+        \"http://example.org#fragment\",\n+        \"http://user@example.com#fragment\",\n     ],\n )\n def test_url_absolute_valid(valid_url):\n@@ -88,6 +90,7 @@ def test_url_absolute_invalid(invalid_url):\n         \"/foo/bar\",\n         \"/foo?bar\",\n         \"/foo?bar#baz\",\n+        \"#frag\",\n     ],\n )\n def test_url_relative_valid(valid_url):\n@@ -124,6 +127,7 @@ def test_url_relative_invalid(invalid_url):\n         \"/foo?bar\",\n         \"?bar\",\n         \"/foo?bar#baz\",\n+        \"#frag\",\n     ],\n )\n def test_url_relative_only_valid(valid_url):\n",
+  "src_files": [
+    "src/marshmallow/validate.py"
+  ],
+  "test_files": [
+    "tests/test_validate.py"
+  ],
+  "selector": [
+    "tests/test_validate.py::test_url_absolute_valid",
+    "tests/test_validate.py::test_url_relative_only_valid",
+    "tests/test_validate.py::test_url_relative_valid"
+  ],
+  "fail_to_pass": [
+    "tests.test_validate::test_url_absolute_valid[http://example.org#fragment]",
+    "tests.test_validate::test_url_absolute_valid[http://user@example.com#fragment]",
+    "tests.test_validate::test_url_relative_only_valid[#frag]",
+    "tests.test_validate::test_url_relative_valid[#frag]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_validate::test_url_absolute_valid[http://example.org#fragment]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:41: in test_url_absolute_valid\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:242: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    },
+    {
+      "test": "tests.test_validate::test_url_absolute_valid[http://user@example.com#fragment]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:41: in test_url_absolute_valid\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:242: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    },
+    {
+      "test": "tests.test_validate::test_url_relative_only_valid[#frag]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:135: in test_url_relative_only_valid\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:242: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    },
+    {
+      "test": "tests.test_validate::test_url_relative_valid[#frag]",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: Not a valid URL.",
+      "text": "tests/test_validate.py:98: in test_url_relative_valid\n    assert validator(valid_url) == valid_url\n           ^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/validate.py:242: in __call__\n    raise ValidationError(message)\nE   marshmallow.exceptions.ValidationError: Not a valid URL."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Fix URL validator rejecting a fragment after an empty path\n\n`validate.URL` rejected absolute URLs whose fragment follows an empty\npath with no query, such as `https://example.com#frag`. RFC 3986 permits\na fragment after an empty path, and anchor links to a domain root are\ncommon in practice.\n\nAllow `#` to introduce the URL tail so the fragment is accepted. This\nalso makes a bare `#frag` valid in relative mode, matching the existing\nhandling of a bare `?query`.\n\n* Add changelog entry for URL fragment fix (:pr:`3016`)\n\n* Remove explanatory comment per review\n\n* credit\n\n---------\n\nCo-authored-by: Steven Loria <git@stevenloria.com>",
+  "notes": ""
+}

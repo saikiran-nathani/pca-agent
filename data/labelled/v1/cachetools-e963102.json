@@ -1,0 +1,44 @@
+{
+  "id": "cachetools-e963102",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "e96310286ed0f5a8bcb5a2f52adc1bab7ebe8634",
+  "parent": "825bf661a71b910693b0b289ec3ee12978046b73",
+  "title": "Fix #461: Use OrderedDict for defined and faster LFUCache eviction.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 4ff8b92..a61dfd3 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -212,7 +212,7 @@ class LFUCache(Cache):\n \n         def __init__(self, count):\n             self.count = count\n-            self.keys = set()\n+            self.keys = collections.OrderedDict()\n \n         def unlink(self):\n             next = self.next\n@@ -244,13 +244,13 @@ class LFUCache(Cache):\n             link.next = root.next\n             root.next = link.next.prev = link\n             link.prev = root\n-        link.keys.add(key)\n+        link.keys[key] = None\n         self.__links[key] = link\n \n     def __delitem__(self, key, cache_delitem=Cache.__delitem__):\n         cache_delitem(self, key)\n         link = self.__links.pop(key)\n-        link.keys.remove(key)\n+        del link.keys[key]\n         if not link.keys:\n             link.unlink()\n \n@@ -260,7 +260,7 @@ class LFUCache(Cache):\n         curr = root.next\n         if curr is root:\n             raise KeyError(\"%s is empty\" % type(self).__name__) from None\n-        key = next(iter(curr.keys))  # remove an arbitrary element\n+        key = next(iter(curr.keys))  # remove the \"oldest\" element\n         value = Cache.__getitem__(self, key)\n         del self[key]\n         return (key, value)\n@@ -283,8 +283,8 @@ class LFUCache(Cache):\n             curr.next = link.next\n             link.next = curr.next.prev = curr\n             curr.prev = link\n-        curr.keys.add(key)\n-        link.keys.remove(key)\n+        curr.keys[key] = None\n+        del link.keys[key]\n         if not link.keys:\n             link.unlink()\n         self.__links[key] = curr\n",
+  "test_patch": "diff --git a/tests/test_lfu.py b/tests/test_lfu.py\nindex 259aeea..5ebad52 100644\n--- a/tests/test_lfu.py\n+++ b/tests/test_lfu.py\n@@ -18,39 +18,67 @@ class LFUCacheTest(unittest.TestCase, CacheTestMixin):\n \n         self.assertEqual(len(cache), 2)\n         self.assertEqual(cache[1], 1)\n-        self.assertTrue(2 in cache or 3 in cache)\n-        self.assertTrue(2 not in cache or 3 not in cache)\n+        self.assertNotIn(2, cache)\n+        self.assertEqual(cache[3], 3)\n \n+        cache[3]\n         cache[4] = 4\n         self.assertEqual(len(cache), 2)\n-        self.assertEqual(cache[4], 4)\n-        self.assertEqual(cache[1], 1)\n-\n-        cache[1]\n-        self.assertEqual(len(cache), 2)\n-        self.assertEqual(cache[1], 1)\n+        self.assertNotIn(1, cache)\n+        self.assertEqual(cache[3], 3)\n         self.assertEqual(cache[4], 4)\n \n     def test_lfu_tie(self):\n         cache = LFUCache[int, int](maxsize=3)\n \n         cache[1] = 1\n-        cache[1]\n         cache[2] = 2\n         cache[3] = 3\n-        cache[4] = 4\n \n+        cache[3]\n+        cache[2]\n+        cache[1]\n+\n+        # do not use self.assertEqual(cache[1], 1) here, since that\n+        # would mess up usage counts\n         self.assertEqual(len(cache), 3)\n         self.assertIn(1, cache)\n+        self.assertIn(2, cache)\n+        self.assertIn(3, cache)\n+\n+        cache[4] = 4\n+        self.assertEqual(len(cache), 3)\n+        self.assertIn(1, cache)\n+        self.assertIn(2, cache)\n+        self.assertNotIn(3, cache)\n         self.assertIn(4, cache)\n-        self.assertTrue(2 in cache or 3 in cache)\n-        self.assertTrue(2 not in cache or 3 not in cache)\n \n+        cache[4]\n         cache[5] = 5\n         self.assertEqual(len(cache), 3)\n         self.assertIn(1, cache)\n+        self.assertNotIn(2, cache)\n+        self.assertNotIn(3, cache)\n+        self.assertIn(4, cache)\n         self.assertIn(5, cache)\n-        self.assertTrue(2 in cache or 3 in cache or 4 in cache)\n+\n+    def test_lfu_tie_insert_only(self):\n+        cache = LFUCache[int, int](maxsize=3)\n+\n+        cache[1] = 1\n+        cache[2] = 2\n+        cache[3] = 3\n+\n+        # items never retrieved are tied at use count 1, so they are\n+        # evicted in insertion order; the set-based implementation\n+        # used up to v7.2 only fails this from key 17 on\n+        for key in range(4, 20):\n+            cache[key] = key\n+            self.assertEqual(len(cache), 3)\n+            self.assertNotIn(key - 3, cache)\n+            self.assertIn(key - 2, cache)\n+            self.assertIn(key - 1, cache)\n+            self.assertIn(key, cache)\n \n     def test_lfu_getsizeof(self):\n         cache = LFUCache[int, int](maxsize=3, getsizeof=lambda x: x)\n",
+  "src_files": [
+    "src/cachetools/__init__.py"
+  ],
+  "test_files": [
+    "tests/test_lfu.py"
+  ],
+  "selector": [
+    "tests/test_lfu.py::LFUCacheTest::test_lfu_tie",
+    "tests/test_lfu.py::LFUCacheTest::test_lfu_tie_insert_only"
+  ],
+  "fail_to_pass": [
+    "tests.test_lfu.LFUCacheTest::test_lfu_tie",
+    "tests.test_lfu.LFUCacheTest::test_lfu_tie_insert_only"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_lfu.LFUCacheTest::test_lfu_tie",
+      "kind": "failure",
+      "message": "AssertionError: 1 not found in LFUCache({2: 2, 3: 3, 4: 4}, maxsize=3, currsize=3)",
+      "text": "tests/test_lfu.py:51: in test_lfu_tie\n    self.assertIn(1, cache)\nE   AssertionError: 1 not found in LFUCache({2: 2, 3: 3, 4: 4}, maxsize=3, currsize=3)"
+    },
+    {
+      "test": "tests.test_lfu.LFUCacheTest::test_lfu_tie_insert_only",
+      "kind": "failure",
+      "message": "AssertionError: 14 unexpectedly found in LFUCache({14: 14, 15: 15, 17: 17}, maxsize=3, currsize=3)",
+      "text": "tests/test_lfu.py:78: in test_lfu_tie_insert_only\n    self.assertNotIn(key - 3, cache)\nE   AssertionError: 14 unexpectedly found in LFUCache({14: 14, 15: 15, 17: 17}, maxsize=3, currsize=3)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

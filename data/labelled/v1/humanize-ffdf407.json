@@ -1,0 +1,45 @@
+{
+  "id": "humanize-ffdf407",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "ffdf407fdfe1a5738159b989eb2df190ed780448",
+  "parent": "bada0f88b4d115b96d94db1fe73b20579e84fc14",
+  "title": "Support general iterables in `natural_list` (#381)",
+  "src_patch": "diff --git a/src/humanize/lists.py b/src/humanize/lists.py\nindex 525f0e3..36e8ab7 100644\n--- a/src/humanize/lists.py\n+++ b/src/humanize/lists.py\n@@ -4,15 +4,16 @@ from __future__ import annotations\n \n TYPE_CHECKING = False\n if TYPE_CHECKING:\n+    from collections.abc import Iterable\n     from typing import Any\n \n __all__ = [\"natural_list\"]\n \n \n-def natural_list(items: list[Any]) -> str:\n+def natural_list(items: Iterable[Any]) -> str:\n     \"\"\"Natural list.\n \n-    Convert a list of items into a human-readable string with commas and 'and'.\n+    Convert an iterable of items into a human-readable string with commas and 'and'.\n \n     Examples:\n         >>> natural_list([\"one\", \"two\", \"three\"])\n@@ -23,16 +24,17 @@ def natural_list(items: list[Any]) -> str:\n         'one'\n \n     Args:\n-        items (list): An iterable of items.\n+        items (Iterable): An iterable of items.\n \n     Returns:\n         str: A string with commas and 'and' in the right places.\n     \"\"\"\n-    if not items:\n+    item_list = [str(item) for item in items]\n+    if not item_list:\n         return \"\"\n-    if len(items) == 1:\n-        return str(items[0])\n-    elif len(items) == 2:\n-        return f\"{str(items[0])} and {str(items[1])}\"\n+    if len(item_list) == 1:\n+        return item_list[0]\n+    elif len(item_list) == 2:\n+        return f\"{item_list[0]} and {item_list[1]}\"\n     else:\n-        return \", \".join([str(item) for item in items[:-1]]) + f\" and {str(items[-1])}\"\n+        return \", \".join(item_list[:-1]) + f\" and {item_list[-1]}\"\n",
+  "test_patch": "diff --git a/tests/test_lists.py b/tests/test_lists.py\nindex cc514f3..9b3c1b7 100644\n--- a/tests/test_lists.py\n+++ b/tests/test_lists.py\n@@ -1,5 +1,8 @@\n from __future__ import annotations\n \n+from collections.abc import Iterable\n+from typing import Any\n+\n import pytest\n \n import humanize\n@@ -16,9 +19,13 @@ import humanize\n         ([[\"\"]], \"\"),\n         ([[1, 2, 3]], \"1, 2 and 3\"),\n         ([[1, \"two\"]], \"1 and two\"),\n+        ([(\"one\", \"two\", \"three\")], \"one, two and three\"),\n+        ([(\"one\", \"two\")], \"one and two\"),\n+        ([(\"one\",)], \"one\"),\n+        ([{\"one\": 1, \"two\": 2}.keys()], \"one and two\"),\n+        ([(x for x in [\"one\", \"two\", \"three\"])], \"one, two and three\"),\n+        ([range(1, 4)], \"1, 2 and 3\"),\n     ],\n )\n-def test_natural_list(\n-    test_args: list[str] | list[int] | list[str | int], expected: str\n-) -> None:\n+def test_natural_list(test_args: Iterable[Any], expected: str) -> None:\n     assert humanize.natural_list(*test_args) == expected\n",
+  "src_files": [
+    "src/humanize/lists.py"
+  ],
+  "test_files": [
+    "tests/test_lists.py"
+  ],
+  "selector": [
+    "tests/test_lists.py::test_natural_list"
+  ],
+  "fail_to_pass": [
+    "tests.test_lists::test_natural_list[test_args11-one and two]",
+    "tests.test_lists::test_natural_list[test_args12-one, two and three]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_lists::test_natural_list[test_args11-one and two]",
+      "kind": "failure",
+      "message": "TypeError: 'dict_keys' object is not subscriptable",
+      "text": "tests/test_lists.py:31: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/lists.py:36: in natural_list\n    return f\"{str(items[0])} and {str(items[1])}\"\n                  ^^^^^^^^\nE   TypeError: 'dict_keys' object is not subscriptable"
+    },
+    {
+      "test": "tests.test_lists::test_natural_list[test_args12-one, two and three]",
+      "kind": "failure",
+      "message": "TypeError: object of type 'generator' has no len()",
+      "text": "tests/test_lists.py:31: in test_natural_list\n    assert humanize.natural_list(*test_args) == expected\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/humanize/lists.py:33: in natural_list\n    if len(items) == 1:\n       ^^^^^^^^^^\nE   TypeError: object of type 'generator' has no len()"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-57d2e48",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "57d2e4813d9801f97034559e22428bac6f7c6c9b",
+  "parent": "8011b71949e8d8d81a71359cca9477d67a2c9c0b",
+  "title": "Fix #387: Handle obj=None case for inspection in _DescriptorBase.",
+  "src_patch": "diff --git a/src/cachetools/_cachedmethod.py b/src/cachetools/_cachedmethod.py\nindex cdf63d4..9a7a20d 100644\n--- a/src/cachetools/_cachedmethod.py\n+++ b/src/cachetools/_cachedmethod.py\n@@ -77,7 +77,12 @@ class _DescriptorBase:\n \n     def __get__(self, obj, objtype=None):\n         wrapper = self.Wrapper(obj)\n-        if self.__attrname is not None:\n+        if obj is None:\n+            # Return the wrapper itself without modification when accessed\n+            # through the class to support class-level introspection, such\n+            # as for mocking with autospec=True in unittest.mock.\n+            pass\n+        elif self.__attrname is not None:\n             # replace descriptor instance with wrapper in instance dict\n             try:\n                 # In case of a race condition where another thread already replaced\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex e600485..80dd434 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -1,4 +1,5 @@\n import unittest\n+import unittest.mock\n import warnings\n \n \n@@ -673,3 +674,14 @@ class NoneMethodTest(unittest.TestCase):\n \n         with self.assertRaises(TypeError):\n             wrapper.cache_info()\n+\n+\n+class AutospecTest(unittest.TestCase):\n+    def test_autospec_no_warnings(self):\n+\n+        with warnings.catch_warnings(record=True) as w:\n+            warnings.simplefilter(\"always\")\n+\n+            _ = unittest.mock.create_autospec(Cached, instance=True)\n+\n+        self.assertEqual(len(w), 0)\n",
+  "src_files": [
+    "src/cachetools/_cachedmethod.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::AutospecTest::test_autospec_no_warnings"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.AutospecTest::test_autospec_no_warnings"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.AutospecTest::test_autospec_no_warnings",
+      "kind": "failure",
+      "message": "TypeError: No '__dict__' attribute on 'NoneType' instance to cache 'get_cond_info' property.",
+      "text": "tests/test_cachedmethod.py:685: in test_autospec_no_warnings\n    _ = unittest.mock.create_autospec(Cached, instance=True)\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n/usr/local/lib/python3.12/unittest/mock.py:2773: in create_autospec\n    mock = Klass(parent=_parent, _new_parent=_parent, _new_name=_new_name,\n/usr/local/lib/python3.12/unittest/mock.py:2139: in __init__\n    _safe_super(MagicMixin, self).__init__(*args, **kw)\n/usr/local/lib/python3.12/unittest/mock.py:460: in __init__\n    self._mock_add_spec(spec, spec_set, _spec_as_instance, _eat_self)\n/usr/local/lib/python3.12/unittest/mock.py:529: in _mock_add_spec\n    if iscoroutinefunction(getattr(spec, attr, None)):\n                           ^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/cachetools/_cachedmethod.py:95: in __get__\n    raise TypeError(msg) from None\nE   TypeError: No '__dict__' attribute on 'NoneType' instance to cache 'get_cond_info' property."
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

@@ -1,0 +1,60 @@
+{
+  "id": "cachetools-9b7fe6c",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "9b7fe6ca659382158897723205882f0b4126241e",
+  "parent": "72adda62f911ff3fb635c4817635bf9c92b87289",
+  "title": "Deprecate @cached(cache=None).",
+  "src_patch": "diff --git a/src/cachetools/_cached.py b/src/cachetools/_cached.py\nindex 5b09d5a..2c8f63d 100644\n--- a/src/cachetools/_cached.py\n+++ b/src/cachetools/_cached.py\n@@ -3,6 +3,7 @@\n __all__ = ()\n \n import functools\n+import warnings\n \n # At least for now, the implementation prefers clarity and performance\n # over ease of maintenance, thus providing separate wrappers for\n@@ -227,6 +228,13 @@ def _uncached(func):\n \n \n def _wrapper(func, cache, key, lock=None, cond=None, info=None):\n+    if cache is None:\n+        warnings.warn(\n+            \"@cachetools.cached(cache=None) is deprecated\",\n+            DeprecationWarning,\n+            stacklevel=3,\n+        )\n+\n     if info is not None:\n         if cache is None:\n             wrapper = _uncached_info(func, info)\n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex aedb38a..753aabd 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -1,4 +1,5 @@\n import unittest\n+import warnings\n \n import cachetools\n import cachetools.keys\n@@ -404,26 +405,34 @@ class NoneWrapperTest(unittest.TestCase):\n         return args + tuple(kwargs.items())\n \n     def test_decorator(self):\n-        wrapper = cachetools.cached(None)(self.func)\n+        with warnings.catch_warnings(record=True) as w:\n+            wrapper = cachetools.cached(None)(self.func)\n+            self.assertIs(w[0].category, DeprecationWarning)\n \n         self.assertEqual(wrapper(0), (0,))\n         self.assertEqual(wrapper(1), (1,))\n         self.assertEqual(wrapper(1, foo=\"bar\"), (1, (\"foo\", \"bar\")))\n \n     def test_decorator_attributes(self):\n-        wrapper = cachetools.cached(None)(self.func)\n+        with warnings.catch_warnings(record=True) as w:\n+            wrapper = cachetools.cached(None)(self.func)\n+            self.assertIs(w[0].category, DeprecationWarning)\n \n         self.assertIs(wrapper.cache, None)\n         self.assertIs(wrapper.cache_key, cachetools.keys.hashkey)\n         self.assertIs(wrapper.cache_lock, None)\n \n     def test_decorator_clear(self):\n-        wrapper = cachetools.cached(None)(self.func)\n+        with warnings.catch_warnings(record=True) as w:\n+            wrapper = cachetools.cached(None)(self.func)\n+            self.assertIs(w[0].category, DeprecationWarning)\n \n         wrapper.cache_clear()  # no-op\n \n     def test_decorator_info(self):\n-        wrapper = cachetools.cached(None, info=True)(self.func)\n+        with warnings.catch_warnings(record=True) as w:\n+            wrapper = cachetools.cached(None, info=True)(self.func)\n+            self.assertIs(w[0].category, DeprecationWarning)\n \n         self.assertEqual(wrapper.cache_info(), (0, 0, 0, 0))\n         self.assertEqual(wrapper(0), (0,))\n",
+  "src_files": [
+    "src/cachetools/_cached.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::NoneWrapperTest::test_decorator",
+    "tests/test_cached.py::NoneWrapperTest::test_decorator_attributes",
+    "tests/test_cached.py::NoneWrapperTest::test_decorator_clear",
+    "tests/test_cached.py::NoneWrapperTest::test_decorator_info"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.NoneWrapperTest::test_decorator",
+    "tests.test_cached.NoneWrapperTest::test_decorator_attributes",
+    "tests.test_cached.NoneWrapperTest::test_decorator_clear",
+    "tests.test_cached.NoneWrapperTest::test_decorator_info"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.NoneWrapperTest::test_decorator",
+      "kind": "failure",
+      "message": "IndexError: list index out of range",
+      "text": "tests/test_cached.py:410: in test_decorator\n    self.assertIs(w[0].category, DeprecationWarning)\n                  ^^^^\nE   IndexError: list index out of range"
+    },
+    {
+      "test": "tests.test_cached.NoneWrapperTest::test_decorator_attributes",
+      "kind": "failure",
+      "message": "IndexError: list index out of range",
+      "text": "tests/test_cached.py:419: in test_decorator_attributes\n    self.assertIs(w[0].category, DeprecationWarning)\n                  ^^^^\nE   IndexError: list index out of range"
+    },
+    {
+      "test": "tests.test_cached.NoneWrapperTest::test_decorator_clear",
+      "kind": "failure",
+      "message": "IndexError: list index out of range",
+      "text": "tests/test_cached.py:428: in test_decorator_clear\n    self.assertIs(w[0].category, DeprecationWarning)\n                  ^^^^\nE   IndexError: list index out of range"
+    },
+    {
+      "test": "tests.test_cached.NoneWrapperTest::test_decorator_info",
+      "kind": "failure",
+      "message": "IndexError: list index out of range",
+      "text": "tests/test_cached.py:435: in test_decorator_info\n    self.assertIs(w[0].category, DeprecationWarning)\n                  ^^^^\nE   IndexError: list index out of range"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

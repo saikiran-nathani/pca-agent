@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-5cf074f",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "5cf074fc11f51f540b1af65d8ec7ad5297c4f66a",
+  "parent": "163d67d7b16287fb30a2986fd35898092a4d475c",
+  "title": "Improve error message for decorators applied on top of @cachedmethod.",
+  "src_patch": "diff --git a/src/cachetools/_descriptor.py b/src/cachetools/_descriptor.py\nindex 510b202..7357a61 100644\n--- a/src/cachetools/_descriptor.py\n+++ b/src/cachetools/_descriptor.py\n@@ -78,9 +78,14 @@ class _MethodDescriptor:\n     def _lookup(owner, name):\n         return owner.__dict__[name]\n \n-    # called for @classmethod since Python 3.13\n+    # called by whatever wraps the descriptor: @classmethod since Python\n+    # 3.13, @staticmethod, @property or any other function decorator\n     def __call__(self, /, *args, **kwargs):\n-        raise TypeError(\"Decorating class methods is not supported\")\n+        raise TypeError(\n+            \"Cannot call @cachedmethod descriptor directly: @cachedmethod must \"\n+            \"be the outermost decorator, and decorating class methods, static \"\n+            \"methods or properties is not supported\"\n+        )\n \n     def __get_unbound(self):\n         # created once and shared by all class accesses\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 506a9ef..57f5274 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -1176,3 +1176,30 @@ class ClassMethodTest(unittest.TestCase):\n \n         with self.assertRaisesRegex(TypeError, \"class method\"):\n             self.Cached.get_class(42)  # type: ignore\n+\n+    def test_outer_decorator(self):\n+        import functools\n+\n+        def decorator(method):\n+            @functools.wraps(method)\n+            def wrapper(*args, **kwargs):\n+                return method(*args, **kwargs)\n+\n+            return wrapper\n+\n+        class Decorated(Cached):\n+            @decorator\n+            @cachedmethod(lambda self: self.cache)\n+            def get_inner(self, value):\n+                return 42\n+\n+            @cachedmethod(lambda self: self.cache)\n+            @decorator\n+            def get_outer(self, value):\n+                return 42\n+\n+        decorated = Decorated({})\n+        with self.assertRaisesRegex(TypeError, \"outermost decorator\"):\n+            decorated.get_inner(42)\n+        self.assertEqual(decorated.get_outer(42), 42)\n+        self.assertEqual(decorated.cache, {(42,): 42})\n",
+  "src_files": [
+    "src/cachetools/_descriptor.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::ClassMethodTest::test_outer_decorator"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.ClassMethodTest::test_outer_decorator"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.ClassMethodTest::test_outer_decorator",
+      "kind": "failure",
+      "message": "AssertionError: \"outermost decorator\" does not match \"Decorating class methods is not supported\"",
+      "text": "TypeError: Decorating class methods is not supported\n\nDuring handling of the above exception, another exception occurred:\ntests/test_cachedmethod.py:1202: in test_outer_decorator\n    with self.assertRaisesRegex(TypeError, \"outermost decorator\"):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   AssertionError: \"outermost decorator\" does not match \"Decorating class methods is not supported\""
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

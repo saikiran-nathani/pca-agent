@@ -1,0 +1,36 @@
+{
+  "id": "marshmallow-252090c",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "252090c7c707166cf4fcfcdc73eb4376b7bbc4b7",
+  "parent": "65374df0c31cdc45acc4435741779298201306a2",
+  "title": "Fix nested partial to use attr_name instead of data_key for prefix (#2903)",
+  "src_patch": "diff --git a/src/marshmallow/schema.py b/src/marshmallow/schema.py\nindex d4a853b2..4288f050 100644\n--- a/src/marshmallow/schema.py\n+++ b/src/marshmallow/schema.py\n@@ -654,7 +654,7 @@ class Schema(metaclass=SchemaMeta):\n                 d_kwargs = {}\n                 # Allow partial loading of nested schemas.\n                 if partial_is_collection:\n-                    prefix = field_name + \".\"\n+                    prefix = attr_name + \".\"\n                     len_prefix = len(prefix)\n                     sub_partial = [\n                         f[len_prefix:] for f in partial if f.startswith(prefix)\n",
+  "test_patch": "diff --git a/tests/test_deserialization.py b/tests/test_deserialization.py\nindex f09fbec4..d69ce14c 100644\n--- a/tests/test_deserialization.py\n+++ b/tests/test_deserialization.py\n@@ -2307,6 +2307,26 @@ class TestValidation:\n         with pytest.raises(ValidationError):\n             SchemaB().load({\"z\": {\"x\": 0}})\n \n+    def test_nested_partial_tuple_with_data_key(self):\n+        class AddressSchema(Schema):\n+            zip_code = fields.String(required=True)\n+            city = fields.String(required=True)\n+\n+        class PersonSchema(Schema):\n+            address = fields.Nested(\n+                AddressSchema, data_key=\"homeAddress\", required=True\n+            )\n+\n+        data = {\"homeAddress\": {\"city\": \"Springfield\"}}\n+        # partial uses attr_name (\"address.zip_code\"), not data_key\n+        result = PersonSchema().load(data, partial=(\"address.zip_code\",))\n+        assert result[\"address\"][\"city\"] == \"Springfield\"\n+        assert \"zip_code\" not in result[\"address\"]\n+        # Without partial, it should fail on the missing required field\n+        with pytest.raises(ValidationError) as excinfo:\n+            PersonSchema().load(data)\n+        assert \"zip_code\" in excinfo.value.messages[\"homeAddress\"]\n+\n \n @pytest.mark.parametrize(\"FieldClass\", ALL_FIELDS)\n def test_required_field_failure(FieldClass):\n",
+  "src_files": [
+    "src/marshmallow/schema.py"
+  ],
+  "test_files": [
+    "tests/test_deserialization.py"
+  ],
+  "selector": [
+    "tests/test_deserialization.py::TestValidation::test_nested_partial_tuple_with_data_key"
+  ],
+  "fail_to_pass": [
+    "tests.test_deserialization.TestValidation::test_nested_partial_tuple_with_data_key"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_deserialization.TestValidation::test_nested_partial_tuple_with_data_key",
+      "kind": "failure",
+      "message": "marshmallow.exceptions.ValidationError: {'homeAddress': {'zip_code': ['Missing data for required field.']}}",
+      "text": "tests/test_deserialization.py:2322: in test_nested_partial_tuple_with_data_key\n    result = PersonSchema().load(data, partial=(\"address.zip_code\",))\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nsrc/marshmallow/schema.py:730: in load\n    return self._do_load(\nsrc/marshmallow/schema.py:938: in _do_load\n    raise exc\nE   marshmallow.exceptions.ValidationError: {'homeAddress': {'zip_code': ['Missing data for required field.']}}"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Fix nested partial to use attr_name instead of data_key\n\nWhen building dot-delimited sub_partial for nested schemas, the prefix\nwas computed from field_name (which is data_key when set) instead of\nattr_name. Since users specify partial fields using attribute names like\npartial=(\"nested_field.child\",), the prefix needs to match attr_name.\n\nWhen data_key differs from attr_name, the prefix mismatch caused the\nnested partial list to always be empty, so the nested schema never\nreceived the partial option and required fields raised unexpected\nvalidation errors.\n\n* Add test for nested partial with data_key using attr_name prefix\n\n* Update authors and changelog\n\n---------\n\nCo-authored-by: Jared Deckard <jared@shademaps.com>\nCo-authored-by: Steven Loria <git@stevenloria.com>",
+  "notes": ""
+}

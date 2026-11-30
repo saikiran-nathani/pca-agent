@@ -1,0 +1,110 @@
+{
+  "id": "cachetools-e0b98aa",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "e0b98aa418a0b933abbe8146a0b6f65ed3b207b7",
+  "parent": "e0dde4e5d0eea45a648e51810c5a488831b40d4d",
+  "title": "Add optional \"condition\" parameter to @cached.",
+  "src_patch": "diff --git a/src/cachetools/__init__.py b/src/cachetools/__init__.py\nindex 3427fb8..3b21ade 100644\n--- a/src/cachetools/__init__.py\n+++ b/src/cachetools/__init__.py\n@@ -594,11 +594,21 @@ _CacheInfo = collections.namedtuple(\n )\n \n \n-def cached(cache, key=keys.hashkey, lock=None, info=False):\n+def cached(cache, key=keys.hashkey, lock=None, condition=None, info=False):\n     \"\"\"Decorator to wrap a function with a memoizing callable that saves\n     results in a cache.\n \n     \"\"\"\n+    if isinstance(condition, bool):\n+        from warnings import warn\n+\n+        warn(\n+            \"passing `info` as positional parameter is deprecated\",\n+            DeprecationWarning,\n+            stacklevel=2,\n+        )\n+        info = condition\n+        condition = None\n \n     def decorator(func):\n         if info:\n@@ -617,9 +627,9 @@ def cached(cache, key=keys.hashkey, lock=None, info=False):\n                 def make_info(hits, misses):\n                     return _CacheInfo(hits, misses, 0, 0)\n \n-            wrapper = _cached_wrapper(func, cache, key, lock, info=make_info)\n+            wrapper = _cached_wrapper(func, cache, key, lock, condition, info=make_info)\n         else:\n-            wrapper = _cached_wrapper(func, cache, key, lock)\n+            wrapper = _cached_wrapper(func, cache, key, lock, condition)\n \n         wrapper.cache = cache\n         wrapper.cache_key = key\ndiff --git a/src/cachetools/_decorators.py b/src/cachetools/_decorators.py\nindex ed66c46..0e3fd9a 100644\n--- a/src/cachetools/_decorators.py\n+++ b/src/cachetools/_decorators.py\n@@ -1,14 +1,14 @@\n \"\"\"Extensible memoizing decorator helpers.\"\"\"\n \n \n-def _cached_cond_info(func, cache, key, cond, info):\n+def _cached_condition_info(func, cache, key, lock, cond, info):\n     hits = misses = 0\n     pending = set()\n \n     def wrapper(*args, **kwargs):\n         nonlocal hits, misses\n         k = key(*args, **kwargs)\n-        with cond:\n+        with lock:\n             cond.wait_for(lambda: k not in pending)\n             try:\n                 result = cache[k]\n@@ -19,25 +19,25 @@ def _cached_cond_info(func, cache, key, cond, info):\n                 misses += 1\n         try:\n             v = func(*args, **kwargs)\n-            with cond:\n+            with lock:\n                 try:\n                     cache[k] = v\n                 except ValueError:\n                     pass  # value too large\n                 return v\n         finally:\n-            with cond:\n+            with lock:\n                 pending.remove(k)\n                 cond.notify_all()\n \n     def cache_clear():\n         nonlocal hits, misses\n-        with cond:\n+        with lock:\n             cache.clear()\n             hits = misses = 0\n \n     def cache_info():\n-        with cond:\n+        with lock:\n             return info(hits, misses)\n \n     wrapper.cache_clear = cache_clear\n@@ -127,6 +127,39 @@ def _uncached_info(func, info):\n     return wrapper\n \n \n+def _cached_condition(func, cache, key, lock, cond):\n+    pending = set()\n+\n+    def wrapper(*args, **kwargs):\n+        k = key(*args, **kwargs)\n+        with lock:\n+            cond.wait_for(lambda: k not in pending)\n+            try:\n+                result = cache[k]\n+                return result\n+            except KeyError:\n+                pending.add(k)\n+        try:\n+            v = func(*args, **kwargs)\n+            with lock:\n+                try:\n+                    cache[k] = v\n+                except ValueError:\n+                    pass  # value too large\n+                return v\n+        finally:\n+            with lock:\n+                pending.remove(k)\n+                cond.notify_all()\n+\n+    def cache_clear():\n+        with lock:\n+            cache.clear()\n+\n+    wrapper.cache_clear = cache_clear\n+    return wrapper\n+\n+\n def _cached_locked(func, cache, key, lock):\n     def wrapper(*args, **kwargs):\n         k = key(*args, **kwargs)\n@@ -236,19 +269,25 @@ def _cached_wrapper(func, cache, key, lock=None, cond=None, info=None):\n     if info is not None:\n         if cache is None:\n             wrapper = _uncached_info(func, info)\n-        elif lock is None:\n-            wrapper = _cached_unlocked_info(func, cache, key, info)\n-        elif hasattr(lock, \"wait_for\") and hasattr(lock, \"notify_all\"):\n-            wrapper = _cached_cond_info(func, cache, key, lock, info)\n-        else:\n+        elif cond is not None and lock is not None:\n+            wrapper = _cached_condition_info(func, cache, key, lock, cond, info)\n+        elif cond is not None:\n+            wrapper = _cached_condition_info(func, cache, key, cond, cond, info)\n+        elif lock is not None:\n             wrapper = _cached_locked_info(func, cache, key, lock, info)\n+        else:\n+            wrapper = _cached_unlocked_info(func, cache, key, info)\n     else:\n         if cache is None:\n             wrapper = _uncached(func)\n-        elif lock is None:\n-            wrapper = _cached_unlocked(func, cache, key)\n-        else:\n+        elif cond is not None and lock is not None:\n+            wrapper = _cached_condition(func, cache, key, lock, cond)\n+        elif cond is not None:\n+            wrapper = _cached_condition(func, cache, key, cond, cond)\n+        elif lock is not None:\n             wrapper = _cached_locked(func, cache, key, lock)\n+        else:\n+            wrapper = _cached_unlocked(func, cache, key)\n         wrapper.cache_info = None\n     return wrapper\n \ndiff --git a/src/cachetools/func.py b/src/cachetools/func.py\nindex 91f59e3..20f0a0a 100644\n--- a/src/cachetools/func.py\n+++ b/src/cachetools/func.py\n@@ -29,7 +29,7 @@ class _UnboundTTLCache(TTLCache):\n def _cache(cache, maxsize, typed):\n     def decorator(func):\n         key = keys.typedkey if typed else keys.hashkey\n-        wrapper = cached(cache=cache, key=key, lock=Condition(), info=True)(func)\n+        wrapper = cached(cache=cache, key=key, condition=Condition(), info=True)(func)\n         wrapper.cache_parameters = lambda: {\"maxsize\": maxsize, \"typed\": typed}\n         return wrapper\n \n",
+  "test_patch": "diff --git a/tests/test_cached.py b/tests/test_cached.py\nindex 49ebeb2..887a9f7 100644\n--- a/tests/test_cached.py\n+++ b/tests/test_cached.py\n@@ -1,4 +1,5 @@\n import unittest\n+import warnings\n \n import cachetools\n import cachetools.keys\n@@ -15,6 +16,19 @@ class CountedLock:\n         pass\n \n \n+class CountedCondition(CountedLock):\n+    def __init__(self):\n+        CountedLock.__init__(self)\n+        self.wait_count = 0\n+        self.notify_count = 0\n+\n+    def wait_for(self, predicate):\n+        self.wait_count += 1\n+\n+    def notify_all(self):\n+        self.notify_count += 1\n+\n+\n class DecoratorTestMixin:\n     def cache(self, minsize):\n         raise NotImplementedError\n@@ -95,6 +109,45 @@ class DecoratorTestMixin:\n         self.assertEqual(wrapper(1), 1)\n         self.assertEqual(lock.count, 5)\n \n+    def test_decorator_condition(self):\n+        cache = self.cache(2)\n+        lock = cond = CountedCondition()\n+        wrapper = cachetools.cached(cache, condition=cond)(self.func)\n+\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(lock.count, 3)\n+        self.assertEqual(cond.wait_count, 1)\n+        self.assertEqual(cond.notify_count, 1)\n+        self.assertEqual(wrapper(1), 1)\n+        self.assertEqual(lock.count, 6)\n+        self.assertEqual(cond.wait_count, 2)\n+        self.assertEqual(cond.notify_count, 2)\n+        self.assertEqual(wrapper(1), 1)\n+        self.assertEqual(lock.count, 7)\n+        self.assertEqual(cond.wait_count, 3)\n+        self.assertEqual(cond.notify_count, 2)\n+\n+    def test_decorator_lock_condition(self):\n+        cache = self.cache(2)\n+        lock = CountedLock()\n+        cond = CountedCondition()\n+        wrapper = cachetools.cached(cache, lock=lock, condition=cond)(self.func)\n+\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(lock.count, 3)\n+        self.assertEqual(cond.wait_count, 1)\n+        self.assertEqual(cond.notify_count, 1)\n+        self.assertEqual(wrapper(1), 1)\n+        self.assertEqual(lock.count, 6)\n+        self.assertEqual(cond.wait_count, 2)\n+        self.assertEqual(cond.notify_count, 2)\n+        self.assertEqual(wrapper(1), 1)\n+        self.assertEqual(lock.count, 7)\n+        self.assertEqual(cond.wait_count, 3)\n+        self.assertEqual(cond.notify_count, 2)\n+\n     def test_decorator_wrapped(self):\n         cache = self.cache(2)\n         wrapper = cachetools.cached(cache)(self.func)\n@@ -145,6 +198,17 @@ class DecoratorTestMixin:\n         self.assertEqual(len(cache), 0)\n         self.assertEqual(lock.count, 3)\n \n+    def test_decorator_clear_condition(self):\n+        cache = self.cache(2)\n+        lock = cond = CountedCondition()\n+        wrapper = cachetools.cached(cache, condition=cond)(self.func)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(len(cache), 1)\n+        self.assertEqual(lock.count, 3)\n+        wrapper.cache_clear()\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(lock.count, 4)\n+\n \n class CacheWrapperTest(unittest.TestCase, DecoratorTestMixin):\n     def cache(self, minsize):\n@@ -188,6 +252,69 @@ class CacheWrapperTest(unittest.TestCase, DecoratorTestMixin):\n         self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n         self.assertEqual(lock.count, 11)\n \n+    def test_decorator_lock_info_deprecated(self):\n+        cache = self.cache(2)\n+        key = cachetools.keys.hashkey\n+        lock = CountedLock()\n+        with warnings.catch_warnings(record=True) as w:\n+            warnings.simplefilter(\"always\")\n+            # passing `\u00ecnfo` as positional parameter is deprecated\n+            wrapper = cachetools.cached(cache, key, lock, True)(self.func)\n+        self.assertEqual(len(w), 1)\n+        self.assertIs(w[0].category, DeprecationWarning)\n+        self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n+\n+    def test_decorator_condition_info(self):\n+        cache = self.cache(2)\n+        lock = cond = CountedCondition()\n+        wrapper = cachetools.cached(cache, condition=cond, info=True)(self.func)\n+        self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n+        self.assertEqual(lock.count, 1)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(lock.count, 4)\n+        self.assertEqual(wrapper.cache_info(), (0, 1, 2, 1))\n+        self.assertEqual(lock.count, 5)\n+        self.assertEqual(wrapper(1), 1)\n+        self.assertEqual(lock.count, 8)\n+        self.assertEqual(wrapper.cache_info(), (0, 2, 2, 2))\n+        self.assertEqual(lock.count, 9)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(lock.count, 10)\n+        self.assertEqual(wrapper.cache_info(), (1, 2, 2, 2))\n+        self.assertEqual(lock.count, 11)\n+        wrapper.cache_clear()\n+        self.assertEqual(lock.count, 12)\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n+        self.assertEqual(lock.count, 13)\n+\n+    def test_decorator_lock_condition_info(self):\n+        cache = self.cache(2)\n+        lock = CountedLock()\n+        cond = CountedCondition()\n+        wrapper = cachetools.cached(cache, lock=lock, condition=cond, info=True)(\n+            self.func\n+        )\n+        self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n+        self.assertEqual(lock.count, 1)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(lock.count, 4)\n+        self.assertEqual(wrapper.cache_info(), (0, 1, 2, 1))\n+        self.assertEqual(lock.count, 5)\n+        self.assertEqual(wrapper(1), 1)\n+        self.assertEqual(lock.count, 8)\n+        self.assertEqual(wrapper.cache_info(), (0, 2, 2, 2))\n+        self.assertEqual(lock.count, 9)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(lock.count, 10)\n+        self.assertEqual(wrapper.cache_info(), (1, 2, 2, 2))\n+        self.assertEqual(lock.count, 11)\n+        wrapper.cache_clear()\n+        self.assertEqual(lock.count, 12)\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(wrapper.cache_info(), (0, 0, 2, 0))\n+        self.assertEqual(lock.count, 13)\n+\n     def test_zero_size_cache_decorator(self):\n         cache = self.cache(0)\n         wrapper = cachetools.cached(cache)(self.func)\n@@ -206,6 +333,16 @@ class CacheWrapperTest(unittest.TestCase, DecoratorTestMixin):\n         self.assertEqual(len(cache), 0)\n         self.assertEqual(lock.count, 2)\n \n+    def test_zero_size_cache_decorator_condition(self):\n+        cache = self.cache(0)\n+        lock = cond = CountedCondition()\n+        wrapper = cachetools.cached(cache, condition=cond)(self.func)\n+\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(wrapper(0), 0)\n+        self.assertEqual(len(cache), 0)\n+        self.assertEqual(lock.count, 3)\n+\n     def test_zero_size_cache_decorator_info(self):\n         cache = self.cache(0)\n         wrapper = cachetools.cached(cache, info=True)(self.func)\n",
+  "src_files": [
+    "src/cachetools/__init__.py",
+    "src/cachetools/_decorators.py",
+    "src/cachetools/func.py"
+  ],
+  "test_files": [
+    "tests/test_cached.py"
+  ],
+  "selector": [
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_clear_condition",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_condition",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_condition_info",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_lock_condition",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_lock_condition_info",
+    "tests/test_cached.py::CacheWrapperTest::test_decorator_lock_info_deprecated",
+    "tests/test_cached.py::CacheWrapperTest::test_zero_size_cache_decorator_condition",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_clear_condition",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_condition",
+    "tests/test_cached.py::DictWrapperTest::test_decorator_lock_condition"
+  ],
+  "fail_to_pass": [
+    "tests.test_cached.CacheWrapperTest::test_decorator_clear_condition",
+    "tests.test_cached.CacheWrapperTest::test_decorator_condition",
+    "tests.test_cached.CacheWrapperTest::test_decorator_condition_info",
+    "tests.test_cached.CacheWrapperTest::test_decorator_lock_condition",
+    "tests.test_cached.CacheWrapperTest::test_decorator_lock_condition_info",
+    "tests.test_cached.CacheWrapperTest::test_decorator_lock_info_deprecated",
+    "tests.test_cached.CacheWrapperTest::test_zero_size_cache_decorator_condition",
+    "tests.test_cached.DictWrapperTest::test_decorator_clear_condition",
+    "tests.test_cached.DictWrapperTest::test_decorator_condition",
+    "tests.test_cached.DictWrapperTest::test_decorator_lock_condition"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_clear_condition",
+      "kind": "failure",
+      "message": "TypeError: cached() got an unexpected keyword argument 'condition'",
+      "text": "tests/test_cached.py:204: in test_decorator_clear_condition\n    wrapper = cachetools.cached(cache, condition=cond)(self.func)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: cached() got an unexpected keyword argument 'condition'"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_condition",
+      "kind": "failure",
+      "message": "TypeError: cached() got an unexpected keyword argument 'condition'",
+      "text": "tests/test_cached.py:115: in test_decorator_condition\n    wrapper = cachetools.cached(cache, condition=cond)(self.func)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: cached() got an unexpected keyword argument 'condition'"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_condition_info",
+      "kind": "failure",
+      "message": "TypeError: cached() got an unexpected keyword argument 'condition'",
+      "text": "tests/test_cached.py:270: in test_decorator_condition_info\n    wrapper = cachetools.cached(cache, condition=cond, info=True)(self.func)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: cached() got an unexpected keyword argument 'condition'"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_lock_condition",
+      "kind": "failure",
+      "message": "TypeError: cached() got an unexpected keyword argument 'condition'",
+      "text": "tests/test_cached.py:135: in test_decorator_lock_condition\n    wrapper = cachetools.cached(cache, lock=lock, condition=cond)(self.func)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: cached() got an unexpected keyword argument 'condition'"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_lock_condition_info",
+      "kind": "failure",
+      "message": "TypeError: cached() got an unexpected keyword argument 'condition'",
+      "text": "tests/test_cached.py:295: in test_decorator_lock_condition_info\n    wrapper = cachetools.cached(cache, lock=lock, condition=cond, info=True)(\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: cached() got an unexpected keyword argument 'condition'"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_decorator_lock_info_deprecated",
+      "kind": "failure",
+      "message": "AssertionError: 0 != 1",
+      "text": "tests/test_cached.py:263: in test_decorator_lock_info_deprecated\n    self.assertEqual(len(w), 1)\nE   AssertionError: 0 != 1"
+    },
+    {
+      "test": "tests.test_cached.CacheWrapperTest::test_zero_size_cache_decorator_condition",
+      "kind": "failure",
+      "message": "TypeError: cached() got an unexpected keyword argument 'condition'",
+      "text": "tests/test_cached.py:339: in test_zero_size_cache_decorator_condition\n    wrapper = cachetools.cached(cache, condition=cond)(self.func)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: cached() got an unexpected keyword argument 'condition'"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_clear_condition",
+      "kind": "failure",
+      "message": "TypeError: cached() got an unexpected keyword argument 'condition'",
+      "text": "tests/test_cached.py:204: in test_decorator_clear_condition\n    wrapper = cachetools.cached(cache, condition=cond)(self.func)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: cached() got an unexpected keyword argument 'condition'"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_condition",
+      "kind": "failure",
+      "message": "TypeError: cached() got an unexpected keyword argument 'condition'",
+      "text": "tests/test_cached.py:115: in test_decorator_condition\n    wrapper = cachetools.cached(cache, condition=cond)(self.func)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: cached() got an unexpected keyword argument 'condition'"
+    },
+    {
+      "test": "tests.test_cached.DictWrapperTest::test_decorator_lock_condition",
+      "kind": "failure",
+      "message": "TypeError: cached() got an unexpected keyword argument 'condition'",
+      "text": "tests/test_cached.py:135: in test_decorator_lock_condition\n    wrapper = cachetools.cached(cache, lock=lock, condition=cond)(self.func)\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   TypeError: cached() got an unexpected keyword argument 'condition'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

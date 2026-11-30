@@ -1,0 +1,278 @@
+{
+  "id": "humanize-0f5d294",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "0f5d2948d674a88a611f8e341c0df520767b1b80",
+  "parent": "58d10b43175a22eb9ece2c6f3dcff6b6b681e2df",
+  "title": "Precisedelta rounding (#254)",
+  "src_patch": "diff --git a/src/humanize/time.py b/src/humanize/time.py\nindex 3559546..0ea316d 100644\n--- a/src/humanize/time.py\n+++ b/src/humanize/time.py\n@@ -65,7 +65,9 @@ def _abs_timedelta(delta: dt.timedelta) -> dt.timedelta:\n     return delta\n \n \n-def _date_and_delta(value: Any, *, now: dt.datetime | None = None) -> tuple[Any, Any]:\n+def _date_and_delta(\n+    value: Any, *, now: dt.datetime | None = None, precise: bool = False\n+) -> tuple[Any, Any]:\n     \"\"\"Turn a value into a date and a timedelta which represents how long ago it was.\n \n     If that's not possible, return `(None, value)`.\n@@ -82,7 +84,7 @@ def _date_and_delta(value: Any, *, now: dt.datetime | None = None) -> tuple[Any,\n         delta = value\n     else:\n         try:\n-            value = int(value)\n+            value = value if precise else int(value)\n             delta = dt.timedelta(seconds=value)\n             date = now - delta\n         except (ValueError, TypeError):\n@@ -345,77 +347,43 @@ def _quotient_and_remainder(\n     unit: Unit,\n     minimum_unit: Unit,\n     suppress: Iterable[Unit],\n+    format: str,\n ) -> tuple[float, float]:\n-    \"\"\"Divide `value` by `divisor` returning the quotient and remainder.\n+    \"\"\"Divide `value` by `divisor`, returning the quotient and remainder.\n \n-    If `unit` is `minimum_unit`, makes the quotient a float number and the remainder\n-    will be zero. The rational is that if `unit` is the unit of the quotient, we cannot\n-    represent the remainder because it would require a unit smaller than the\n-    `minimum_unit`.\n+    If `unit` is `minimum_unit`, the quotient will be the rounding of `value / divisor`\n+    according to the `format` string and the remainder will be zero. The rationale is\n+    that if `unit` is the unit of the quotient, we cannot represent the remainder\n+    because it would require a unit smaller than the `minimum_unit`.\n \n     >>> from humanize.time import _quotient_and_remainder, Unit\n-    >>> _quotient_and_remainder(36, 24, Unit.DAYS, Unit.DAYS, [])\n+    >>> _quotient_and_remainder(36, 24, Unit.DAYS, Unit.DAYS, [], \"%0.2f\")\n     (1.5, 0)\n \n-    If unit is in `suppress`, the quotient will be zero and the remainder will be the\n+    If `unit` is in `suppress`, the quotient will be zero and the remainder will be the\n     initial value. The idea is that if we cannot use `unit`, we are forced to use a\n-    lower unit so we cannot do the division.\n+    lower unit, so we cannot do the division.\n \n-    >>> _quotient_and_remainder(36, 24, Unit.DAYS, Unit.HOURS, [Unit.DAYS])\n+    >>> _quotient_and_remainder(36, 24, Unit.DAYS, Unit.HOURS, [Unit.DAYS], \"%0.2f\")\n     (0, 36)\n \n-    In other case return quotient and remainder as `divmod` would do it.\n+    In other cases, return the quotient and remainder as `divmod` would do it.\n \n-    >>> _quotient_and_remainder(36, 24, Unit.DAYS, Unit.HOURS, [])\n+    >>> _quotient_and_remainder(36, 24, Unit.DAYS, Unit.HOURS, [], \"%0.2f\")\n     (1, 12)\n \n     \"\"\"\n     if unit == minimum_unit:\n-        return value / divisor, 0\n+        return _rounding_by_fmt(format, value / divisor), 0\n \n     if unit in suppress:\n         return 0, value\n \n-    return divmod(value, divisor)\n-\n-\n-def _carry(\n-    value1: float,\n-    value2: float,\n-    ratio: float,\n-    unit: Unit,\n-    min_unit: Unit,\n-    suppress: Iterable[Unit],\n-) -> tuple[float, float]:\n-    \"\"\"Return a tuple with two values.\n-\n-    If the unit is in `suppress`, multiply `value1` by `ratio` and add it to `value2`\n-    (carry to right). The idea is that if we cannot represent `value1` we need to\n-    represent it in a lower unit.\n-\n-    >>> from humanize.time import _carry, Unit\n-    >>> _carry(2, 6, 24, Unit.DAYS, Unit.SECONDS, [Unit.DAYS])\n-    (0, 54)\n-\n-    If the unit is the minimum unit, `value2` is divided by `ratio` and added to\n-    `value1` (carry to left). We assume that `value2` has a lower unit so we need to\n-    carry it to `value1`.\n-\n-    >>> _carry(2, 6, 24, Unit.DAYS, Unit.DAYS, [])\n-    (2.25, 0)\n-\n-    Otherwise, just return the same input:\n-\n-    >>> _carry(2, 6, 24, Unit.DAYS, Unit.SECONDS, [])\n-    (2, 6)\n-    \"\"\"\n-    if unit == min_unit:\n-        return value1 + value2 / ratio, 0\n-\n-    if unit in suppress:\n-        return 0, value2 + value1 * ratio\n-\n-    return value1, value2\n+    # Convert the remainder back to integer is necessary for months. 1 month is 30.5\n+    # days on average, but if we have 31 days, we want to count is as a whole month,\n+    # and not as 1 month plus a remainder of 0.5 days.\n+    q, r = divmod(value, divisor)\n+    return q, int(r)\n \n \n def _suitable_minimum_unit(min_unit: Unit, suppress: Iterable[Unit]) -> Unit:\n@@ -464,12 +432,12 @@ def _suppress_lower_units(min_unit: Unit, suppress: Iterable[Unit]) -> set[Unit]\n \n \n def precisedelta(\n-    value: dt.timedelta | int | None,\n+    value: dt.timedelta | float | None,\n     minimum_unit: str = \"seconds\",\n     suppress: Iterable[str] = (),\n     format: str = \"%0.2f\",\n ) -> str:\n-    \"\"\"Return a precise representation of a timedelta.\n+    \"\"\"Return a precise representation of a timedelta or number of seconds.\n \n     ```pycon\n     >>> import datetime as dt\n@@ -535,14 +503,14 @@ def precisedelta(\n \n     ```\n     \"\"\"\n-    date, delta = _date_and_delta(value)\n+    date, delta = _date_and_delta(value, precise=True)\n     if date is None:\n         return str(value)\n \n     suppress_set = {Unit[s.upper()] for s in suppress}\n \n-    # Find a suitable minimum unit (it can be greater the one that the\n-    # user gave us if it is suppressed).\n+    # Find a suitable minimum unit (it can be greater than the one that the\n+    # user gave us, if that one is suppressed).\n     min_unit = Unit[minimum_unit.upper()]\n     min_unit = _suitable_minimum_unit(min_unit, suppress_set)\n     del minimum_unit\n@@ -572,27 +540,57 @@ def precisedelta(\n     #       years, days = divmod(years, days)\n     #\n     # The same applies for months, hours, minutes and milliseconds below\n-    years, days = _quotient_and_remainder(days, 365, YEARS, min_unit, suppress_set)\n-    months, days = _quotient_and_remainder(days, 30.5, MONTHS, min_unit, suppress_set)\n+    years, days = _quotient_and_remainder(\n+        days, 365, YEARS, min_unit, suppress_set, format\n+    )\n+    months, days = _quotient_and_remainder(\n+        days, 30.5, MONTHS, min_unit, suppress_set, format\n+    )\n \n-    # If DAYS is not in suppress, we can represent the days but\n-    # if it is a suppressed unit, we need to carry it to a lower unit,\n-    # seconds in this case.\n-    #\n-    # The same applies for secs and usecs below\n-    days, secs = _carry(days, secs, 24 * 3600, DAYS, min_unit, suppress_set)\n+    secs = days * 24 * 3600 + secs\n+    days, secs = _quotient_and_remainder(\n+        secs, 24 * 3600, DAYS, min_unit, suppress_set, format\n+    )\n \n-    hours, secs = _quotient_and_remainder(secs, 3600, HOURS, min_unit, suppress_set)\n-    minutes, secs = _quotient_and_remainder(secs, 60, MINUTES, min_unit, suppress_set)\n+    hours, secs = _quotient_and_remainder(\n+        secs, 3600, HOURS, min_unit, suppress_set, format\n+    )\n+    minutes, secs = _quotient_and_remainder(\n+        secs, 60, MINUTES, min_unit, suppress_set, format\n+    )\n \n-    secs, usecs = _carry(secs, usecs, 1e6, SECONDS, min_unit, suppress_set)\n+    usecs = secs * 1e6 + usecs\n+    secs, usecs = _quotient_and_remainder(\n+        usecs, 1e6, SECONDS, min_unit, suppress_set, format\n+    )\n \n     msecs, usecs = _quotient_and_remainder(\n-        usecs, 1000, MILLISECONDS, min_unit, suppress_set\n+        usecs, 1000, MILLISECONDS, min_unit, suppress_set, format\n     )\n \n-    # if _unused != 0 we had lost some precision\n-    usecs, _unused = _carry(usecs, 0, 1, MICROSECONDS, min_unit, suppress_set)\n+    # Due to rounding, it could be that a unit is high enough to be promoted to a higher\n+    # unit. Example: 59.9 minutes was rounded to 60 minutes, and thus it should become 0\n+    # minutes and one hour more.\n+    if msecs >= 1_000 and SECONDS not in suppress_set:\n+        msecs -= 1_000\n+        secs += 1\n+    if secs >= 60 and MINUTES not in suppress_set:\n+        secs -= 60\n+        minutes += 1\n+    if minutes >= 60 and HOURS not in suppress_set:\n+        minutes -= 60\n+        hours += 1\n+    if hours >= 24 and DAYS not in suppress_set:\n+        hours -= 24\n+        days += 1\n+    # When adjusting we should not deal anymore with fractional days as all rounding has\n+    # been already made. We promote 31 days to an extra month.\n+    if days >= 31 and MONTHS not in suppress_set:\n+        days -= 31\n+        months += 1\n+    if months >= 12 and YEARS not in suppress_set:\n+        months -= 12\n+        years += 1\n \n     fmts = [\n         (\"%d year\", \"%d years\", years),\n@@ -616,6 +614,8 @@ def precisedelta(\n             if unit == min_unit and math.modf(fmt_value)[0] > 0:\n                 fmt_txt = fmt_txt.replace(\"%d\", format)\n             elif unit == YEARS:\n+                if math.modf(fmt_value)[0] == 0:\n+                    fmt_value = int(fmt_value)\n                 fmt_txt = fmt_txt.replace(\"%d\", \"%s\")\n                 texts.append(fmt_txt % intcomma(fmt_value))\n                 continue\n@@ -632,3 +632,24 @@ def precisedelta(\n     tail = texts[-1]\n \n     return _(\"%s and %s\") % (head, tail)\n+\n+\n+def _rounding_by_fmt(format: str, value: float) -> float | int:\n+    \"\"\"Round a number according to the string format provided.\n+\n+    The string format is the old printf-style string formatting.\n+\n+    If we are using a format which truncates the value, such as \"%d\" or \"%i\", the\n+    returned value will be of type `int`.\n+\n+    If we are using a format which rounds the value, such as \"%.2f\" or even \"%.0f\",\n+    we will return a float.\n+    \"\"\"\n+    result = format % value\n+\n+    try:\n+        value = int(result)\n+    except ValueError:\n+        value = float(result)\n+\n+    return value\n",
+  "test_patch": "diff --git a/tests/test_time.py b/tests/test_time.py\nindex a490d1c..70ea10c 100644\n--- a/tests/test_time.py\n+++ b/tests/test_time.py\n@@ -170,7 +170,9 @@ def test_naturaldelta(test_input: float | dt.timedelta, expected: str) -> None:\n         (\"NaN\", \"NaN\"),\n     ],\n )\n-def test_naturaltime(test_input: dt.datetime, expected: str) -> None:\n+def test_naturaltime(\n+    test_input: dt.datetime | dt.timedelta | float, expected: str\n+) -> None:\n     assert humanize.naturaltime(test_input) == expected\n \n \n@@ -211,7 +213,9 @@ def test_naturaltime(test_input: dt.datetime, expected: str) -> None:\n         (\"NaN\", \"NaN\"),\n     ],\n )\n-def test_naturaltime_nomonths(test_input: dt.datetime, expected: str) -> None:\n+def test_naturaltime_nomonths(\n+    test_input: dt.datetime | dt.timedelta | float, expected: str\n+) -> None:\n     assert humanize.naturaltime(test_input, months=False) == expected\n \n \n@@ -506,7 +510,7 @@ def test_naturaltime_timezone_when(test_input: dt.datetime, expected: str) -> No\n     ],\n )\n def test_precisedelta_one_unit_enough(\n-    val: int | dt.timedelta, min_unit: str, expected: str\n+    val: dt.timedelta | float, min_unit: str, expected: str\n ) -> None:\n     assert humanize.precisedelta(val, minimum_unit=min_unit) == expected\n \n@@ -559,10 +563,18 @@ def test_precisedelta_one_unit_enough(\n             \"minutes\",\n             \"0 minutes\",\n         ),\n+        (dt.timedelta(days=31), \"seconds\", \"1 month\"),\n+        (dt.timedelta(days=32), \"seconds\", \"1 month and 1 day\"),\n+        (dt.timedelta(days=62), \"seconds\", \"2 months and 1 day\"),\n+        (dt.timedelta(days=92), \"seconds\", \"3 months\"),\n+        (dt.timedelta(days=31), \"days\", \"1 month\"),\n+        (dt.timedelta(days=32), \"days\", \"1 month and 1 day\"),\n+        (dt.timedelta(days=62), \"days\", \"2 months and 1 day\"),\n+        (dt.timedelta(days=92), \"days\", \"3 months\"),\n     ],\n )\n def test_precisedelta_multiple_units(\n-    val: dt.timedelta, min_unit: str, expected: str\n+    val: dt.timedelta | float, min_unit: str, expected: str\n ) -> None:\n     assert humanize.precisedelta(val, minimum_unit=min_unit) == expected\n \n@@ -582,7 +594,7 @@ def test_precisedelta_multiple_units(\n             \"%0.4f\",\n             \"2.0020 milliseconds\",\n         ),\n-        (dt.timedelta(microseconds=2002), \"milliseconds\", \"%0.2f\", \"2.00 milliseconds\"),\n+        (dt.timedelta(microseconds=2002), \"milliseconds\", \"%0.2f\", \"2 milliseconds\"),\n         (\n             dt.timedelta(seconds=1, microseconds=230000),\n             \"seconds\",\n@@ -608,12 +620,63 @@ def test_precisedelta_multiple_units(\n             \"5 days and 4.50 hours\",\n         ),\n         (dt.timedelta(days=5, hours=4, seconds=30 * 60), \"days\", \"%0.2f\", \"5.19 days\"),\n+        # 1 month is 30.5 days but remainder is always rounded down.\n+        (dt.timedelta(days=31), \"days\", \"%d\", \"1 month\"),\n+        (dt.timedelta(days=31), \"days\", \"%.0f\", \"1 month\"),\n+        (dt.timedelta(days=32), \"days\", \"%d\", \"1 month and 1 day\"),\n+        (dt.timedelta(days=32), \"days\", \"%.0f\", \"1 month and 1 day\"),\n+        (dt.timedelta(days=62), \"days\", \"%d\", \"2 months and 1 day\"),\n+        (dt.timedelta(days=92), \"days\", \"%d\", \"3 months\"),\n         (dt.timedelta(days=120), \"months\", \"%0.2f\", \"3.93 months\"),\n         (dt.timedelta(days=183), \"years\", \"%0.1f\", \"0.5 years\"),\n+        (0.01, \"seconds\", \"%0.3f\", \"0.010 seconds\"),\n+        # 31 seconds will be truncated to 0 with %d and rounded to the nearest\n+        # number with %.0f, ie. 1\n+        (31, \"minutes\", \"%d\", \"0 minutes\"),\n+        (31, \"minutes\", \"%0.0f\", \"1 minute\"),\n+        (60 + 29.99, \"minutes\", \"%d\", \"1 minute\"),\n+        (60 + 29.99, \"minutes\", \"%.0f\", \"1 minute\"),\n+        (60 + 30, \"minutes\", \"%d\", \"1 minute\"),\n+        # 30 sec is 0.5 minutes. Round to nearest, ties away from zero.\n+        # See https://en.wikipedia.org/wiki/IEEE_754#Rounding_rules\n+        (60 + 30, \"minutes\", \"%.0f\", \"2 minutes\"),\n+        (60 * 60 + 30.99, \"minutes\", \"%.0f\", \"1 hour\"),\n+        (60 * 60 + 31, \"minutes\", \"%.0f\", \"1 hour and 1 minute\"),\n+        (\n+            ONE_DAY - MILLISECONDS_1_337,\n+            \"seconds\",\n+            \"%.1f\",\n+            \"23 hours, 59 minutes and 58.7 seconds\",\n+        ),\n+        (\n+            ONE_DAY - ONE_MILLISECOND,\n+            \"seconds\",\n+            \"%.4f\",\n+            \"23 hours, 59 minutes and 59.9990 seconds\",\n+        ),\n+        (91500, \"hours\", \"%0.0f\", \"1 day and 1 hour\"),\n+        # Because we use a format to round, we will end up with 9 hours.\n+        (9 * 60 * 60 - 1, \"minutes\", \"%0.0f\", \"9 hours\"),\n+        (dt.timedelta(days=30.99999), \"minutes\", \"%0.0f\", \"1 month\"),\n+        # We round at the hour. We end up with 12.5 hours. It's a tie, so round to the\n+        # nearest even number which is 12, thus we round down.\n+        (\n+            dt.timedelta(days=30.5 * 3, minutes=30),\n+            \"hours\",\n+            \"%0.0f\",\n+            \"2 months, 30 days and 12 hours\",\n+        ),\n+        (dt.timedelta(days=10, hours=6), \"days\", \"%0.2f\", \"10.25 days\"),\n+        (dt.timedelta(days=30.55), \"days\", \"%0.1f\", \"30.6 days\"),\n+        (dt.timedelta(microseconds=999.5), \"microseconds\", \"%0.0f\", \"1 millisecond\"),\n+        (dt.timedelta(milliseconds=999.5), \"milliseconds\", \"%0.0f\", \"1 second\"),\n+        (dt.timedelta(seconds=59.5), \"seconds\", \"%0.0f\", \"1 minute\"),\n+        (dt.timedelta(minutes=59.5), \"minutes\", \"%0.0f\", \"1 hour\"),\n+        (dt.timedelta(days=364), \"months\", \"%0.0f\", \"1 year\"),\n     ],\n )\n def test_precisedelta_custom_format(\n-    val: dt.timedelta, min_unit: str, fmt: str, expected: str\n+    val: dt.timedelta | float, min_unit: str, fmt: str, expected: str\n ) -> None:\n     assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\n \n@@ -690,7 +753,7 @@ def test_precisedelta_custom_format(\n     ],\n )\n def test_precisedelta_suppress_units(\n-    val: dt.timedelta, min_unit: str, suppress: list[str], expected: str\n+    val: dt.timedelta | float, min_unit: str, suppress: list[str], expected: str\n ) -> None:\n     assert (\n         humanize.precisedelta(val, minimum_unit=min_unit, suppress=suppress) == expected\n@@ -714,3 +777,20 @@ def test_time_unit() -> None:\n \n     with pytest.raises(TypeError):\n         _ = years < \"foo\"\n+\n+\n+@pytest.mark.parametrize(\n+    \"fmt, value, expected\",\n+    [\n+        (\"%.2f\", 1.011, 1.01),\n+        (\"%.0f\", 1.01, 1.0),\n+        (\"%.0f\", 1.5, 2.0),\n+        (\"%10.0f\", 1.01, 1.0),\n+        (\"%i\", 1.01, 1),\n+        # Surprising rounding with %d. It does not truncate for all values...\n+        (\"%d\", 1.999999999999999, 1),\n+        (\"%d\", 1.9999999999999999, 2),\n+    ],\n+)\n+def test_rounding_by_fmt(fmt: str, value: float, expected: float) -> None:\n+    assert time._rounding_by_fmt(fmt, value) == pytest.approx(expected)\n",
+  "src_files": [
+    "src/humanize/time.py"
+  ],
+  "test_files": [
+    "tests/test_time.py"
+  ],
+  "selector": [
+    "tests/test_time.py::test_precisedelta_custom_format",
+    "tests/test_time.py::test_precisedelta_multiple_units",
+    "tests/test_time.py::test_rounding_by_fmt"
+  ],
+  "fail_to_pass": [
+    "tests.test_time::test_precisedelta_custom_format[0.01-seconds-%0.3f-0.010 seconds]",
+    "tests.test_time::test_precisedelta_custom_format[31-minutes-%0.0f-1 minute]",
+    "tests.test_time::test_precisedelta_custom_format[32399-minutes-%0.0f-9 hours]",
+    "tests.test_time::test_precisedelta_custom_format[3630.99-minutes-%.0f-1 hour]",
+    "tests.test_time::test_precisedelta_custom_format[3631-minutes-%.0f-1 hour and 1 minute]",
+    "tests.test_time::test_precisedelta_custom_format[86398.663-seconds-%.1f-23 hours, 59 minutes and 58.7 seconds]",
+    "tests.test_time::test_precisedelta_custom_format[86399.999-seconds-%.4f-23 hours, 59 minutes and 59.9990 seconds]",
+    "tests.test_time::test_precisedelta_custom_format[89.99-minutes-%.0f-1 minute]",
+    "tests.test_time::test_precisedelta_custom_format[89.99-minutes-%d-1 minute]",
+    "tests.test_time::test_precisedelta_custom_format[90-minutes-%d-1 minute]",
+    "tests.test_time::test_precisedelta_custom_format[91500-hours-%0.0f-1 day and 1 hour]",
+    "tests.test_time::test_precisedelta_custom_format[val10-days-%d-1 month and 1 day]",
+    "tests.test_time::test_precisedelta_custom_format[val11-days-%.0f-1 month and 1 day]",
+    "tests.test_time::test_precisedelta_custom_format[val13-days-%d-3 months]",
+    "tests.test_time::test_precisedelta_custom_format[val2-milliseconds-%0.2f-2 milliseconds]",
+    "tests.test_time::test_precisedelta_custom_format[val29-minutes-%0.0f-1 month]",
+    "tests.test_time::test_precisedelta_custom_format[val34-milliseconds-%0.0f-1 second]",
+    "tests.test_time::test_precisedelta_custom_format[val35-seconds-%0.0f-1 minute]",
+    "tests.test_time::test_precisedelta_custom_format[val36-minutes-%0.0f-1 hour]",
+    "tests.test_time::test_precisedelta_custom_format[val37-months-%0.0f-1 year]",
+    "tests.test_time::test_precisedelta_custom_format[val8-days-%d-1 month]",
+    "tests.test_time::test_precisedelta_custom_format[val9-days-%.0f-1 month]",
+    "tests.test_time::test_precisedelta_multiple_units[val10-seconds-1 month and 1 day]",
+    "tests.test_time::test_precisedelta_multiple_units[val12-seconds-3 months]",
+    "tests.test_time::test_precisedelta_multiple_units[val13-days-1 month]",
+    "tests.test_time::test_precisedelta_multiple_units[val14-days-1 month and 1 day]",
+    "tests.test_time::test_precisedelta_multiple_units[val16-days-3 months]",
+    "tests.test_time::test_precisedelta_multiple_units[val9-seconds-1 month]",
+    "tests.test_time::test_rounding_by_fmt[%.0f-1.01-1.0]",
+    "tests.test_time::test_rounding_by_fmt[%.0f-1.5-2.0]",
+    "tests.test_time::test_rounding_by_fmt[%.2f-1.011-1.01]",
+    "tests.test_time::test_rounding_by_fmt[%10.0f-1.01-1.0]",
+    "tests.test_time::test_rounding_by_fmt[%d-1.999999999999999-1]",
+    "tests.test_time::test_rounding_by_fmt[%d-2.0-2]",
+    "tests.test_time::test_rounding_by_fmt[%i-1.01-1]"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val2-milliseconds-%0.2f-2 milliseconds]",
+      "kind": "failure",
+      "message": "AssertionError: assert '2.00 milliseconds' == '2 milliseconds'\n  \n  - 2 milliseconds\n  + 2.00 milliseconds\n  ?  +++",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '2.00 milliseconds' == '2 milliseconds'\nE     \nE     - 2 milliseconds\nE     + 2.00 milliseconds\nE     ?  +++"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val8-days-%d-1 month]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 month and 0 days' == '1 month'\n  \n  - 1 month\n  + 1 month and 0 days",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 month and 0 days' == '1 month'\nE     \nE     - 1 month\nE     + 1 month and 0 days"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val9-days-%.0f-1 month]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 month and 0 days' == '1 month'\n  \n  - 1 month\n  + 1 month and 0 days",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 month and 0 days' == '1 month'\nE     \nE     - 1 month\nE     + 1 month and 0 days"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val10-days-%d-1 month and 1 day]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 month and 1 days' == '1 month and 1 day'\n  \n  - 1 month and 1 day\n  + 1 month and 1 days\n  ?                  +",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 month and 1 days' == '1 month and 1 day'\nE     \nE     - 1 month and 1 day\nE     + 1 month and 1 days\nE     ?                  +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val11-days-%.0f-1 month and 1 day]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 month and 2 days' == '1 month and 1 day'\n  \n  - 1 month and 1 day\n  ?             ^\n  + 1 month and 2 days\n  ?             ^    +",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 month and 2 days' == '1 month and 1 day'\nE     \nE     - 1 month and 1 day\nE     ?             ^\nE     + 1 month and 2 days\nE     ?             ^    +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val13-days-%d-3 months]",
+      "kind": "failure",
+      "message": "AssertionError: assert '3 months and 0 days' == '3 months'\n  \n  - 3 months\n  + 3 months and 0 days",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '3 months and 0 days' == '3 months'\nE     \nE     - 3 months\nE     + 3 months and 0 days"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[0.01-seconds-%0.3f-0.010 seconds]",
+      "kind": "failure",
+      "message": "AssertionError: assert '0 seconds' == '0.010 seconds'\n  \n  - 0.010 seconds\n  ?  ----\n  + 0 seconds",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '0 seconds' == '0.010 seconds'\nE     \nE     - 0.010 seconds\nE     ?  ----\nE     + 0 seconds"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[31-minutes-%0.0f-1 minute]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 minutes' == '1 minute'\n  \n  - 1 minute\n  + 1 minutes\n  ?         +",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 minutes' == '1 minute'\nE     \nE     - 1 minute\nE     + 1 minutes\nE     ?         +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[89.99-minutes-%d-1 minute]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 minutes' == '1 minute'\n  \n  - 1 minute\n  + 1 minutes\n  ?         +",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 minutes' == '1 minute'\nE     \nE     - 1 minute\nE     + 1 minutes\nE     ?         +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[89.99-minutes-%.0f-1 minute]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 minutes' == '1 minute'\n  \n  - 1 minute\n  + 1 minutes\n  ?         +",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 minutes' == '1 minute'\nE     \nE     - 1 minute\nE     + 1 minutes\nE     ?         +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[90-minutes-%d-1 minute]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 minutes' == '1 minute'\n  \n  - 1 minute\n  + 1 minutes\n  ?         +",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 minutes' == '1 minute'\nE     \nE     - 1 minute\nE     + 1 minutes\nE     ?         +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[3630.99-minutes-%.0f-1 hour]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 hour and 0 minutes' == '1 hour'\n  \n  - 1 hour\n  + 1 hour and 0 minutes",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 hour and 0 minutes' == '1 hour'\nE     \nE     - 1 hour\nE     + 1 hour and 0 minutes"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[3631-minutes-%.0f-1 hour and 1 minute]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 hour and 1 minutes' == '1 hour and 1 minute'\n  \n  - 1 hour and 1 minute\n  + 1 hour and 1 minutes\n  ?                    +",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 hour and 1 minutes' == '1 hour and 1 minute'\nE     \nE     - 1 hour and 1 minute\nE     + 1 hour and 1 minutes\nE     ?                    +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[86398.663-seconds-%.1f-23 hours, 59 minutes and 58.7 seconds]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours, 59...nd 58 seconds' == '23 hours, 59... 58.7 seconds'\n  \n  - 23 hours, 59 minutes and 58.7 seconds\n  ?                            --\n  + 23 hours, 59 minutes and 58 seconds",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '23 hours, 59...nd 58 seconds' == '23 hours, 59... 58.7 seconds'\nE     \nE     - 23 hours, 59 minutes and 58.7 seconds\nE     ?                            --\nE     + 23 hours, 59 minutes and 58 seconds"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[86399.999-seconds-%.4f-23 hours, 59 minutes and 59.9990 seconds]",
+      "kind": "failure",
+      "message": "AssertionError: assert '23 hours, 59...nd 59 seconds' == '23 hours, 59....9990 seconds'\n  \n  - 23 hours, 59 minutes and 59.9990 seconds\n  ?                            -----\n  + 23 hours, 59 minutes and 59 seconds",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '23 hours, 59...nd 59 seconds' == '23 hours, 59....9990 seconds'\nE     \nE     - 23 hours, 59 minutes and 59.9990 seconds\nE     ?                            -----\nE     + 23 hours, 59 minutes and 59 seconds"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[91500-hours-%0.0f-1 day and 1 hour]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 day and 1 hours' == '1 day and 1 hour'\n  \n  - 1 day and 1 hour\n  + 1 day and 1 hours\n  ?                 +",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1 day and 1 hours' == '1 day and 1 hour'\nE     \nE     - 1 day and 1 hour\nE     + 1 day and 1 hours\nE     ?                 +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[32399-minutes-%0.0f-9 hours]",
+      "kind": "failure",
+      "message": "AssertionError: assert '8 hours and 60 minutes' == '9 hours'\n  \n  - 9 hours\n  + 8 hours and 60 minutes",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '8 hours and 60 minutes' == '9 hours'\nE     \nE     - 9 hours\nE     + 8 hours and 60 minutes"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val29-minutes-%0.0f-1 month]",
+      "kind": "failure",
+      "message": "AssertionError: assert '30 days, 23 ...nd 60 minutes' == '1 month'\n  \n  - 1 month\n  + 30 days, 23 hours and 60 minutes",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '30 days, 23 ...nd 60 minutes' == '1 month'\nE     \nE     - 1 month\nE     + 30 days, 23 hours and 60 minutes"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val34-milliseconds-%0.0f-1 second]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1000 milliseconds' == '1 second'\n  \n  - 1 second\n  + 1000 milliseconds",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '1000 milliseconds' == '1 second'\nE     \nE     - 1 second\nE     + 1000 milliseconds"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val35-seconds-%0.0f-1 minute]",
+      "kind": "failure",
+      "message": "AssertionError: assert '60 seconds' == '1 minute'\n  \n  - 1 minute\n  + 60 seconds",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '60 seconds' == '1 minute'\nE     \nE     - 1 minute\nE     + 60 seconds"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val36-minutes-%0.0f-1 hour]",
+      "kind": "failure",
+      "message": "AssertionError: assert '60 minutes' == '1 hour'\n  \n  - 1 hour\n  + 60 minutes",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '60 minutes' == '1 hour'\nE     \nE     - 1 hour\nE     + 60 minutes"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_custom_format[val37-months-%0.0f-1 year]",
+      "kind": "failure",
+      "message": "AssertionError: assert '12 months' == '1 year'\n  \n  - 1 year\n  + 12 months",
+      "text": "tests/test_time.py:681: in test_precisedelta_custom_format\n    assert humanize.precisedelta(val, minimum_unit=min_unit, format=fmt) == expected\nE   AssertionError: assert '12 months' == '1 year'\nE     \nE     - 1 year\nE     + 12 months"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_multiple_units[val9-seconds-1 month]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 month and 0 days' == '1 month'\n  \n  - 1 month\n  + 1 month and 0 days",
+      "text": "tests/test_time.py:579: in test_precisedelta_multiple_units\n    assert humanize.precisedelta(val, minimum_unit=min_unit) == expected\nE   AssertionError: assert '1 month and 0 days' == '1 month'\nE     \nE     - 1 month\nE     + 1 month and 0 days"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_multiple_units[val10-seconds-1 month and 1 day]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 month and 1 days' == '1 month and 1 day'\n  \n  - 1 month and 1 day\n  + 1 month and 1 days\n  ?                  +",
+      "text": "tests/test_time.py:579: in test_precisedelta_multiple_units\n    assert humanize.precisedelta(val, minimum_unit=min_unit) == expected\nE   AssertionError: assert '1 month and 1 days' == '1 month and 1 day'\nE     \nE     - 1 month and 1 day\nE     + 1 month and 1 days\nE     ?                  +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_multiple_units[val12-seconds-3 months]",
+      "kind": "failure",
+      "message": "AssertionError: assert '3 months and 0 days' == '3 months'\n  \n  - 3 months\n  + 3 months and 0 days",
+      "text": "tests/test_time.py:579: in test_precisedelta_multiple_units\n    assert humanize.precisedelta(val, minimum_unit=min_unit) == expected\nE   AssertionError: assert '3 months and 0 days' == '3 months'\nE     \nE     - 3 months\nE     + 3 months and 0 days"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_multiple_units[val13-days-1 month]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 month and 0.50 days' == '1 month'\n  \n  - 1 month\n  + 1 month and 0.50 days",
+      "text": "tests/test_time.py:579: in test_precisedelta_multiple_units\n    assert humanize.precisedelta(val, minimum_unit=min_unit) == expected\nE   AssertionError: assert '1 month and 0.50 days' == '1 month'\nE     \nE     - 1 month\nE     + 1 month and 0.50 days"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_multiple_units[val14-days-1 month and 1 day]",
+      "kind": "failure",
+      "message": "AssertionError: assert '1 month and 1.50 days' == '1 month and 1 day'\n  \n  - 1 month and 1 day\n  + 1 month and 1.50 days\n  ?              +++    +",
+      "text": "tests/test_time.py:579: in test_precisedelta_multiple_units\n    assert humanize.precisedelta(val, minimum_unit=min_unit) == expected\nE   AssertionError: assert '1 month and 1.50 days' == '1 month and 1 day'\nE     \nE     - 1 month and 1 day\nE     + 1 month and 1.50 days\nE     ?              +++    +"
+    },
+    {
+      "test": "tests.test_time::test_precisedelta_multiple_units[val16-days-3 months]",
+      "kind": "failure",
+      "message": "AssertionError: assert '3 months and 0.50 days' == '3 months'\n  \n  - 3 months\n  + 3 months and 0.50 days",
+      "text": "tests/test_time.py:579: in test_precisedelta_multiple_units\n    assert humanize.precisedelta(val, minimum_unit=min_unit) == expected\nE   AssertionError: assert '3 months and 0.50 days' == '3 months'\nE     \nE     - 3 months\nE     + 3 months and 0.50 days"
+    },
+    {
+      "test": "tests.test_time::test_rounding_by_fmt[%.2f-1.011-1.01]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'",
+      "text": "tests/test_time.py:796: in test_rounding_by_fmt\n    assert time._rounding_by_fmt(fmt, value) == pytest.approx(expected)\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'"
+    },
+    {
+      "test": "tests.test_time::test_rounding_by_fmt[%.0f-1.01-1.0]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'",
+      "text": "tests/test_time.py:796: in test_rounding_by_fmt\n    assert time._rounding_by_fmt(fmt, value) == pytest.approx(expected)\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'"
+    },
+    {
+      "test": "tests.test_time::test_rounding_by_fmt[%.0f-1.5-2.0]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'",
+      "text": "tests/test_time.py:796: in test_rounding_by_fmt\n    assert time._rounding_by_fmt(fmt, value) == pytest.approx(expected)\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'"
+    },
+    {
+      "test": "tests.test_time::test_rounding_by_fmt[%10.0f-1.01-1.0]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'",
+      "text": "tests/test_time.py:796: in test_rounding_by_fmt\n    assert time._rounding_by_fmt(fmt, value) == pytest.approx(expected)\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'"
+    },
+    {
+      "test": "tests.test_time::test_rounding_by_fmt[%i-1.01-1]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'",
+      "text": "tests/test_time.py:796: in test_rounding_by_fmt\n    assert time._rounding_by_fmt(fmt, value) == pytest.approx(expected)\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'"
+    },
+    {
+      "test": "tests.test_time::test_rounding_by_fmt[%d-1.999999999999999-1]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'",
+      "text": "tests/test_time.py:796: in test_rounding_by_fmt\n    assert time._rounding_by_fmt(fmt, value) == pytest.approx(expected)\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'"
+    },
+    {
+      "test": "tests.test_time::test_rounding_by_fmt[%d-2.0-2]",
+      "kind": "failure",
+      "message": "AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'",
+      "text": "tests/test_time.py:796: in test_rounding_by_fmt\n    assert time._rounding_by_fmt(fmt, value) == pytest.approx(expected)\n           ^^^^^^^^^^^^^^^^^^^^^\nE   AttributeError: module 'humanize.time' has no attribute '_rounding_by_fmt'"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "Co-authored-by: Nuz / Lovegood <nuztalgia@gmail.com>\nCo-authored-by: Martin Di Paola <martinp.dipaola@gmail.com>\nCo-authored-by: Daniel Gillet <daniel.gillet@l3harris.com>",
+  "notes": ""
+}

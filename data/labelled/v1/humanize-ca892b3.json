@@ -1,0 +1,38 @@
+{
+  "id": "humanize-ca892b3",
+  "repo": "python-humanize/humanize",
+  "url": "https://github.com/python-humanize/humanize",
+  "licence": "MIT",
+  "commit": "ca892b368a535a79cc5e2181d052245b94fd6652",
+  "parent": "f971127ce7e7770d3ff5be05cfc484bdf9302e04",
+  "title": "Fix `intword()` rounding carry for very large numbers (#346)",
+  "src_patch": "diff --git a/src/humanize/number.py b/src/humanize/number.py\nindex ebccfb9..52a5356 100644\n--- a/src/humanize/number.py\n+++ b/src/humanize/number.py\n@@ -282,8 +282,12 @@ def intword(value: NumberOrString, format: str = \"%.1f\") -> str:\n     chopped = value / power\n     rounded_value = float(format % chopped)\n \n-    if not largest_ordinal and rounded_value * power == powers[ordinal + 1]:\n-        # After rounding, we end up just at the next power\n+    if not largest_ordinal and rounded_value == powers[ordinal + 1] // power:\n+        # After rounding, we end up just at the next power. Compare against the\n+        # integer ratio between the two powers instead of ``rounded_value * power``:\n+        # for values above ~10**22 the latter is evaluated in floating point and\n+        # no longer equals the exact ``powers[ordinal + 1]``, so the carry was\n+        # silently skipped (e.g. 10**24 - 1 rendered as \"1000.0 sextillion\").\n         ordinal += 1\n         rounded_value = 1.0\n \n",
+  "test_patch": "diff --git a/tests/test_number.py b/tests/test_number.py\nindex 755e29e..5fb12fa 100644\n--- a/tests/test_number.py\n+++ b/tests/test_number.py\n@@ -148,6 +148,47 @@ def test_intword(test_args: list[str], expected: str) -> None:\n     assert humanize.intword(*test_args) == expected\n \n \n+def test_intword_rounding_rollover() -> None:\n+    \"\"\"Values that round up to the next power must carry to the next unit.\n+\n+    Regression: for magnitudes above ~10**22 the carry was checked in floating\n+    point (``rounded_value * power == powers[ordinal + 1]``) and no longer\n+    matched the exact integer power, so e.g. ``10**24 - 1`` was rendered as\n+    \"1000.0 sextillion\" instead of \"1.0 septillion\".\n+    \"\"\"\n+    units = [\n+        \"thousand\",\n+        \"million\",\n+        \"billion\",\n+        \"trillion\",\n+        \"quadrillion\",\n+        \"quintillion\",\n+        \"sextillion\",\n+        \"septillion\",\n+        \"octillion\",\n+        \"nonillion\",\n+        \"decillion\",\n+    ]\n+    # value = 10**e - 1 rounds up to 10**e with \"%.1f\"/\"%.0f\", i.e. exactly 1.0\n+    # of the unit sitting at 10**e (units[i] where 10**e == powers[i]).\n+    for i, exponent in enumerate(range(6, 34, 3), start=1):\n+        value = 10**exponent - 1\n+        assert humanize.intword(value) == f\"1.0 {units[i]}\"\n+        assert humanize.intword(value, \"%.0f\") == f\"1 {units[i]}\"\n+\n+    # The mantissa must never render at or above 1000 for values below a\n+    # decillion; a bare \"1000.0\" is only expected in the sparse gap between\n+    # decillion and googol, which has no dedicated unit.\n+    for exponent in range(6, 34, 3):\n+        rendered = humanize.intword(10**exponent - 1)\n+        mantissa = float(rendered.split(\" \", 1)[0])\n+        assert mantissa < 1000\n+\n+    # The documented decillion..googol gap must be left untouched.\n+    assert humanize.intword(10**36) == \"1000.0 decillion\"\n+    assert humanize.intword(2 * 10**100) == \"2.0 googol\"\n+\n+\n @pytest.mark.parametrize(\n     \"test_input, expected\",\n     [\n",
+  "src_files": [
+    "src/humanize/number.py"
+  ],
+  "test_files": [
+    "tests/test_number.py"
+  ],
+  "selector": [
+    "tests/test_number.py::test_intword_rounding_rollover"
+  ],
+  "fail_to_pass": [
+    "tests.test_number::test_intword_rounding_rollover"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_number::test_intword_rounding_rollover",
+      "kind": "failure",
+      "message": "AssertionError: assert '1000.0 sextillion' == '1.0 septillion'\n  \n  - 1.0 septillion\n  ?       ^\n  + 1000.0 sextillion\n  ?  +++     ^",
+      "text": "tests/test_number.py:176: in test_intword_rounding_rollover\n    assert humanize.intword(value) == f\"1.0 {units[i]}\"\nE   AssertionError: assert '1000.0 sextillion' == '1.0 septillion'\nE     \nE     - 1.0 septillion\nE     ?       ^\nE     + 1000.0 sextillion\nE     ?  +++     ^"
+    }
+  ],
+  "generated": [
+    "src/humanize/_version.py"
+  ],
+  "split": "dev",
+  "dataset": "v1",
+  "body": "",
+  "notes": ""
+}

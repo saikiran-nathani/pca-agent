@@ -158,3 +158,30 @@ def test_bridge_uses_the_env_image_when_built(tmp_path, monkeypatch):
     monkeypatch.setattr(env, "image_exists", lambda tag, run=None: True)
     v = ContainerVerifier(repo)
     assert v.image.startswith("pca-env:")
+
+
+@pytest.mark.parametrize("config", [
+    '[tool.hatch.build.hooks.vcs]\nversion-file = "src/pkg/_version.py"\n',
+    '[tool.setuptools_scm]\nversion_file = "src/pkg/_version.py"\n',
+    '[tool.setuptools_scm]\nwrite_to = "src/pkg/_version.py"\n',
+])
+def test_a_missing_build_generated_file_is_warned_and_a_present_one_is_not(tmp_path, config):
+    repo = write(tmp_path, {"pyproject.toml": '[project]\nname = "pkg"\ndependencies = ["a"]\n' + config})
+    assert any("_version.py is generated" in w for w in env.detect(repo, run=FakeRun()).warnings)
+    write(tmp_path, {"src/pkg/_version.py": "__version__ = '1'\n"})
+    assert not any("generated" in w for w in env.detect(repo, run=FakeRun()).warnings)
+
+
+@pytest.mark.parametrize("files", [
+    {"pyproject.toml": '[tool.pytest.ini_options]\naddopts = "-q --doctest-modules"\n'},
+    {"pyproject.toml": '[tool.pytest]\naddopts = ["--doctest-modules", "--color=yes"]\n'},
+    {"pytest.ini": "[pytest]\naddopts = --doctest-modules\n"},
+    {"setup.cfg": "[tool:pytest]\naddopts = --doctest-modules -x\n"},
+])
+def test_doctests_are_part_of_the_suite_when_the_project_says_so(tmp_path, files):
+    assert env.suite_args(write(tmp_path, files)) == ["--doctest-modules"]
+
+
+def test_a_project_without_doctests_runs_its_plain_suite(tmp_path):
+    assert env.suite_args(write(tmp_path, {"pyproject.toml": '[tool.pytest]\naddopts = ["--color=yes"]\n'})) == []
+    assert env.suite_args(str(tmp_path / "empty")) == []

@@ -1,0 +1,45 @@
+{
+  "id": "marshmallow-fea5428",
+  "repo": "marshmallow-code/marshmallow",
+  "url": "https://github.com/marshmallow-code/marshmallow",
+  "licence": "MIT",
+  "commit": "fea5428567960f15be0c9a3a4b99c0d9bb63848c",
+  "parent": "546be2f728faca68a88130a6406c20994355c853",
+  "title": "Make Number and Mapping abstract base classes (#2925)",
+  "src_patch": "diff --git a/src/marshmallow/fields.py b/src/marshmallow/fields.py\nindex dc961e63..b081b4ba 100644\n--- a/src/marshmallow/fields.py\n+++ b/src/marshmallow/fields.py\n@@ -781,7 +781,7 @@ class Tuple(Field[tuple]):\n \n     def __init__(\n         self,\n-        tuple_fields: typing.Iterable[Field] | typing.Iterable[type[Field]],\n+        tuple_fields: typing.Iterable[Field | type[Field]],\n         **kwargs: Unpack[_BaseFieldKwargs],\n     ):\n         super().__init__(**kwargs)\n@@ -907,8 +907,11 @@ class UUID(Field[uuid.UUID]):\n _NumT = typing.TypeVar(\"_NumT\")\n \n \n-class Number(Field[_NumT]):\n-    \"\"\"Base class for number fields. This class should not be used within schemas.\n+class Number(Field[_NumT], metaclass=abc.ABCMeta):\n+    \"\"\"Abstract base class for number fields.\n+\n+    Use `Integer <marshmallow.fields.Integer>`, `Float <marshmallow.fields.Float>`,\n+    or `Decimal <marshmallow.fields.Decimal>` within schemas.\n \n     :param as_string: If `True`, format the serialized value as a string.\n     :param kwargs: The same keyword arguments that :class:`Field` receives.\n@@ -918,7 +921,9 @@ class Number(Field[_NumT]):\n         Use `Integer <marshmallow.fields.Integer>`, `Float <marshmallow.fields.Float>`, or `Decimal <marshmallow.fields.Decimal>` instead.\n     \"\"\"\n \n-    num_type: type[_NumT]\n+    @property\n+    @abc.abstractmethod\n+    def num_type(self) -> type[_NumT]: ...\n \n     #: Default error messages.\n     default_error_messages = {\n@@ -1544,8 +1549,10 @@ class TimeDelta(Field[dt.timedelta]):\n _MappingT = typing.TypeVar(\"_MappingT\", bound=_Mapping)\n \n \n-class Mapping(Field[_MappingT]):\n-    \"\"\"An abstract class for objects with key-value pairs. This class should not be used within schemas.\n+class Mapping(Field[_MappingT], metaclass=abc.ABCMeta):\n+    \"\"\"Abstract base class for objects with key-value pairs.\n+\n+    Use `Dict <marshmallow.fields.Dict>` within schemas.\n \n     :param keys: A field class or instance for dict keys.\n     :param values: A field class or instance for dict values.\n@@ -1561,7 +1568,9 @@ class Mapping(Field[_MappingT]):\n         Use `Dict <marshmallow.fields.Dict>` instead.\n     \"\"\"\n \n-    mapping_type: type[_MappingT]\n+    @property\n+    @abc.abstractmethod\n+    def mapping_type(self) -> type[_MappingT]: ...\n \n     #: Default error messages.\n     default_error_messages = {\"invalid\": \"Not a valid mapping type.\"}\n",
+  "test_patch": "diff --git a/tests/test_fields.py b/tests/test_fields.py\nindex 5f03fe27..a0d810bb 100644\n--- a/tests/test_fields.py\n+++ b/tests/test_fields.py\n@@ -27,6 +27,31 @@ def test_field_aliases(alias, field):\n     assert alias is field\n \n \n+class TestAbstractBaseFields:\n+    def test_number_cannot_be_instantiated(self):\n+        with pytest.raises(TypeError, match=\"num_type\"):\n+            fields.Number()  # type: ignore[abstract]\n+\n+    def test_mapping_cannot_be_instantiated(self):\n+        with pytest.raises(TypeError, match=\"mapping_type\"):\n+            fields.Mapping()  # type: ignore[abstract]\n+\n+    # Ensure that typecheckers don't error when overriding abstract properties with class attributes\n+    def test_custom_number_subclass(self):\n+        class MyInt(fields.Number[int]):\n+            num_type = int\n+\n+        field = MyInt()\n+        assert field.num_type is int\n+\n+    def test_custom_mapping_subclass(self):\n+        class MyDict(fields.Mapping[dict]):\n+            mapping_type = dict\n+\n+        field = MyDict()\n+        assert field.mapping_type is dict\n+\n+\n class TestField:\n     def test_repr(self):\n         default = \"\u0153\u2211\u00b4\"  # noqa: RUF001\ndiff --git a/tests/test_serialization.py b/tests/test_serialization.py\nindex 8cd61e8a..f04e21b5 100644\n--- a/tests/test_serialization.py\n+++ b/tests/test_serialization.py\n@@ -890,7 +890,7 @@ class TestFieldSerialization:\n             id = fields.Int()\n \n         with pytest.raises(ValueError):\n-            fields.Tuple([\"string\"])  # type: ignore[arg-type]\n+            fields.Tuple([\"string\"])  # type: ignore[list-item]\n         with pytest.raises(ValueError):\n             fields.Tuple(fields.String)  # type: ignore[arg-type]\n         expected_msg = (\n@@ -898,7 +898,7 @@ class TestFieldSerialization:\n             \"instances of marshmallow.fields.Field.\"\n         )\n         with pytest.raises(ValueError, match=expected_msg):\n-            fields.Tuple([ASchema])  # type: ignore[arg-type]\n+            fields.Tuple([ASchema])  # type: ignore[list-item]\n \n     def test_serialize_does_not_apply_validators(self, user):\n         field = fields.Raw(validate=lambda x: False)\n",
+  "src_files": [
+    "src/marshmallow/fields.py"
+  ],
+  "test_files": [
+    "tests/test_fields.py",
+    "tests/test_serialization.py"
+  ],
+  "selector": [
+    "tests/test_fields.py::TestAbstractBaseFields::test_mapping_cannot_be_instantiated",
+    "tests/test_fields.py::TestAbstractBaseFields::test_number_cannot_be_instantiated"
+  ],
+  "fail_to_pass": [
+    "tests.test_fields.TestAbstractBaseFields::test_mapping_cannot_be_instantiated",
+    "tests.test_fields.TestAbstractBaseFields::test_number_cannot_be_instantiated"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_fields.TestAbstractBaseFields::test_mapping_cannot_be_instantiated",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE TypeError",
+      "text": "tests/test_fields.py:36: in test_mapping_cannot_be_instantiated\n    with pytest.raises(TypeError, match=\"mapping_type\"):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE TypeError"
+    },
+    {
+      "test": "tests.test_fields.TestAbstractBaseFields::test_number_cannot_be_instantiated",
+      "kind": "failure",
+      "message": "Failed: DID NOT RAISE TypeError",
+      "text": "tests/test_fields.py:32: in test_number_cannot_be_instantiated\n    with pytest.raises(TypeError, match=\"num_type\"):\n         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nE   Failed: DID NOT RAISE TypeError"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "* Make Number and Mapping abstract base classes\n\n* fix type issues",
+  "notes": ""
+}

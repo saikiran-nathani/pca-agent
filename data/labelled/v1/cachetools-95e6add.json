@@ -1,0 +1,36 @@
+{
+  "id": "cachetools-95e6add",
+  "repo": "tkem/cachetools",
+  "url": "https://github.com/tkem/cachetools",
+  "licence": "MIT",
+  "commit": "95e6addbd82afd75f81cb5650f32f6d74af2f1f9",
+  "parent": "eba200635273fe45b67e669b84cb45f995b27c24",
+  "title": "Fix #443: Restore autospec calls to @cachedmethod decorated methods",
+  "src_patch": "diff --git a/src/cachetools/_descriptor.py b/src/cachetools/_descriptor.py\nindex e85d8fc..596483a 100644\n--- a/src/cachetools/_descriptor.py\n+++ b/src/cachetools/_descriptor.py\n@@ -96,15 +96,30 @@ class _MethodDescriptor:\n         # Created once and shared by all class accesses; objtype is not\n         # used for instance lookups, so it need not be bound here.\n         if self.__unbound is None:\n-            descriptor = self\n+            self.__unbound = _Unbound(self)\n+        return self.__unbound\n \n-            # As in the previous function wrapper, the receiver is named self.\n-            @functools.wraps(self.__wrapped__)  # type: ignore\n-            def unbound(self, *args, **kwargs):\n-                return descriptor.__get__(self)(*args, **kwargs)\n \n-            self.__unbound = unbound  # type: ignore\n-        return self.__unbound\n+class _Unbound:\n+    \"\"\"Callable returned on class access.\n+\n+    Deliberately not a function: unittest.mock.create_autospec() only strips\n+    the receiver from plain functions found in the class dict, so a function\n+    here would leave the receiver in an autospec'd instance's signature.\n+    \"\"\"\n+\n+    def __init__(self, descriptor):\n+        functools.update_wrapper(self, descriptor.__wrapped__)\n+        self.__descriptor = descriptor\n+\n+    # Receiver is taken from *args so autospec'd instances accept any call,\n+    # as they did before class access returned a callable.\n+    def __call__(self, /, *args, **kwargs):\n+        if not args:\n+            msg = \"Cannot call @cachedmethod through the class without an instance\"\n+            raise TypeError(msg)\n+        obj, *args = args\n+        return self.__descriptor.__get__(obj)(*args, **kwargs)\n \n \n class _ClassMethodDescriptor(_MethodDescriptor):\n",
+  "test_patch": "diff --git a/tests/test_cachedmethod.py b/tests/test_cachedmethod.py\nindex 4bbf2dc..5c6aa39 100644\n--- a/tests/test_cachedmethod.py\n+++ b/tests/test_cachedmethod.py\n@@ -776,6 +776,10 @@ class UnboundMethodTest(unittest.TestCase):\n         self.assertEqual(cached.get(1), 0)\n         self.assertEqual(cached.count, 1)\n \n+    def test_class_call_without_instance(self):\n+        with self.assertRaises(TypeError):\n+            Cached.get()  # type: ignore\n+\n     def test_class_access_identity(self):\n         self.assertIs(Cached.get, Cached.get)\n         self.assertIs(Cached.get_info, Cached.get_info)\n@@ -798,3 +802,13 @@ class UnboundMethodTest(unittest.TestCase):\n             warnings.simplefilter(\"always\")\n             unittest.mock.create_autospec(Cached, instance=True)\n         self.assertEqual(len(w), 0)\n+\n+    def test_autospec_call(self):\n+        import unittest.mock\n+\n+        mock = unittest.mock.create_autospec(Cached, instance=True)\n+        mock.get.return_value = 42\n+        self.assertEqual(mock.get(1), 42)\n+        mock.get.assert_called_with(1)\n+        self.assertEqual(mock.get(value=1), 42)\n+        mock.get.assert_called_with(value=1)\n",
+  "src_files": [
+    "src/cachetools/_descriptor.py"
+  ],
+  "test_files": [
+    "tests/test_cachedmethod.py"
+  ],
+  "selector": [
+    "tests/test_cachedmethod.py::UnboundMethodTest::test_autospec_call"
+  ],
+  "fail_to_pass": [
+    "tests.test_cachedmethod.UnboundMethodTest::test_autospec_call"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests.test_cachedmethod.UnboundMethodTest::test_autospec_call",
+      "kind": "failure",
+      "message": "TypeError: missing a required argument: 'value'",
+      "text": "tests/test_cachedmethod.py:811: in test_autospec_call\n    self.assertEqual(mock.get(1), 42)\n                     ^^^^^^^^^^^\n/usr/local/lib/python3.12/unittest/mock.py:1137: in __call__\n    self._mock_check_sig(*args, **kwargs)\n/usr/local/lib/python3.12/unittest/mock.py:131: in checksig\n    sig.bind(*args, **kwargs)\n/usr/local/lib/python3.12/inspect.py:3280: in bind\n    return self._bind(args, kwargs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^\n/usr/local/lib/python3.12/inspect.py:3193: in _bind\n    raise TypeError(msg) from None\nE   TypeError: missing a required argument: 'value'"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v1",
+  "body": "Since v7.2.2, class access returns a plain function, which\nunittest.mock.create_autospec() takes as the instance-call signature,\nso calls on autospec mocks failed with \"missing a required argument\".\nReturn a callable object instead, as before v7.2.2.",
+  "notes": ""
+}
