@@ -9,13 +9,20 @@ Absence of evidence is never success: a skipped step is recorded in ``notes``.
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import re
 import shutil
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 import warnings
+from collections import Counter
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import tree_sitter_python as tsp
@@ -105,8 +112,133 @@ def _ruff_issues(ruff: str, path: str, text: str, notes: list[str]) -> list[Issu
     ]
 
 
-def run_static(files: dict[str, str]) -> StaticResult:
-    """Parse, then compile, then lint each file; stop at a file's first failing stage."""
+def _find_mypy() -> str | None:
+    found = shutil.which("mypy")
+    if found:
+        return found
+    sibling = Path(sys.executable).parent / "mypy"
+    return str(sibling) if sibling.is_file() else None
+
+
+_MYPY_FLAGS = [
+    "--ignore-missing-imports", "--follow-imports=skip", "--no-error-summary",
+    "--show-error-codes", "--no-color-output", "--hide-error-context", "--no-incremental",
+]  # fmt: skip
+_MYPY_LINE = re.compile(r"^(?P<path>.+?):(?P<line>\d+): error: (?P<msg>.*?)(?:  \[(?P<code>[\w-]+)\])?$")
+
+
+def _run_mypy(mypy: str, files: dict[str, str], timeout_s: int) -> list[tuple[str, int, str, str]] | str:
+    """Errors as (path, line, code, message), or a string describing why it could not run."""
+    if not files:
+        return []
+    with tempfile.TemporaryDirectory() as d:
+        for rel, text in files.items():
+            f = Path(d) / rel
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(text)
+            for parent in Path(rel).parents:
+                if str(parent) != ".":
+                    init = Path(d) / parent / "__init__.py"
+                    if not init.exists():
+                        init.write_text("")
+        cmd = [mypy, *_MYPY_FLAGS, "--explicit-package-bases", *files]
+        env = {**os.environ, "MYPYPATH": d}
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s, cwd=d, env=env)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return f"mypy failed: {e}"
+    if p.returncode not in (0, 1):
+        return f"mypy failed: {(p.stderr or p.stdout)[:200]}"
+    out: list[tuple[str, int, str, str]] = []
+    for line in p.stdout.splitlines():
+        m = _MYPY_LINE.match(line.strip())
+        if m:
+            out.append((m["path"], int(m["line"]), m["code"] or "error", m["msg"]))
+        elif ": error:" in line:
+            return f"mypy failed: unreadable output {line[:100]!r}"
+    return out
+
+
+_LINE_REF = re.compile(r"\(line \d+\)|\bon line \d+|\bline \d+")
+
+
+def _norm_msg(msg: str) -> str:
+    return _LINE_REF.sub("line N", msg)
+
+
+def type_issues(
+    before: dict[str, str | None], after: dict[str, str], *, timeout_s: int = 120
+) -> tuple[list[Issue], list[str]]:
+    """Type errors the patch introduced; the project's existing ones are not reported."""
+    mypy = _find_mypy()
+    if mypy is None:
+        return [], ["mypy unavailable: type step skipped"]
+    py_after = {p: t for p, t in after.items() if p.endswith(".py")}
+    py_before = {p: t for p, t in before.items() if p.endswith(".py") and t is not None and p in py_after}
+    res_a = _run_mypy(mypy, py_after, timeout_s)
+    if isinstance(res_a, str):
+        return [], [res_a]
+    res_b = _run_mypy(mypy, py_before, timeout_s)  # type: ignore[arg-type]
+    if isinstance(res_b, str):
+        return [], [res_b]
+    budget = Counter((p, c, _norm_msg(m)) for p, _, c, m in res_b)
+    issues: list[Issue] = []
+    for p, line, c, m in res_a:
+        key = (p, c, _norm_msg(m))
+        if budget[key] > 0:
+            budget[key] -= 1
+            continue
+        issues.append(Issue(p, line, f"mypy-{c}", m))
+    return issues, []
+
+
+class CheckCache:
+    """Check results keyed by a hash of the content, so unchanged files are never re-checked."""
+
+    def __init__(self, path: str | Path | None = None):
+        self.path = Path(path) if path is not None else Path.home() / ".cache" / "pca" / "checks.sqlite"
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self._conn() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS results(key TEXT PRIMARY KEY, issues TEXT)")
+
+    def _conn(self) -> sqlite3.Connection:
+        return sqlite3.connect(self.path)
+
+    def key(self, stage: str, path: str, text: str, before: str | None = None) -> str:
+        h = hashlib.sha256()
+        for part in (stage, path, text, "\0none" if before is None else "\0" + before):
+            h.update(part.encode())
+            h.update(b"\xff")
+        return h.hexdigest()
+
+    def get(self, key: str) -> list[Issue] | None:
+        conn = self._conn()
+        try:
+            row = conn.execute("SELECT issues FROM results WHERE key=?", (key,)).fetchone()
+        finally:
+            conn.close()
+        if row is None:
+            return None
+        return [Issue(*i) for i in json.loads(row[0])]
+
+    def put(self, key: str, issues: list[Issue]) -> None:
+        payload = json.dumps([[i.path, i.line, i.code, i.message] for i in issues])
+        conn = self._conn()
+        try:
+            with conn:
+                conn.execute("INSERT OR REPLACE INTO results(key, issues) VALUES(?, ?)", (key, payload))
+        finally:
+            conn.close()
+
+
+def run_static(
+    files: dict[str, str],
+    *,
+    before: dict[str, str | None] | None = None,
+    types: bool = False,
+    cache: CheckCache | None = None,
+) -> StaticResult:
+    """Parse, compile, lint, then (optionally) type check each file; stop at a file's first failing stage."""
     t0 = time.monotonic()
     issues: list[Issue] = []
     notes: list[str] = []
@@ -119,7 +251,27 @@ def run_static(files: dict[str, str]) -> StaticResult:
             issues.append(issue)
             continue
         if ruff:
-            issues.extend(_ruff_issues(ruff, path, text, notes))
+            key = cache.key("ruff", path, text) if cache else ""
+            hit = cache.get(key) if cache else None
+            if hit is None:
+                found = _ruff_issues(ruff, path, text, notes)
+                if cache and not any(n.startswith("ruff failed") for n in notes):
+                    cache.put(key, found)
+            else:
+                found = hit
+            issues.extend(found)
+        if types and before is not None and path.endswith(".py"):
+            prev = before.get(path)
+            key = cache.key("mypy", path, text, prev) if cache else ""
+            hit = cache.get(key) if cache else None
+            if hit is None:
+                found, tnotes = type_issues({path: prev}, {path: text})
+                notes.extend(n for n in tnotes if n not in notes)
+                if cache and not tnotes:
+                    cache.put(key, found)
+            else:
+                found = hit
+            issues.extend(found)
     return StaticResult(not issues, issues, notes, int((time.monotonic() - t0) * 1000))
 
 
@@ -252,3 +404,41 @@ def validate_new_tests(verifier, test_patch: str, src_patch: str, selector: list
     else:
         detail = "the new tests fail on the old code and pass with the fix"
     return NewTestVerdict(fails_before and passes_after, fails_before, passes_after, detail)
+
+
+def baseline_with_flaky(verifier, selector: list[str] | None, reruns: int = 1):
+    """Run the unchanged code; re-run once if it fails and report the tests that flipped."""
+    report = verifier(None, selector)
+    failing = [f.test for f in report.failures]
+    if not failing:
+        return report, set()
+    return report, find_flaky(verifier, selector, failing, reruns)
+
+
+class Quarantine:
+    """Tests seen to flip on unchanged code, persisted as JSON."""
+
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+
+    def list(self) -> dict[str, dict]:
+        try:
+            return json.loads(self.path.read_text())
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def add(self, tests: set[str]) -> None:
+        data = self.list()
+        now = datetime.now(UTC).isoformat()
+        for t in sorted(tests):
+            if t in data:
+                data[t]["flips"] = data[t].get("flips", 0) + 1
+            else:
+                data[t] = {"first_seen": now, "flips": 0}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_name(self.path.name + f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(data, indent=2, sort_keys=True))
+        os.replace(tmp, self.path)
+
+    def __contains__(self, test: object) -> bool:
+        return test in self.list()

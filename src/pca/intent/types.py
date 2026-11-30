@@ -18,11 +18,12 @@ class RequirementType:
     example: str
     required: tuple[str, ...]
     object_slots: tuple[str, ...]  # slots that name things in the project
+    pure: tuple[str, ...] = ()  # steps of this type that need no model
 
 
-def _t(name: str, example: str, required: str, objects: str = "") -> RequirementType:
+def _t(name: str, example: str, required: str, objects: str = "", pure: tuple[str, ...] = ()) -> RequirementType:
     return RequirementType(
-        name, example, tuple(required.split(", ")), tuple(objects.split(", ")) if objects else ()
+        name, example, tuple(required.split(", ")), tuple(objects.split(", ")) if objects else (), pure
     )
 
 
@@ -33,7 +34,7 @@ REQUIREMENT_TYPES: dict[str, RequirementType] = {
            "where, now, expected", "where"),
         _t("change-behaviour", "Sort search results newest first", "current, new, when"),
         _t("add-field", "Store each user's timezone",
-           "entity, field, type, existing_value", "entity"),
+           "entity, field, type, existing_value", "entity", ("add_field",)),
         _t("add-entry-point", "Add GET /orders/{id}/invoice",
            "kind, name, inputs, outputs, who"),
         _t("limit-or-lock",
@@ -44,9 +45,9 @@ REQUIREMENT_TYPES: dict[str, RequirementType] = {
         _t("validation-rule", "Reject passwords under 12 characters",
            "input, rule, where, error", "where"),
         _t("rename-or-move", "Rename UserService to AccountService",
-           "what, new_name, alias", "what"),
+           "what, new_name, alias", "what", ("rename", "move")),
         _t("config-flag", "Make the lockout time configurable",
-           "name, default, where", "where"),
+           "name, default, where", "where", ("add_setting",)),
         _t("general", "anything else", "spec"),
     )
 }

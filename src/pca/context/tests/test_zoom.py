@@ -67,3 +67,16 @@ def test_not_mistaken_for_span(tmp_path, monkeypatch):
     assert ctx.signatures
     got = parse_spans(build_prompt(ctx.text, "FAILING: 1 of 1", []))
     assert [(g.path, g.start, g.end) for g in got] == [(c.span.path, c.start, c.end) for c in ctx.chosen]
+
+
+def test_zoom_reserves_room_for_signatures_so_they_actually_appear(tmp_path, monkeypatch):
+    # Measured on dev: without a reserve the greedy packer left room for a signature in 1 attempt of 69. At a
+    # budget of 300 the spans alone take 299 tokens -- no room -- unless part of the budget is kept back.
+    from pca.context import spans as S
+    monkeypatch.setenv("PCA_FEATURES", "")
+    off = _ctx(tmp_path, 300)
+    monkeypatch.setenv("PCA_FEATURES", "zoom-signatures")
+    on = _ctx(tmp_path, 300)
+    assert on.signatures, "the reserve must leave room for at least one signature line"
+    assert sum(c.tokens for c in on.chosen) <= int(300 * (1 - S.ZOOM_RESERVE))  # spans packed into the rest
+    assert estimate_tokens(on.text) <= 300 and len(on.chosen) <= len(off.chosen)

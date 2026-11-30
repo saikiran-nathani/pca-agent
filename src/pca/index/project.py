@@ -8,15 +8,19 @@ file bytes, so an update with no edits re-parses nothing. The database lives und
 
 from __future__ import annotations
 
+import configparser
 import fnmatch
 import hashlib
+import json
 import os
 import re
 import shutil
 import sqlite3
 import statistics
+import subprocess
 import tempfile
 import time
+import tomllib
 from dataclasses import dataclass
 
 import tree_sitter_python as tsp
@@ -26,9 +30,12 @@ from pca.context.spans import Index, index_source
 from pca.sandbox.verify import IGNORE
 
 MAX_FILE_BYTES = 1_000_000
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
+MAX_JSON_BYTES = 200_000
+HISTORY_COMMITS = 2000
+HISTORY_WORDS_COMMITS = 20
 _PARSER = Parser(Language(tsp.language()))
-_TABLES = ("files", "symbols", "calls", "fts", "imports", "refs")
+_TABLES = ("files", "symbols", "calls", "fts", "imports", "refs", "commits", "commit_files", "meta")
 _NOT_INDEXED_IN_FTS = ("imports", "module")
 
 _SCHEMA = """
@@ -41,13 +48,18 @@ CREATE INDEX IF NOT EXISTS symbols_path ON symbols(path);
 CREATE TABLE IF NOT EXISTS calls(symbol_id INTEGER, callee TEXT);
 CREATE INDEX IF NOT EXISTS calls_callee ON calls(callee);
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(
-    symbol_id UNINDEXED, words, tokenize='porter unicode61');
+    symbol_id UNINDEXED, words, hist, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS imports(path TEXT, module TEXT, name TEXT, alias TEXT, line INTEGER);
 CREATE INDEX IF NOT EXISTS imports_module ON imports(module);
 CREATE INDEX IF NOT EXISTS imports_path ON imports(path);
 CREATE TABLE IF NOT EXISTS refs(name TEXT, path TEXT, line INTEGER);
 CREATE INDEX IF NOT EXISTS refs_name ON refs(name);
 CREATE INDEX IF NOT EXISTS refs_path ON refs(path);
+CREATE TABLE IF NOT EXISTS commits(sha TEXT PRIMARY KEY, subject TEXT, ord INTEGER);
+CREATE TABLE IF NOT EXISTS commit_files(sha TEXT, path TEXT);
+CREATE INDEX IF NOT EXISTS commit_files_path ON commit_files(path);
+CREATE INDEX IF NOT EXISTS commit_files_sha ON commit_files(sha);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 """
 
 
@@ -113,10 +125,12 @@ def _walk(root: str):
         ignored = IGNORE(dirpath, dirnames + filenames)
         dirnames[:] = sorted(d for d in dirnames if d not in ignored)
         for fn in sorted(filenames):
-            if not fn.endswith(".py") or fn in ignored:
+            if fn in ignored:
                 continue
             full = os.path.join(dirpath, fn)
-            yield full, os.path.relpath(full, root).replace(os.sep, "/")
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if fn.endswith(".py") or _config_kind(rel):
+                yield full, rel
 
 
 def _load_gitignore(root: str) -> tuple[list[str], list[str]]:
@@ -238,6 +252,101 @@ def _analyse(data: bytes, path: str):
     return imports, sorted(refs), messages
 
 
+_CONFIG_EXT = {
+    ".toml": "toml", ".yaml": "yaml", ".yml": "yaml", ".json": "json", ".ini": "ini", ".cfg": "ini",
+}
+
+
+def _config_kind(rel: str) -> str | None:
+    """Which config parser a repo-relative path needs, or None if it is not a config file."""
+    fn = rel.rsplit("/", 1)[-1]
+    if fn == "Dockerfile" or fn.startswith("Dockerfile."):
+        return "docker"
+    if rel.startswith(".github/workflows/"):
+        return "yaml"
+    return _CONFIG_EXT.get(os.path.splitext(fn)[1].lower())
+
+
+_TOML_TABLE = re.compile(r"^\s*\[+([^\]]+)\]")
+_TOML_KEY = re.compile(r'^\s*([A-Za-z0-9_.\-"]+)\s*=')
+_YAML_TOP = re.compile(r"^([A-Za-z0-9_.\-]+):")
+_YAML_SUB = re.compile(r"^  ([A-Za-z0-9_.\-]+):")
+_INI_KEY = re.compile(r"^([^\s=:#;\[][^=:]*?)\s*[=:]")
+
+
+def _config_symbols(rel: str, data: bytes) -> list[tuple[str, int]] | None:
+    """[(dotted key path, 1-based line)] for a config file; None if it cannot be parsed."""
+    kind = _config_kind(rel)
+    try:
+        text = data.decode("utf-8", errors="replace")
+        lines = text.splitlines()
+        out: list[tuple[str, int]] = []
+        if kind == "toml":
+            tomllib.loads(text)
+            table = ""
+            for i, ln in enumerate(lines, 1):
+                if m := _TOML_TABLE.match(ln):
+                    table = m.group(1).strip().replace(" ", "").replace('"', "")
+                    out.append((table, i))
+                elif m := _TOML_KEY.match(ln):
+                    key = m.group(1).replace('"', "")
+                    out.append((f"{table}.{key}" if table else key, i))
+        elif kind == "yaml":
+            parent = ""
+            for i, ln in enumerate(lines, 1):
+                if m := _YAML_TOP.match(ln):
+                    parent = m.group(1)
+                    out.append((parent, i))
+                elif parent and (m := _YAML_SUB.match(ln)):
+                    out.append((f"{parent}.{m.group(1)}", i))
+        elif kind == "json":
+            obj = json.loads(text)
+            if isinstance(obj, dict):
+                for key in obj:
+                    needle = json.dumps(key, ensure_ascii=False)
+                    line = next((i for i, ln in enumerate(lines, 1) if needle in ln or f'"{key}"' in ln), 1)
+                    out.append((str(key), line))
+        elif kind == "ini":
+            cp = configparser.ConfigParser(interpolation=None, strict=False)
+            cp.read_string(text)
+            section = ""
+            for i, ln in enumerate(lines, 1):
+                if m := _TOML_TABLE.match(ln):
+                    section = m.group(1).strip()
+                    out.append((section, i))
+                elif section and (m := _INI_KEY.match(ln)):
+                    out.append((f"{section}.{m.group(1).strip()}", i))
+        elif kind == "docker":
+            cont = False
+            for i, ln in enumerate(lines, 1):
+                was_cont, cont = cont, ln.rstrip().endswith("\\")
+                st = ln.strip()
+                if was_cont or not st or st.startswith("#"):
+                    continue
+                parts = st.split(None, 1)
+                instr = parts[0].upper()
+                if instr in ("ENV", "ARG") and len(parts) > 1:
+                    var = re.split(r"[=\s]", parts[1], maxsplit=1)[0]
+                    out.append((f"{instr}.{var}", i))
+                else:
+                    out.append((instr, i))
+        else:
+            return None
+        return out
+    except Exception:
+        return None
+
+
+def _git(repo: str, *args: str) -> str | None:
+    try:
+        r = subprocess.run(
+            ["git", "-C", repo, *args], capture_output=True, text=True, timeout=60, errors="replace"
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return r.stdout if r.returncode == 0 else None
+
+
 def _row_to_symbol(r: tuple) -> Symbol:
     return Symbol(*r)
 
@@ -299,6 +408,8 @@ class ProjectIndex:
         seen: set[str] = set()
         rules = _load_gitignore(self.repo)
         with c:
+            self._update_history()
+            hist = self._history_words()
             for full, rel in _walk(self.repo):
                 st.files_seen += 1
                 if _is_ignored(rel, rules):
@@ -307,14 +418,42 @@ class ProjectIndex:
                 if os.path.islink(full) or os.path.getsize(full) > MAX_FILE_BYTES:
                     st.files_skipped += 1
                     continue
-                seen.add(rel)
+                is_py = rel.endswith(".py")
+                if not is_py and _config_kind(rel) == "json" and os.path.getsize(full) > MAX_JSON_BYTES:
+                    st.files_skipped += 1
+                    continue
                 with open(full, "rb") as fh:
                     data = fh.read()
                 sha = hashlib.sha256(data).hexdigest()
                 if known.get(rel) == sha:
+                    seen.add(rel)
                     continue
+                keys = None
+                if not is_py:
+                    keys = _config_symbols(rel, data)
+                    if keys is None:
+                        st.files_skipped += 1
+                        continue
+                seen.add(rel)
                 if rel in known:  # a first build has nothing to delete; each delete scans the FTS table
                     self._delete_file(rel)
+                if keys is not None:
+                    pw = _path_words(rel)
+                    for name, line in keys:
+                        short = name.rsplit(".", 1)[-1]
+                        cur = c.execute(
+                            "INSERT INTO symbols(path, kind, name, short, start, end, doc)"
+                            " VALUES (?,?,?,?,?,?,?)",
+                            (rel, "config", name, short, line, line, ""),
+                        )
+                        st.symbols += 1
+                        c.execute(
+                            "INSERT INTO fts(rowid, symbol_id, words, hist) VALUES (?,?,?,?)",
+                            (cur.lastrowid, cur.lastrowid, f"{split_words(name)} {pw}", hist.get(rel, "")),
+                        )
+                    c.execute("INSERT OR REPLACE INTO files(path, sha) VALUES (?,?)", (rel, sha))
+                    st.files_indexed += 1
+                    continue
                 idx = Index(self.repo)
                 index_source(rel, data, idx)
                 imports, refs, messages = _analyse(data, rel)
@@ -340,7 +479,10 @@ class ProjectIndex:
                     words = " ".join(
                         [split_words(sp.name), split_words(sp.short), doc, _path_words(rel), *msgs]
                     )
-                    c.execute("INSERT INTO fts(symbol_id, words) VALUES (?,?)", (sid, words))
+                    c.execute(
+                        "INSERT INTO fts(rowid, symbol_id, words, hist) VALUES (?,?,?,?)",
+                        (sid, sid, words, hist.get(rel, "")),
+                    )
                 c.execute("INSERT OR REPLACE INTO files(path, sha) VALUES (?,?)", (rel, sha))
                 st.files_indexed += 1
             for gone in sorted(set(known) - seen):
@@ -413,12 +555,89 @@ class ProjectIndex:
         )
         return [(p, ln) for p, ln in rows]
 
+    def _update_history(self) -> None:
+        c = self._conn
+        stored = c.execute("SELECT value FROM meta WHERE key = 'head'").fetchone()
+        head = None
+        if _git(self.repo, "rev-parse", "--git-dir") is not None:
+            out = _git(self.repo, "rev-parse", "HEAD")
+            head = out.strip() if out and out.strip() else None
+        if head is None:
+            if stored is not None:
+                for t in ("commits", "commit_files", "meta"):
+                    c.execute(f"DELETE FROM {t}")
+                self._refresh_hist({})
+            return
+        if stored is not None and stored[0] == head:
+            return
+        log = _git(
+            self.repo, "-c", "core.quotepath=off", "log", "--no-merges", "--relative",
+            "--format=%x1e%H%x1f%s", "--name-only", "-n", str(HISTORY_COMMITS),
+        )
+        if log is None:
+            return
+        c.execute("DELETE FROM commits")
+        c.execute("DELETE FROM commit_files")
+        order = 0
+        for chunk in log.split("\x1e"):
+            lines = chunk.splitlines()
+            if not lines or "\x1f" not in lines[0]:
+                continue
+            sha, subject = lines[0].split("\x1f", 1)
+            c.execute("INSERT OR IGNORE INTO commits VALUES (?,?,?)", (sha, subject, order))
+            c.executemany(
+                "INSERT INTO commit_files VALUES (?,?)", [(sha, p) for p in lines[1:] if p.strip()]
+            )
+            order += 1
+        c.execute("INSERT OR REPLACE INTO meta VALUES ('head', ?)", (head,))
+        self._refresh_hist(self._history_words())
+
+    def _history_words(self) -> dict[str, str]:
+        """path -> words of the subjects of the newest commits that touched it."""
+        subjects: dict[str, list[str]] = {}
+        rows = self._conn.execute(
+            "SELECT f.path, c.subject FROM commit_files f JOIN commits c ON c.sha = f.sha ORDER BY c.ord"
+        )
+        for path, subject in rows:
+            lst = subjects.setdefault(path, [])
+            if len(lst) < HISTORY_WORDS_COMMITS:
+                lst.append(subject)
+        return {p: split_words(" ".join(v)) for p, v in subjects.items()}
+
+    def _refresh_hist(self, hist: dict[str, str]) -> None:
+        c = self._conn
+        current = dict(c.execute("SELECT rowid, hist FROM fts"))
+        for sid, path in c.execute("SELECT id, path FROM symbols").fetchall():
+            new = hist.get(path, "")
+            if sid in current and current[sid] != new:
+                c.execute("UPDATE fts SET hist = ? WHERE rowid = ?", (new, sid))
+
+    def commits_for(self, path: str, k: int = 10) -> list[tuple[str, str]]:
+        rows = self._conn.execute(
+            "SELECT c.sha, c.subject FROM commit_files f JOIN commits c ON c.sha = f.sha"
+            " WHERE f.path = ? ORDER BY c.ord LIMIT ?",
+            (path, k),
+        )
+        return [(sha, subj) for sha, subj in rows]
+
+    def cochanged(self, path: str, k: int = 5) -> list[tuple[str, int]]:
+        rows = self._conn.execute(
+            "SELECT f2.path, COUNT(DISTINCT f2.sha) AS n FROM commit_files f1"
+            " JOIN commit_files f2 ON f1.sha = f2.sha"
+            " WHERE f1.path = ? AND f2.path != ? AND f2.path IN (SELECT path FROM files)"
+            " GROUP BY f2.path ORDER BY n DESC, f2.path LIMIT ?",
+            (path, path, k),
+        )
+        return [(p, n) for p, n in rows]
+
     def stats(self) -> dict:
         q = self._conn.execute
         return {
             "files": q("SELECT COUNT(*) FROM files").fetchone()[0],
             "symbols": q("SELECT COUNT(*) FROM symbols").fetchone()[0],
             "calls": q("SELECT COUNT(*) FROM calls").fetchone()[0],
+            "config_symbols": q("SELECT COUNT(*) FROM symbols WHERE kind = 'config'").fetchone()[0],
+            "commits": q("SELECT COUNT(*) FROM commits").fetchone()[0],
             "db_path": self.db_path,
         }
 

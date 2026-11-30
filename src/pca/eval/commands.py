@@ -51,6 +51,7 @@ def add_parser(sub) -> None:
     m.add_argument("--budget", type=int, default=2048)
     m.add_argument("--answer-tokens", type=int, default=2048)
     m.add_argument("--items", default="", help="comma-separated item ids (default: the whole split)")
+    m.add_argument("--plan-nodes", type=int, default=6, help="with --feature multi-node: the most edit nodes a plan holds")
 
     si = es.add_parser("sites", help="site recall: does the plan make a node of every place the fix changed?")
     si.add_argument("--split", default="dev", choices=["dev", "held-out"])
@@ -62,6 +63,18 @@ def add_parser(sub) -> None:
 
     ru = es.add_parser("runner", help="the plan runner with a fixed-speed fake model: tasks/hour, work lost after kills")
     ru.add_argument("--trials", type=int, default=10)
+
+    se = es.add_parser("selection", help="test selection by coverage against the whole suite: tests wrongly skipped")
+    se.add_argument("--split", default="dev", choices=["dev", "held-out"])
+
+    it = es.add_parser("intent", help="intent resolution on the requirement text: type, pick accuracy, ask rate")
+    it.add_argument("--split", default="dev", choices=["dev", "held-out"])
+    it.add_argument("--model", required=True)
+
+    pu = es.add_parser("pure", help="pure-code renames checked against the project's real test suite")
+    pu.add_argument("--split", default="dev", choices=["dev", "held-out"])
+    pu.add_argument("--n", type=int, default=10, help="functions to rename")
+    pu.add_argument("--seed", type=int, default=0)
 
     fi = es.add_parser("fim", help="fill-in-the-middle benchmark: blank real return expressions, score exact/wrong/quiet")
     fi.add_argument("--split", default="dev", choices=["dev", "held-out"])
@@ -148,7 +161,8 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
                 from pca.plan.loopstep import fix_with_plan
                 r = fix_with_plan(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
                                   make_verifier(str(checkout)), str(run_dir), budget=a.budget,
-                                  suite=suite_args(str(checkout)), log=item_log)
+                                  suite=suite_args(str(checkout)), log=item_log,
+                                  max_nodes=getattr(a, "plan_nodes", 6))
             else:
                 r = fix(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
                         make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts, budget=a.budget,
@@ -206,6 +220,15 @@ def handle(a: argparse.Namespace, log) -> tuple[dict, int]:
         return cmd_candidates(a, log)
     if a.eval_command == "runner":
         return cmd_runner(a, log)
+    if a.eval_command == "selection":
+        from pca.eval.selection import cmd_selection
+        return cmd_selection(a, log)
+    if a.eval_command == "intent":
+        from pca.eval.intent_bench import cmd_intent
+        return cmd_intent(a, log)
+    if a.eval_command == "pure":
+        from pca.eval.pure_bench import cmd_pure
+        return cmd_pure(a, log)
     if a.eval_command == "fim":
         from pca.eval.fim import cmd_fim
         return cmd_fim(a, log)
@@ -242,6 +265,16 @@ def render(d: dict) -> str:
             ks = [k.split("@")[1] for k in s if k.startswith("recall@")]
             lines.append(f"  {s['query']:11} " + " · ".join(f"top {k}: {s['recall@' + k]}/{s['items']}" for k in ks))
         return "\n".join(lines)
+    if d.get("eval_command") == "selection":
+        return (f"  selection {d['checks']} whole-suite checks · {d['checks_with_a_broken_test']} broke a test · "
+                f"tests wrongly skipped: {d['tests_wrongly_skipped']} · selected {d['mean_selected']} of {d['mean_suite']}"
+                f" tests on average")
+    if d.get("eval_command") == "intent":
+        return (f"  intent    {d['model']} · {d['items']} items · core type {d['core_share']:.0%} · pick hit {d['hit']}"
+                f" · asked {d['asked']} · {d['mean_calls']} calls per item · types {d['types']}")
+    if d.get("eval_command") == "pure":
+        return (f"  pure      {d['item']} · {d['tried']} renames · {d['preserved']} preserved the suite · "
+                f"{d['broken']} broke it · {d['refused']} refused {d.get('refusals', {})}")
     if d.get("eval_command") == "fim":
         lines = [f"  fim       {d['model']} on the {d['split']} split · blanked return expressions"
                  f" · {d['repos'][0].get('mode', 'block') if d['repos'] else ''} mode"]

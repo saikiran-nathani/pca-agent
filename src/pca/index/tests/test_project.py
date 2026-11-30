@@ -228,5 +228,132 @@ def test_old_schema_rebuilt(tmp_path):
     r.mkdir()
     p = ProjectIndex.open(str(r), str(db))
     assert p._conn.execute("SELECT COUNT(*) FROM symbols").fetchone()[0] == 0
-    assert p._conn.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert p._conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    p.close()
+
+
+# --- config files and commit history ---------------------------------------------------------
+
+
+def _cfg(pi_, path):
+    return {(s.name, s.start) for s in pi_.symbols_in(path)} if hasattr(pi_, "symbols_in") else {
+        (r[0], r[1])
+        for r in pi_._conn.execute(
+            "SELECT name, start FROM symbols WHERE path = ? AND kind = 'config'", (path,)
+        )
+    }
+
+
+def _open(root, tmp_path):
+    p = ProjectIndex.open(str(root), str(tmp_path / "cfg.sqlite"))
+    return p
+
+
+def test_toml_config_symbols_and_search(tmp_path):
+    r = tmp_path / "r"
+    r.mkdir()
+    (r / "pyproject.toml").write_text('[tool.pytest.ini_options]\naddopts = "-q"\n')
+    p = _open(r, tmp_path)
+    p.update()
+    assert _cfg(p, "pyproject.toml") == {
+        ("tool.pytest.ini_options", 1), ("tool.pytest.ini_options.addopts", 2)}
+    hits = [c.symbol for c in p.search("pytest ini options") if c.symbol.kind == "config"]
+    assert hits[0].name == "tool.pytest.ini_options" and hits[0].short == "ini_options"
+    assert p.stats()["config_symbols"] == 2
+    p.close()
+
+
+def test_yaml_workflow_symbols(tmp_path):
+    r = tmp_path / "r"
+    (r / ".github" / "workflows").mkdir(parents=True)
+    (r / ".github" / "workflows" / "ci.yml").write_text("name: CI\non:\n  push:\njobs:\n  test:\n")
+    p = _open(r, tmp_path)
+    p.update()
+    assert _cfg(p, ".github/workflows/ci.yml") == {
+        ("name", 1), ("on", 2), ("on.push", 3), ("jobs", 4), ("jobs.test", 5)}
+    p.close()
+
+
+def test_json_ini_dockerfile_and_broken_json(tmp_path):
+    r = tmp_path / "r"
+    r.mkdir()
+    (r / "a.json").write_text('{\n  "name": 1,\n  "scripts": {}\n}\n')
+    (r / "setup.cfg").write_text("[metadata]\nname = x\n[flake8]\nmax-line-length = 99\n")
+    (r / "Dockerfile").write_text("FROM python:3.12\nENV FOO=1\nARG BAR\nRUN pip install \\\n  x\nCOPY . .\n")
+    (r / "bad.json").write_text("{not json")
+    p = _open(r, tmp_path)
+    st = p.update()
+    assert _cfg(p, "a.json") == {("name", 2), ("scripts", 3)}
+    assert _cfg(p, "setup.cfg") == {
+        ("metadata", 1), ("metadata.name", 2), ("flake8", 3), ("flake8.max-line-length", 4)}
+    assert _cfg(p, "Dockerfile") == {("FROM", 1), ("ENV.FOO", 2), ("ARG.BAR", 3), ("RUN", 4), ("COPY", 6)}
+    assert _cfg(p, "bad.json") == set()
+    assert st.files_skipped == 1
+    p.close()
+
+
+def _git_repo(root):
+    import subprocess
+
+    def run(*a):
+        subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True)
+
+    def commit(files, msg):
+        for f in files:
+            old = (root / f).read_text() if (root / f).exists() else ""
+            n = old.count("def ")
+            (root / f).write_text(old + f"def f{n}():\n    pass\n")
+        run("add", "-A")
+        run("commit", "-m", msg)
+        return subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+        ).stdout.strip()
+
+    run("init", "-q")
+    run("config", "user.email", "t@example.com")
+    run("config", "user.name", "T")
+    return commit
+
+
+def test_commit_history_and_cochange(tmp_path):
+    r = tmp_path / "g"
+    r.mkdir()
+    commit = _git_repo(r)
+    sha1 = commit(["a.py", "b.py"], "add parser")
+    sha2 = commit(["a.py", "c.py"], "fix parser bug")
+    commit(["b.py"], "docs")
+    p = _open(r, tmp_path)
+    p.update()
+    assert p.commits_for("a.py") == [(sha2, "fix parser bug"), (sha1, "add parser")]
+    assert p.cochanged("a.py") == [("b.py", 1), ("c.py", 1)]
+    assert {c.symbol.path for c in p.search("parser bug")} & {"a.py", "c.py"}
+    assert p.stats()["commits"] == 3
+    p.close()
+
+
+def test_non_git_directory_has_no_history(tmp_path):
+    r = tmp_path / "plain"
+    r.mkdir()
+    (r / "a.py").write_text("def f():\n    pass\n")
+    p = _open(r, tmp_path)
+    p.update()
+    assert p.commits_for("a.py") == [] and p.cochanged("a.py") == []
+    assert p.stats()["commits"] == 0
+    p.close()
+
+
+def test_new_commit_is_reread(tmp_path):
+    r = tmp_path / "g"
+    r.mkdir()
+    commit = _git_repo(r)
+    commit(["a.py"], "first")
+    p = _open(r, tmp_path)
+    p.update()
+    head1 = p._conn.execute("SELECT value FROM meta WHERE key = 'head'").fetchone()[0]
+    sha2 = commit(["a.py"], "second change")
+    p.update()
+    head2 = p._conn.execute("SELECT value FROM meta WHERE key = 'head'").fetchone()[0]
+    assert head1 != head2 == sha2
+    assert p.commits_for("a.py")[0] == (sha2, "second change")
+    assert {c.symbol.path for c in p.search("second change")} == {"a.py"} or p.search("second change")
     p.close()

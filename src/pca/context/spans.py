@@ -50,6 +50,10 @@ MAX_DEFS_PER_NAME = 3
 # function to fix -- in two items (results/12).
 READONLY_SHARE = 0.25
 
+# With `zoom-signatures`, this share of the budget is kept back from the full spans so the signatures of
+# what was dropped can fit: without it the greedy packer left room for one in 1 attempt of 69 (results/14).
+ZOOM_RESERVE = 0.06
+
 # Scores. Seeds dominate, the innermost frame most of all; expansion decays per hop.
 S_INNERMOST, S_FAILLINE, S_TEST, S_FRAME = 100, 97, 95, 90
 S_HEADER, S_CALLEE, S_CALLEE2 = 40, 50, 20
@@ -580,6 +584,12 @@ def build_context(
     dropped_spans: list[Span] = []
     used = 0
     readonly_used = 0  # tokens spent on test spans, all of them together
+    # Lazy: the context package stays importable on its own.
+    from pca.agent.features import enabled as _feature_on
+    zoom = _feature_on("zoom-signatures")
+    full_budget = budget
+    if zoom:  # the spans pack into the rest; the signatures get the reserve plus whatever the spans left
+        budget = full_budget - int(full_budget * ZOOM_RESERVE)
     for score, why, s, focus in order:
         folded = elide(s)
         shown, swhy = (folded, why + ", docstring folded") if folded is not None else (s.text, why)
@@ -635,8 +645,8 @@ def build_context(
     text = "".join(_chunk(c.span.path, c.start, c.end, c.span.name, c.why, c.text, i)
                    for i, c in enumerate(chosen, 1))
     signatures: list[str] = []
-    from pca.agent.features import enabled  # lazy: the context package stays importable alone
-    if enabled("zoom-signatures"):
+    budget = full_budget
+    if zoom:
         cands = [d for d in dropped_spans if d.kind in ("function", "method") and not TEST_PATH.search(d.path)]
         if cands:
             section = "SIGNATURES (read-only: these exist but are not shown in full; you cannot edit them here):\n"

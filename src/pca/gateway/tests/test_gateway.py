@@ -2,6 +2,7 @@
 
 import json
 
+import httpx
 import pytest
 
 from pca.gateway import Gateway, redact
@@ -163,3 +164,69 @@ def test_cache_key_has_num_ctx_and_hit_keeps_flags(tmp_path):
     f.num_ctx = 4096
     g.chat(MSG)
     assert len(f.calls) == 2
+
+
+# -- chat_json / format ------------------------------------------------------------------------
+
+class FmtFake(Fake):
+    def __init__(self, texts, **kw):
+        super().__init__(**kw)
+        self.texts = list(texts)
+
+    def chat(self, messages, *, format=None, **kw):
+        c = self._go("chat", messages, {**kw, "format": format})
+        c.text = self.texts.pop(0)
+        return c
+
+
+def _gw(client, tmp_path):
+    return Gateway(client, cache_dir=str(tmp_path))
+
+
+def test_chat_json_fenced(tmp_path):
+    fake = FmtFake(['```json\n{"type": "fix-bug", "slots": {}}\n```'])
+    obj, _ = _gw(fake, tmp_path).chat_json([{"role": "user", "content": "x"}], keys=["type", "slots"])
+    assert obj == {"type": "fix-bug", "slots": {}}
+    assert fake.calls[0][2]["format"] == "json"
+
+
+def test_chat_json_counts_and_no_format_kwarg(tmp_path):
+    fake = FmtFake(['{"a": 1}'])
+    gw = _gw(fake, tmp_path)
+    gw.chat_json([{"role": "user", "content": "x"}], keys=["a"])
+    assert (gw.usage.format_calls, gw.usage.format_failures) == (1, 0)
+    plain = Fake()
+    gw2 = _gw(plain, tmp_path / "p")
+    gw2.chat_json([{"role": "user", "content": "x"}], keys=["a"], retries=0)
+    assert "format" not in plain.calls[0][2]
+    assert gw2.usage.format_failures == 1
+
+
+def test_chat_json_retry_and_exhaustion(tmp_path):
+    fake = FmtFake(["not json", '{"a": 1}'])
+    gw = _gw(fake, tmp_path)
+    obj, _ = gw.chat_json([{"role": "user", "content": "x"}], keys=["a"])
+    assert obj == {"a": 1}
+    assert (gw.usage.format_failures, gw.usage.format_calls) == (1, 2)
+    assert [k[2]["seed"] for k in fake.calls] == [0, 1]
+    bad = FmtFake(["no", "nope"])
+    gw2 = _gw(bad, tmp_path / "b")
+    obj, c = gw2.chat_json([{"role": "user", "content": "x"}], keys=["a"])
+    assert obj is None and c.text == "nope" and gw2.usage.format_failures == 2
+
+
+def test_gateway_over_anthropic_is_remote(tmp_path):
+    from pca.model.api import AnthropicClient
+    seen = []
+
+    def handler(req):
+        seen.append(json.loads(req.content))
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "ok"}], "stop_reason": "end_turn",
+                                         "usage": {"input_tokens": 9, "output_tokens": 2}})
+
+    client = AnthropicClient("m", api_key="k", transport=httpx.MockTransport(handler))
+    gw = _gw(client, tmp_path)
+    assert not gw.local
+    gw.chat([{"role": "user", "content": "key AKIAABCDEFGHIJKLMNOP"}])
+    assert "AKIA" not in json.dumps(seen[0]) and gw.usage.redactions == 1
+    assert gw.usage.tokens_sent_off_machine == 11

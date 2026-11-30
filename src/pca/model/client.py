@@ -247,7 +247,8 @@ class OllamaClient:
         )
 
     def chat(self, messages: list[dict], *, max_tokens: int = 512, temperature: float = 0.0,
-             seed: int | None = 0, stop: list[str] | None = None) -> Completion:
+             seed: int | None = 0, stop: list[str] | None = None,
+             format: dict | str | None = None) -> Completion:
         self._fits("".join(str(m.get("content", "")) for m in messages), max_tokens)
         body = {
             "model": self.model,
@@ -255,6 +256,8 @@ class OllamaClient:
             "stream": False,
             "options": self._options(max_tokens, temperature, seed, stop),
         }
+        if format is not None:
+            body["format"] = format
         t0 = time.monotonic()
         d = _post(self._http, f"{self.base_url}/api/chat", body)
         text = d.get("message", {}).get("content", "")

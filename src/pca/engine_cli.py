@@ -40,6 +40,20 @@ def add_parsers(sub, default_model: str) -> None:
     pl.add_argument("--repo", default=".")
     pl.add_argument("--max-nodes", type=int, default=6)
     pl.add_argument("--traceback-file", default=None, help="a saved failure, instead of running the tests")
+    pl.add_argument("--save", action="store_true", help="store the plan in a run folder for `pca run-plan`")
+
+    rp = sub.add_parser("run-plan", help="run a plan saved by `pca plan --save`, after you have read it")
+    rp.add_argument("run_dir")
+    rp.add_argument("--model", default=default_model)
+    rp.add_argument("--url", default=None)
+    rp.add_argument("--answer-tokens", type=int, default=2048)
+
+    do = sub.add_parser("do", help="a plain-English requirement: resolve it, plan it from its type's template, "
+                                   "and with --run carry out its pure-code steps")
+    do.add_argument("requirement")
+    do.add_argument("--repo", default=".")
+    do.add_argument("--model", default=default_model)
+    do.add_argument("--run", action="store_true", help="run the plan now (default: show it for approval)")
 
     ex = sub.add_parser("explain", help="what a requirement touches: anchors, paths in, tests, open questions")
     ex.add_argument("requirement")
@@ -54,7 +68,9 @@ def add_parsers(sub, default_model: str) -> None:
     co.add_argument("col", type=int)
     co.add_argument("--model", default=DEFAULT_FIM_MODEL)
     co.add_argument("--max-tokens", type=int, default=64)
-    co.add_argument("--line", dest="line_mode", action="store_true", help="complete only to the end of the line")
+    co.add_argument("--line", dest="line_mode", action="store_true", help="the default: complete only to the end of the line (no-op)")
+    co.add_argument("--block", dest="block_mode", action="store_true",
+                    help="complete freely instead of stopping at the end of the line")
 
     ck = sub.add_parser("check", help="static checks: parse, compile, ruff's can-not-run rules")
     ck.add_argument("files", nargs="+")
@@ -70,7 +86,7 @@ def add_parsers(sub, default_model: str) -> None:
     ca.add_argument("request", help="JSON text, or - to read it from stdin")
 
 
-COMMANDS = ("index", "plan", "explain", "complete", "check", "rename")
+COMMANDS = ("index", "plan", "run-plan", "do", "explain", "complete", "check", "rename")
 
 
 # -- index ---------------------------------------------------------------------------------------
@@ -130,9 +146,128 @@ def cmd_plan(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
         trace = "\n".join(f.text for f in rep.failures)
         baseline = f"{rep.status}: {rep.failed + rep.errored} of {rep.total} failing"
     plan = plan_fix(index(repo), selector=list(a.selector), nodeid=nodeid, traceback=trace, max_nodes=a.max_nodes)
-    return {"status": "planned", "baseline": baseline, "plan": plan.to_dict(), "batches": plan.batches(),
-            "text": plan.render(),
-            "note": "shown for approval; running a plan node by node with the model is not wired yet"}, 0
+    out = {"status": "planned", "baseline": baseline, "plan": plan.to_dict(), "batches": plan.batches(),
+           "text": plan.render(), "note": "shown for approval; nothing has run"}
+    if getattr(a, "save", False):
+        run_dir = _save_plan(plan, repo, list(a.selector), "plan")
+        out.update(run_dir=run_dir, next=f"pca run-plan {run_dir}")
+    return out, 0
+
+
+def _new_run_dir(repo: str, kind: str) -> str:
+    import time
+
+    from pca.cli import RUNS_ROOT
+    base = RUNS_ROOT / f"{kind}-{os.path.basename(repo)}-{time.strftime('%Y%m%d-%H%M%S')}"
+    path, k = base, 2
+    while path.exists():
+        path, k = Path(f"{base}-{k}"), k + 1
+    path.mkdir(parents=True)
+    return str(path)
+
+
+def _save_plan(plan, repo: str, selector: list[str], kind: str) -> str:
+    """The approval step (PLAN 4.6): the plan is written where the user can read it before anything runs."""
+    run_dir = _new_run_dir(repo, kind)
+    Path(run_dir, "plan.json").write_text(json.dumps(plan.to_dict(), indent=2))
+    Path(run_dir, "plan.txt").write_text(plan.render() + "\n")
+    Path(run_dir, "plan-meta.json").write_text(json.dumps({"repo": repo, "selector": selector}, indent=2))
+    return run_dir
+
+
+def cmd_run_plan(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.agent.bridge import VerifierUnavailable
+    from pca.agent.env import suite_args
+    from pca.cli import model_propose
+    from pca.model.client import OLLAMA_URL, ModelError
+    from pca.plan.graph import Plan
+    from pca.plan.loopstep import finish_run, make_step, snapshot_preimages, usable_suite_base
+    from pca.plan.run import run_plan
+    run_dir = os.path.abspath(a.run_dir)
+    try:
+        plan = Plan.from_dict(json.loads(Path(run_dir, "plan.json").read_text()))
+        meta = json.loads(Path(run_dir, "plan-meta.json").read_text())
+    except (OSError, ValueError, KeyError) as e:
+        return {"error": f"not a saved plan: {run_dir} ({e})"}, 2
+    repo, selector = meta["repo"], meta["selector"]
+    tokens = {"prompt": 0, "completion": 0, "calls": 0}
+    notes: list[str] = []
+    try:
+        client = deps.make_client(a.model, a.url or os.environ.get("PCA_OLLAMA_URL", OLLAMA_URL))
+        verifier = deps.make_verifier(repo)
+        suite = suite_args(repo)
+        suite_base = verifier(None, suite) if suite else None
+        if suite_base is not None and not usable_suite_base(suite_base):
+            # As the loop does: a suite that cannot run to a verdict cannot anchor a regression check.
+            notes.append(f"suite check off: the whole suite's baseline was {suite_base.status}")
+            suite, suite_base = None, None
+        start = snapshot_preimages(repo, run_dir)  # the files as the run starts; a resume reads them back
+        step = make_step(repo, selector, model_propose(client, a.answer_tokens, tokens), verifier, suite=suite,
+                         suite_base=suite_base, log=log)
+        summary = run_plan(plan, step, Path(run_dir, "plan-journal.jsonl"), workers=1, max_failures=2, max_size=1,
+                           fatal=(ModelError, VerifierUnavailable))
+    except (ModelError, VerifierUnavailable) as e:
+        return {"error": f"{type(e).__name__}: {e}", "run_dir": run_dir,
+                "resume": f"pca run-plan {run_dir}"}, 2
+    if summary.status == "refused":  # the journal belongs to another plan: nothing ran
+        return {"error": summary.detail, "run_dir": run_dir}, 2
+    status, detail = finish_run(run_dir, repo, selector, summary, start)
+    out = {"status": status, "run_dir": run_dir, "done": summary.done, "detail": detail or summary.detail,
+           "tokens": tokens, "notes": notes}
+    if status == "fixed":
+        out["next"] = f"pca promote {run_dir}"
+    return out, (0 if status == "fixed" else 1)
+
+
+def cmd_do(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.agent.env import image_for
+    from pca.eval.pure_bench import SuiteUnavailable, docker_suite
+    from pca.gateway import Gateway
+    from pca.index.project import ProjectIndex
+    from pca.intent import resolve
+    from pca.intent.templates import plan_requirement, pure_step
+    from pca.model.client import OLLAMA_URL, ModelError
+    from pca.plan.loopstep import finish_run, snapshot_preimages
+    from pca.plan.run import run_plan
+    repo = os.path.abspath(a.repo)
+    if bad := _no_repo(repo):
+        return bad
+    pi = ProjectIndex.open(repo)
+    try:
+        pi.update()
+        gw = Gateway(deps.make_client(a.model, os.environ.get("PCA_OLLAMA_URL", OLLAMA_URL)))
+        try:
+            res = resolve(gw, pi, a.requirement)
+        except ModelError as e:
+            return {"error": f"model unavailable: {e}"}, 2
+    finally:
+        pi.close()
+    files = _python_files(repo)
+    plan, why = plan_requirement(res, files)
+    frame = {"type": res.frame.type, "slots": res.frame.slots}
+    if plan is None:
+        return {"status": "no-plan", "frame": frame, "reasons": why, "questions": res.questions,
+                "model_calls": res.calls}, 1
+    run_dir = _save_plan(plan, repo, [], "do")
+    out = {"status": "planned", "frame": frame, "text": plan.render(), "run_dir": run_dir, "questions": res.questions,
+           "model_calls": res.calls}
+    if not a.run:
+        out["next"] = f"pca do {json.dumps(a.requirement)} --repo {repo} --run"
+        return out, 0
+    _, image = image_for(repo)
+    if image is None:
+        return {**out, "error": "no environment image to check the result in: run `pca env` first"}, 2
+    start = snapshot_preimages(repo, run_dir)  # the files as the run starts: what promotion will check against
+    try:
+        summary = run_plan(plan, pure_step(docker_suite(repo, image), files), Path(run_dir, "plan-journal.jsonl"),
+                           workers=1, max_failures=1, max_size=1, fatal=(SuiteUnavailable,))
+    except SuiteUnavailable as e:
+        return {**out, "error": f"the test suite could not run: {e}"}, 2
+    status, detail = finish_run(run_dir, repo, [], summary, start)
+    out.update(status=status, detail=detail or summary.detail, done=summary.done, tokens=summary.tokens)
+    if status == "fixed":
+        out["next"] = f"pca promote {run_dir}"
+    return out, (0 if status == "fixed" else 1)
 
 
 # -- explain ---------------------------------------------------------------------------------------
@@ -165,7 +300,7 @@ def cmd_explain(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     try:
         pi.update()
         out: dict = {"requirement": a.requirement, "frame": None, "picks": [], "questions": [], "warnings": [],
-                     "model_calls": 0, "data": "not built: data flow is not indexed yet (PLAN 4.1)"}
+                     "model_calls": 0, "data": {}}
         anchors = []
         if not a.offline:
             from pca.gateway import Gateway
@@ -192,6 +327,14 @@ def cmd_explain(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
             if not anchors:
                 out["questions"].append("Nothing in the code matches the requirement's words: which file or function is it about?")
         out["anchors"] = [_sym(s) for s in anchors]
+        from pca.explain import summary
+        for s in anchors:
+            try:
+                lines = Path(repo, s.path).read_text().splitlines()[s.start - 1:s.end]
+            except (OSError, UnicodeDecodeError):
+                continue
+            if flow := summary("\n".join(lines)):
+                out["data"][s.name] = flow
         out["paths_in"] = {s.name: [_sym(c) for c in pi.callers(s.short) if not TEST_PATH.search(c.path)]
                            for s in anchors}
         out["calls"] = {s.name: [_sym(c) for c in pi.callees(s.path, s.start)] for s in anchors}
@@ -213,14 +356,14 @@ def cmd_complete(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     if not os.path.isfile(a.file):
         return {"error": f"no such file: {a.file}"}, 2
     gw = Gateway(deps.make_client(a.model, os.environ.get("PCA_OLLAMA_URL", OLLAMA_URL)))
+    block = bool(getattr(a, "block_mode", False))
     try:
-        s = suggest_file(gw, a.file, a.line, a.col, max_tokens=a.max_tokens,
-                         stop=["\n"] if getattr(a, "line_mode", False) else None)
+        s = suggest_file(gw, a.file, a.line, a.col, max_tokens=a.max_tokens, stop=None if block else ["\n"])
     except ValueError as e:
         return {"error": str(e)}, 2
     except ModelError as e:
         return {"error": f"model unavailable: {e}"}, 2
-    return {**vars(s), "cache_hits": gw.usage.cache_hits}, 0
+    return {**vars(s), "mode": "block" if block else "line", "cache_hits": gw.usage.cache_hits}, 0
 
 
 # -- check -----------------------------------------------------------------------------------------

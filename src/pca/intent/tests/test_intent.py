@@ -100,7 +100,7 @@ def test_frame_unparseable():
 
 
 def test_pick_votes():
-    p, _ = pick(FakeClient(["1", "1", "2"]), SENT, "counted", "x", CANDS)
+    p, _ = pick(FakeClient(["1", "2", "1"]), SENT, "counted", "x", CANDS)
     assert p.choice == A
     assert abs(p.confidence - 2 / 3) < 1e-9
     assert not p.ask
@@ -137,7 +137,7 @@ def test_resolve_and_glossary(tmp_path):
     r = resolve(FakeClient([FRAME_REPLY, "1", "1", "1"]), s, SENT, gl)
     assert r.picks[0].choice == A
     assert len([q for q in r.questions if q.startswith("What is the")]) == 3
-    assert r.calls == 4
+    assert r.calls == 3
     c2 = FakeClient([FRAME_REPLY])
     r2 = resolve(c2, s, SENT, gl)
     assert r2.calls == 1
@@ -165,3 +165,55 @@ def test_structure_check_finds_callers_of_a_method_by_its_short_name():
     # The index keys call edges by the name as written at the call site: "lock".
     s = FakeSearcher(CANDS, callers={"lock": [caller], "record_failure": [caller]})
     assert structure_check(s, [_p(A, "s1"), _p(meth, "s2")]) == []  # a shared caller connects them
+
+
+def test_pick_two_agreeing_calls():
+    c = FakeClient(["1", "1"])
+    p, n = pick(c, SENT, "counted", "x", CANDS)
+    assert n == 2 and c.calls == 2
+    assert p.choice == A and p.confidence == 1.0 and not p.ask
+
+
+def test_pick_third_call_breaks_tie():
+    p, n = pick(FakeClient(["1", "2", "2"]), SENT, "counted", "x", CANDS)
+    assert n == 3
+    assert p.choice == B
+    assert abs(p.confidence - 2 / 3) < 1e-9
+    assert not p.ask
+    p, n = pick(FakeClient(["1", "2", "3"]), SENT, "counted", "x", CANDS)
+    assert n == 3 and p.ask
+
+
+def test_pick_invalid_first_answer_still_makes_three_calls():
+    p, n = pick(FakeClient(["x", "1", "1"]), SENT, "counted", "x", CANDS)
+    assert n == 3
+    assert p.choice == A
+
+
+def test_frame_requires_whole_words():
+    reply = '{"type": "limit-or-lock", "slots": {"counted": "log", "threshold": "login"}}'
+    fr, _ = frame(FakeClient([reply]), "Fix the login page")
+    assert fr.slots["counted"] is None
+    assert any("counted: not copied" in p for p in fr.problems)
+    assert fr.slots["threshold"] == "login"
+
+
+def test_frame_goes_through_the_gateway_forced_json_and_counts_format_failures(tmp_path):
+    from pca.gateway import Gateway
+    from pca.intent.resolve import frame
+    from pca.model.client import Completion
+
+    class Backend:  # no base_url: treated as remote, which only means redaction -- harmless here
+        model = "fake"
+
+        def __init__(self, replies):
+            self.replies, self.seen = list(replies), []
+
+        def chat(self, messages, *, max_tokens=512, temperature=0.0, seed=0, stop=None, format=None):
+            self.seen.append(format)
+            return Completion(text=self.replies.pop(0), stop="stop")
+
+    gw = Gateway(Backend(["no json here", '{"type": "general", "slots": {"spec": "Fix it"}}']), cache=False)
+    fr, calls = frame(gw, "Fix it")
+    assert fr.type == "general" and calls == 2
+    assert gw.usage.format_failures == 1 and gw.client.seen == ["json", "json"]

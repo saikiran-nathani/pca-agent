@@ -12,6 +12,7 @@ one), so re-pulling the same tag serves the old cached answers until the cache i
 from __future__ import annotations
 
 import hashlib
+import inspect
 import ipaddress
 import json
 import os
@@ -73,6 +74,19 @@ def _is_local(url: str) -> bool:
         return False
 
 
+def _first_json_object(text: str):
+    text = re.sub(r"```(?:json)?", "", text)
+    dec = json.JSONDecoder()
+    i = text.find("{")
+    while i != -1:
+        try:
+            obj, _ = dec.raw_decode(text, i)
+            return obj
+        except ValueError:
+            i = text.find("{", i + 1)
+    return None
+
+
 @dataclass
 class Usage:
     calls: int = 0
@@ -83,6 +97,8 @@ class Usage:
     gen_ms: int = 0
     redactions: int = 0
     tokens_sent_off_machine: int = 0
+    format_calls: int = 0
+    format_failures: int = 0
 
 
 class Gateway:
@@ -112,7 +128,7 @@ class Gateway:
     def _path(self, key: str) -> Path:
         return self.cache_dir / key[:2] / f"{key}.json"
 
-    def _key(self, kind, payload, max_tokens, temperature, seed, stop) -> str:
+    def _key(self, kind, payload, max_tokens, temperature, seed, stop, format=None) -> str:
         blob = json.dumps(
             {
                 "model": getattr(self.client, "model", ""),
@@ -124,6 +140,7 @@ class Gateway:
                 "temperature": temperature,
                 "seed": seed,
                 "stop": stop,
+                "format": format,
             },
             sort_keys=True,
         )
@@ -157,9 +174,9 @@ class Gateway:
             Path(tmp).unlink(missing_ok=True)
             raise
 
-    def _run(self, kind, payload, call, max_tokens, temperature, seed, stop) -> Completion:
+    def _run(self, kind, payload, call, max_tokens, temperature, seed, stop, format=None) -> Completion:
         deterministic = temperature == 0.0 or seed is not None
-        key = self._key(kind, payload, max_tokens, temperature, seed, stop)
+        key = self._key(kind, payload, max_tokens, temperature, seed, stop, format)
         if self.cache and deterministic:
             hit = self._read(key)
             if hit is not None:
@@ -181,7 +198,8 @@ class Gateway:
 
     # -- API -------------------------------------------------------------
     def chat(self, messages: list[dict], *, max_tokens: int = 512, temperature: float = 0.0,
-             seed: int | None = 0, stop: list[str] | None = None) -> Completion:
+             seed: int | None = 0, stop: list[str] | None = None,
+             format: dict | str | None = None) -> Completion:
         msgs = []
         for m in messages:
             m = dict(m)
@@ -194,12 +212,38 @@ class Gateway:
                     for part in m["content"]
                 ]
             msgs.append(m)
+        extra: dict = {}
+        if format is not None and self._accepts_format():
+            extra["format"] = format
         return self._run(
             "chat", msgs,
             lambda: self.client.chat(msgs, max_tokens=max_tokens, temperature=temperature,
-                                     seed=seed, stop=stop),
-            max_tokens, temperature, seed, stop,
+                                     seed=seed, stop=stop, **extra),
+            max_tokens, temperature, seed, stop, format,
         )
+
+    def _accepts_format(self) -> bool:
+        try:
+            return "format" in inspect.signature(self.client.chat).parameters
+        except (TypeError, ValueError):
+            return False
+
+    def chat_json(self, messages: list[dict], *, keys: list[str], max_tokens: int = 300,
+                  temperature: float = 0.0, seed: int = 0,
+                  retries: int = 1) -> tuple[dict | None, Completion]:
+        """A short structured answer, forced to JSON where the backend can. It counts only if the first
+        JSON object is a dict holding every key in `keys`; on failure retry with seed + 1."""
+        c: Completion | None = None
+        for attempt in range(retries + 1):
+            c = self.chat(messages, max_tokens=max_tokens, temperature=temperature,
+                          seed=seed + attempt, format="json")
+            self.usage.format_calls += 1
+            obj = _first_json_object(c.text)
+            if isinstance(obj, dict) and all(k in obj for k in keys):
+                return obj, c
+            self.usage.format_failures += 1
+        assert c is not None
+        return None, c
 
     def fim(self, prefix: str, suffix: str, *, max_tokens: int = 64, temperature: float = 0.0,
             seed: int | None = 0, stop: list[str] | None = None) -> Completion:

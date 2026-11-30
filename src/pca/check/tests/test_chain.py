@@ -92,3 +92,92 @@ def test_removed_self_assert_raises_and_unittest_skip():
     for mark in ("unittest.skip(", "@unittest.skip", "self.skipTest("):
         d = f"--- a/tests/test_m.py\n+++ b/tests/test_m.py\n@@ -1 +1 @@\n+    {mark}'x')\n"
         assert any(x.startswith("added skip/xfail") for x in tamper_findings(d)), mark
+
+
+def test_type_issues_introduced_only():
+    issues, notes = chain.type_issues({"a.py": "x: int = 1\n"}, {"a.py": 'x: int = "a"\n'})
+    assert notes == [] and [i.code for i in issues] == ["mypy-assignment"]
+    same = 'y: int = "b"\nz = 1\n'
+    issues, _ = chain.type_issues({"a.py": same}, {"a.py": 'y: int = "b"\nz = 2\n'})
+    assert issues == []
+    issues, _ = chain.type_issues({"n.py": None}, {"n.py": 'q: int = "c"\n'})
+    assert [i.path for i in issues] == ["n.py"]
+
+
+def test_type_issues_without_mypy(monkeypatch):
+    monkeypatch.setattr(chain, "_find_mypy", lambda: None)
+    issues, notes = chain.type_issues({}, {"a.py": 'x: int = "a"\n'})
+    assert issues == [] and notes == ["mypy unavailable: type step skipped"]
+
+
+def test_find_mypy_none(monkeypatch):
+    monkeypatch.setattr(chain.shutil, "which", lambda _n: None)
+    monkeypatch.setattr(chain.sys, "executable", "/nonexistent/bin/python")
+    assert chain._find_mypy() is None
+
+
+def _record_runs(monkeypatch):
+    calls = []
+    real = chain.subprocess.run
+
+    def fake(cmd, *a, **k):
+        calls.append(cmd)
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(chain.subprocess, "run", fake)
+    return calls
+
+
+def test_run_static_types(monkeypatch):
+    calls = _record_runs(monkeypatch)
+    r = run_static({"a.py": 'x: int = "a"\n'})
+    assert r.ok and not any("mypy" in str(c[0]) for c in calls)
+    r = run_static({"a.py": 'x: int = "a"\n'}, before={"a.py": "x: int = 1\n"}, types=True)
+    assert [i.code for i in r.issues] == ["mypy-assignment"]
+
+
+def test_check_cache_avoids_subprocess(monkeypatch, tmp_path):
+    cache = chain.CheckCache(tmp_path / "c.sqlite")
+    files = {"a.py": 'def f():\n    return undefined_name\nx: int = "a"\n'}
+    kw: dict = {"before": {"a.py": "x: int = 1\n"}, "types": True, "cache": cache}
+    first = run_static(files, **kw)
+    calls = _record_runs(monkeypatch)
+    second = run_static(files, **kw)
+    assert calls == [] and second.issues == first.issues and first.issues
+
+
+def test_baseline_with_flaky():
+    reports = [_rep("fail", ["t::a"]), _rep("pass")]
+    calls = []
+
+    def verifier(patch, sel):
+        calls.append(patch)
+        return reports[len(calls) - 1]
+
+    report, flaky = chain.baseline_with_flaky(verifier, None)
+    assert report is reports[0] and flaky == {"t::a"}
+    report, flaky = chain.baseline_with_flaky(lambda p, s: _rep("pass"), None)
+    assert flaky == set()
+
+
+def test_quarantine(tmp_path):
+    q = chain.Quarantine(tmp_path / "q.json")
+    q.add({"t::a"})
+    q.add({"t::a", "t::b"})
+    q2 = chain.Quarantine(tmp_path / "q.json")
+    assert "t::a" in q2 and "t::c" not in q2
+    assert q2.list()["t::a"]["flips"] == 1 and q2.list()["t::b"]["flips"] == 0
+
+
+def test_type_issues_moved_error_with_line_number_not_reported():
+    old = "def f(): ...\ndef f(): ...\n"
+    issues, notes = chain.type_issues({"a.py": old}, {"a.py": "import os\n" + old})
+    assert notes == [] and issues == []
+
+
+def test_type_issues_relative_import_package_file():
+    before = {"pkg/m.py": "from . import other\nx: int = 1\n"}
+    after = {"pkg/m.py": 'from . import other\nx: int = "a"\n'}
+    issues, notes = chain.type_issues(before, after)
+    assert notes == []
+    assert [i.code for i in issues] == ["mypy-assignment"]

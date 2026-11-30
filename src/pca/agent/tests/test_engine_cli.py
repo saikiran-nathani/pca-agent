@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -61,6 +62,7 @@ def test_explain_offline_names_anchors_paths_in_and_tests(repo, monkeypatch, tmp
     assert [c["name"] for c in out["paths_in"]["total"]] == ["describe"]
     assert [t["name"] for t in out["tests"]["total"]] == ["test_total"]
     assert Path(tmp_path, ".cache", "pca", "index").is_dir()
+    assert out["data"]["total"]["params"] == ["items"] and "i.price" in out["data"]["total"]["attributes_read"]
 
 
 class FakeFim:
@@ -87,6 +89,25 @@ def test_complete_suggests_and_an_unavailable_model_is_an_error_not_quiet(tmp_pa
     monkeypatch.setenv("HOME", str(tmp_path / "fresh"))  # an empty cache: the request reaches the model
     out, code = E.cmd_complete(a, deps(client=FakeFim(exc=ModelUnavailable("down"))), None)
     assert code == 2 and "model unavailable" in out["error"]
+
+
+def test_complete_defaults_to_line_mode_and_block_opts_out(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    f = tmp_path / "m.py"
+    f.write_text("def f(x):\n    return \n")
+    seen = []
+
+    class Rec(FakeFim):
+        def fim(self, prefix, suffix, **kw):
+            seen.append(kw.get("stop"))
+            return super().fim(prefix, suffix, **kw)
+
+    a = ns(file=str(f), line=2, col=11, model="fake-fim", max_tokens=64)
+    out, _ = E.cmd_complete(a, deps(client=Rec()), None)
+    assert seen == [["\n"]] and out["mode"] == "line"
+    b = ns(file=str(f), line=2, col=11, model="fake-fim", max_tokens=65, block_mode=True)
+    out, _ = E.cmd_complete(b, deps(client=Rec()), None)
+    assert seen[-1] is None and out["mode"] == "block"
 
 
 def test_check_reports_each_stage_and_skips_non_python(tmp_path):
@@ -221,3 +242,80 @@ def test_nothing_to_run_on_is_exit_2_never_a_pass(tmp_path):
     out, code = E.cmd_plan(ns(selector=["t.py"], repo=str(tmp_path), max_nodes=6,
                               traceback_file=str(tmp_path / "missing.txt")), deps(), None)
     assert code == 2 and "traceback file" in out["error"]
+
+
+# -- the approval flow and plain-English requirements (PLAN 4.6, 4.7) ----------------------------------
+
+def test_a_saved_plan_runs_after_approval_and_leaves_a_promotable_run(repo, baseline, tmp_path, monkeypatch):
+    from pca import cli
+    from pca.agent.tests.test_cli import FIX_ANSWER, FakeClient
+    monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setattr("pca.agent.env.suite_args", lambda repo: None)
+    v = FakeVerifier(baseline)
+    out, code = E.cmd_plan(ns(selector=SELECTOR, repo=repo, max_nodes=6, traceback_file=None, save=True), deps(v), None)
+    assert code == 0 and Path(out["run_dir"], "plan.txt").exists() and out["next"].startswith("pca run-plan ")
+    d = SimpleNamespace(make_verifier=lambda r: v, make_client=lambda m, u: FakeClient([FIX_ANSWER]))
+    res, code = E.cmd_run_plan(ns(run_dir=out["run_dir"], model="m", url=None, answer_tokens=2048), d, lambda m: None)
+    assert code == 0 and res["status"] == "fixed" and res["next"].startswith("pca promote ")
+    assert json.loads(Path(out["run_dir"], "state.json").read_text())["status"] == "fixed"
+    assert "+    return sum(i.price for i in items)" in Path(out["run_dir"], "final.diff").read_text()
+
+
+class RenameModel:
+    """Frames "Rename total to grand_total" and picks option 1, through the gateway's chat_json and pick calls."""
+    model = "fake"
+
+    def chat(self, messages, **kw):
+        from pca.model.client import Completion
+        text = messages[0]["content"]
+        if "Classify the requirement" in text:
+            return Completion(text='{"type": "rename-or-move", "slots": {"what": "total", "new_name": "grand_total", '
+                                   '"alias": null}}', stop="stop")
+        return Completion(text="1", stop="stop")
+
+
+def test_do_plans_a_rename_and_runs_it_with_zero_model_tokens(repo, tmp_path, monkeypatch):
+    from pca import cli
+    monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setenv("HOME", str(tmp_path))  # the index and answer caches
+    d = SimpleNamespace(make_client=lambda m, u: RenameModel(), make_verifier=None)
+    out, code = E.cmd_do(ns(requirement="Rename total to grand_total", repo=repo, model="m", run=False), d, None)
+    assert code == 0 and out["status"] == "planned" and "rename:total:grand_total:pkg/calc.py" in out["text"]
+    monkeypatch.setattr("pca.agent.env.image_for", lambda r: (None, "img"))
+    monkeypatch.setattr("pca.eval.pure_bench.docker_suite", lambda r, img: (lambda files: ({"t"}, set())))
+    out, code = E.cmd_do(ns(requirement="Rename total to grand_total", repo=repo, model="m", run=True), d, None)
+    assert code == 0 and out["status"] == "fixed" and out["tokens"] == 0
+    assert "+def grand_total(items):" in Path(out["run_dir"], "final.diff").read_text()
+
+
+def test_do_without_a_template_says_why_instead_of_guessing(repo, tmp_path, monkeypatch):
+    from pca import cli
+    from pca.model.client import Completion
+    monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    class BugModel:
+        model = "fake"
+
+        def chat(self, messages, **kw):
+            return Completion(text='{"type": "fix-bug", "slots": {"where": "total"}}', stop="stop")
+
+    out, code = E.cmd_do(ns(requirement="Fix total", repo=repo, model="m", run=False),
+                         SimpleNamespace(make_client=lambda m, u: BugModel(), make_verifier=None), None)
+    assert code == 1 and out["status"] == "no-plan" and "pca fix" in out["reasons"][0]
+
+
+def test_do_run_suite_unavailable_is_exit_2(repo, tmp_path, monkeypatch):
+    from pca import cli
+    from pca.eval.pure_bench import SuiteUnavailable
+    monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    d = SimpleNamespace(make_client=lambda m, u: RenameModel(), make_verifier=None)
+    monkeypatch.setattr("pca.agent.env.image_for", lambda r: (None, "img"))
+
+    def broken(files):
+        raise SuiteUnavailable("the suite did not run (exit 125)")
+
+    monkeypatch.setattr("pca.eval.pure_bench.docker_suite", lambda r, img: broken)
+    out, code = E.cmd_do(ns(requirement="Rename total to grand_total", repo=repo, model="m", run=True), d, None)
+    assert code == 2 and "the test suite could not run" in out["error"]

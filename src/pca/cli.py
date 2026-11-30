@@ -61,15 +61,49 @@ def _default_verifier(repo: str):
 
 @dataclass
 class Deps:
-    make_client: Callable[[str, str], object] = lambda model, url: OllamaClient(model, url)
+    make_client: Callable[[str, str], object] = lambda model, url: make_backend(model, url)
     make_verifier: Callable[[str], object] = _default_verifier
     clock: Callable[[], float] = time.monotonic
     now: Callable[[], str] = field(default=lambda: time.strftime("%Y%m%d-%H%M%S"))
 
 
+def make_backend(model: str, url: str):
+    """One interface over the backends (PLAN 4.4): `anthropic:<model>` -> the Anthropic API, `openai:<model>` -> an
+    OpenAI-compatible server at `url`, anything else -> Ollama at `url`. API keys come from the environment."""
+    if model.startswith("anthropic:"):
+        from pca.model.api import AnthropicClient
+        return AnthropicClient(model.split(":", 1)[1])
+    if model.startswith("openai:"):
+        from pca.model.api import OpenAICompatClient
+        return OpenAICompatClient(model.split(":", 1)[1], url)
+    return OllamaClient(model, url)
+
+
+# Room the prompt needs besides the context: instructions, the failing cases and history (measured
+# ~1.3-1.5k tokens on humanize, results/10).
+PROMPT_OVERHEAD = 1536
+
+
+def window_budget(client, budget: int, answer_tokens: int) -> int:
+    """The context budget, clamped to what the model's window can hold next to the answer and the rest of
+    the prompt (PLAN 4.2: sized to the model's window). Unknown window: the budget as given."""
+    window = getattr(getattr(client, "client", client), "num_ctx", None)
+    if not window:
+        return budget
+    return max(256, min(budget, window - answer_tokens - PROMPT_OVERHEAD))
+
+
 def model_propose(client, answer_tokens: int, tokens: dict):
     """The loop's `propose` for a real model: rising temperature, seeded, token-counted. Shared by
-    `pca fix` and `pca eval run`, so the measured loop and the shipped loop are the same loop."""
+    `pca fix` and `pca eval run`, so the measured loop and the shipped loop are the same loop.
+
+    Every call goes through the gateway (PLAN 4.4: the only place a model is touched), with its answer
+    cache OFF -- a repair attempt or a measured run must never be answered from disk -- so a remote
+    backend's prompts are redacted and its tokens counted as leaving the machine."""
+    from pca.gateway import Gateway
+    if not isinstance(client, Gateway):
+        client = Gateway(client, cache=False)
+
     def propose(prompt: str, n: int):
         c = client.chat([{"role": "user", "content": prompt}], max_tokens=answer_tokens,
                         temperature=TEMPERATURES[min(n, len(TEMPERATURES)) - 1], seed=n)
@@ -125,6 +159,7 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
         return {"error": str(e), "run_dir": run_dir}, EXIT_ERROR
 
     propose = model_propose(client, a.answer_tokens, tokens)
+    budget = window_budget(client, a.budget, a.answer_tokens)
 
     t0 = deps.clock()
     try:
@@ -136,17 +171,19 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
             # Writes the same final.diff/final.json/state.json, so `pca promote` works unchanged; a second
             # call with --resume replays the plan journal instead of starting over.
             from pca.plan.loopstep import fix_with_plan
-            r = fix_with_plan(repo, a.selector, propose, verifier, run_dir, budget=a.budget, suite=suite, log=log)
+            r = fix_with_plan(repo, a.selector, propose, verifier, run_dir, budget=budget, suite=suite, log=log,
+                              max_nodes=a.plan_nodes)
         else:
             r = fix(repo, a.selector, propose, verifier, run_dir, max_attempts=a.max_attempts,
-                    budget=a.budget, suite=suite, resume=bool(a.resume), log=log)
+                    budget=budget, suite=suite, resume=bool(a.resume), log=log)
     except (VerifierUnavailable, ModelError) as e:
         # The run folder holds every completed step; `--resume RUN` continues from it.
         return {"error": f"{type(e).__name__}: {e}", "run_dir": run_dir,
                 "resume": f"pca fix {' '.join(a.selector)} --repo {repo} --resume {run_dir}"}, EXIT_ERROR
 
     final = _load(Path(run_dir, "final.json")) or {}
-    sent = 0 if _is_local(a.url) else tokens["prompt"] + tokens["completion"]
+    from pca.gateway import Gateway
+    sent = 0 if Gateway(client).local else tokens["prompt"] + tokens["completion"]
     out = {
         "status": r.status, "ok": r.ok, "detail": r.detail,
         "repo": repo, "selector": a.selector, "model": a.model, "run_dir": run_dir,
@@ -252,8 +289,8 @@ def _eval(a: argparse.Namespace, log) -> tuple[dict, int]:
 
 def _engine_handlers() -> dict:
     from pca import engine_cli as E
-    return {"index": E.cmd_index, "plan": E.cmd_plan, "explain": E.cmd_explain, "complete": E.cmd_complete,
-            "check": E.cmd_check, "rename": E.cmd_rename}
+    return {"index": E.cmd_index, "plan": E.cmd_plan, "run-plan": E.cmd_run_plan, "do": E.cmd_do,
+            "explain": E.cmd_explain, "complete": E.cmd_complete, "check": E.cmd_check, "rename": E.cmd_rename}
 
 
 def render(command: str, d: dict) -> str:
@@ -330,7 +367,8 @@ def parser() -> argparse.ArgumentParser:
     # 1,024 came from the 1.5B-on-4GB plan. Under DECISIONS S9 the package follows the model; on
     # humanize #354 1,016 of 1,024 were used and the file's imports were dropped (results/10).
     # 2,048 estimated tokens is ~1,450 real ones, well inside the client's 8,192-token window.
-    f.add_argument("--budget", type=int, default=2048, help="context budget in tokens")
+    f.add_argument("--budget", type=int, default=2048, help="context budget in tokens (clamped to the model's window)")
+    f.add_argument("--plan-nodes", type=int, default=6, help="with --feature multi-node: the most edit nodes a plan holds")
     # A span rewrite costs output tokens in proportion to the span: humanize's intcomma, with its
     # docstring, is ~650 tokens. 2048 + a ~1.3k prompt fits the client's 4096-token window.
     f.add_argument("--answer-tokens", type=int, default=2048, help="output limit per model answer")

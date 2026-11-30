@@ -119,11 +119,18 @@ def frame(client: ChatClient, sentence: str) -> tuple[Frame, int]:
         'Reply with exactly one JSON object: {"type": "<name>", "slots": {"<slot>": '
         '"<value copied word for word from the requirement>" or null}}'
     )
-    reply = client.chat([{"role": "user", "content": prompt}],
-                        max_tokens=300, temperature=0.0, seed=0)
-    obj = _first_json_object(getattr(reply, "text", "") or "")
+    messages = [{"role": "user", "content": prompt}]
+    if hasattr(client, "chat_json"):
+        # Through the gateway: the answer is forced to JSON where the backend can do it (a frame is a short
+        # structured answer, PLAN 4.4), retried once on a bad parse, and every failure is counted.
+        before = client.usage.format_calls
+        obj, _ = client.chat_json(messages, keys=["type"], max_tokens=300, temperature=0.0, seed=0)
+        calls = client.usage.format_calls - before
+    else:
+        reply = client.chat(messages, max_tokens=300, temperature=0.0, seed=0)
+        obj, calls = _first_json_object(getattr(reply, "text", "") or ""), 1
     if obj is None:
-        return _general("unparseable frame"), 1
+        return _general("unparseable frame"), calls
     problems: list[str] = []
     tname = obj.get("type")
     if tname not in REQUIREMENT_TYPES:
@@ -139,15 +146,20 @@ def frame(client: ChatClient, sentence: str) -> tuple[Frame, int]:
         if val is None:
             continue
         val = str(val)
-        if val.strip() and val.lower() in low:
+        if val.strip() and re.search(rf"(?<!\w){re.escape(val.lower())}(?!\w)", low):
             slots[name] = val
         else:
             problems.append(f"{name}: not copied from the sentence")
-    return Frame(tname, slots, problems), 1
+    return Frame(tname, slots, problems), calls
 
 
-def candidates(searcher: Searcher, phrase: str, k: int = 8) -> list[CandidateLike]:
-    return searcher.search(phrase, k)
+def candidates(searcher: Searcher, phrase: str, k: int = 8, *, config: bool = False) -> list[CandidateLike]:
+    """The project's things a phrase may name. Config keys only when asked (a config-flag requirement): otherwise
+    they would take the slots of the code (results/14)."""
+    found = searcher.search(phrase, k * 3 if not config else k)
+    if not config:
+        found = [c for c in found if getattr(c.symbol, "kind", "") != "config"]
+    return found[:k]
 
 
 def pick(client: ChatClient, sentence: str, slot: str, phrase: str,
@@ -163,20 +175,40 @@ def pick(client: ChatClient, sentence: str, slot: str, phrase: str,
         f"Which option does '{phrase}' (the {slot}) refer to?\n" + "\n".join(lines)
         + "\nAnswer with the number only."
     )
+    # Vote only when close: greedy answer, then one sampled answer; a third call only
+    # when those two disagree or the greedy answer was invalid. `votes` is ignored.
     got: list[int] = []
-    for seed in range(1, votes + 1):
+    calls = 0
+
+    def ask_once(temperature: float, seed: int) -> int | None:
+        nonlocal calls
+        calls += 1
         reply = client.chat([{"role": "user", "content": prompt}],
-                            max_tokens=8, temperature=0.7, seed=seed)
+                            max_tokens=8, temperature=temperature, seed=seed)
         m = re.search(r"\d+", getattr(reply, "text", "") or "")
         if m and 1 <= int(m.group()) <= n + 1:
-            got.append(int(m.group()))
-    if not got:
-        return Pick(slot, phrase, None, True, [], 0.0, True), votes
-    winner, count = Counter(got).most_common(1)[0]
-    conf = count / votes
+            return int(m.group())
+        return None
+
+    first = ask_once(0.0, 0)
+    second = ask_once(0.7, 1)
+    if first is not None and first == second:
+        got = [first, second]
+        conf = 1.0
+    else:
+        third = ask_once(0.7, 2)
+        got = [v for v in (first, second, third) if v is not None]
+        if not got:
+            return Pick(slot, phrase, None, True, [], 0.0, True), calls
+        winner, count = Counter(got).most_common(1)[0]
+        conf = count / 3
+        is_new = winner == n + 1
+        return Pick(slot, phrase, None if is_new else cands[winner - 1].symbol, is_new, got,
+                    conf, conf < 2 / 3), calls
+    winner = got[0]
     is_new = winner == n + 1
     return Pick(slot, phrase, None if is_new else cands[winner - 1].symbol, is_new, got,
-                conf, conf < 2 / 3), votes
+                conf, False), calls
 
 
 def structure_check(searcher: Searcher, picks: list[Pick]) -> list[str]:
@@ -224,7 +256,7 @@ def resolve(client: ChatClient, searcher: Searcher, sentence: str,
             if sym is not None:
                 picks.append(Pick(slot, phrase, sym, False, [], 1.0, False))
                 continue
-        cands = candidates(searcher, phrase)
+        cands = candidates(searcher, phrase, config=fr.type == "config-flag")
         p, n = pick(client, sentence, slot, phrase, cands, votes)
         calls += n
         picks.append(p)

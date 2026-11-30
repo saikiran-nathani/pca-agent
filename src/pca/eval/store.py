@@ -108,7 +108,7 @@ def latest(records: list[dict]) -> list[dict]:
     for r in records:  # file order is time order
         code = r.get("code", "?") if r["kind"] == "model" else None
         keep[(r["kind"], r["item"], r.get("budget"), r.get("model"), ",".join(r.get("features", [])),
-              r.get("cap"), r.get("query"), code)] = r
+              r.get("cap"), r.get("query"), r.get("mode"), code)] = r
     return list(keep.values())
 
 
@@ -215,6 +215,35 @@ def _phase4(now: list[dict]) -> list[str]:
             at = [r for r in cands if r["query"] == q]
             out.append(f"| {q} | {len(at)} | " + " | ".join(
                 f"{sum(1 for r in at if r['first_hit'] and r['first_hit'] <= k)}" for k in ks) + " |")
+        out.append("")
+    sel = [r for r in now if r["kind"] == "selection"]
+    if sel:
+        r = max(sel, key=lambda r: r["ts"])
+        out += ["## Test selection by coverage, against the whole suite", "",
+                f"{r['checks']} whole-suite checks in the stored runs; {r['checks_with_a_broken_test']} broke a test. "
+                f"Had only the tests covering the changed lines run: **{r['tests_wrongly_skipped']} tests wrongly "
+                f"skipped** (target 0), {r['mean_selected']} tests per check instead of {r['mean_suite']}.", ""]
+    intent = [r for r in now if r["kind"] == "intent"]
+    if intent:
+        out += ["## Intent: the requirement text resolved to code", "",
+                "| Model | Items | Core type | Picked a real edit site | Asked | Calls per item |", "|---|---|---|---|---|---|"]
+        for m in sorted({r["model"] for r in intent}):
+            at = [r for r in intent if r["model"] == m]
+            out.append(f"| `{m}` | {len(at)} | {sum(r['core'] for r in at)} | {sum(r['hit'] for r in at)} | "
+                       f"{sum(r['asked'] for r in at)} | {sum(r['calls'] for r in at) / len(at):.2f} |")
+        out.append("")
+    pure = [r for r in now if r["kind"] == "pure"]
+    if pure:
+        r = max(pure, key=lambda r: r["ts"])
+        out += ["## Pure-code steps against the project's real suite", "",
+                f"`{r['item']}`: {r['tried']} renames — **{r['preserved']} left the suite's results unchanged**, "
+                f"{r['broken']} broke it, {r['refused']} refused ({r.get('refusals', {})}).", ""]
+    fim = [r for r in now if r["kind"] == "fim"]
+    if fim:
+        out += ["## Completion (fill in the middle) on blanked return expressions", "",
+                "| Model | Mode | Holes | Exact | Wrong | Quiet |", "|---|---|---|---|---|---|"]
+        for r in sorted(fim, key=lambda r: (r["model"], r.get("mode", "block"))):
+            out.append(f"| `{r['model']}` | {r.get('mode', 'block')} | {r['holes']} | {r['exact']} | {r['wrong']} | {r['quiet']} |")
         out.append("")
     runner = [r for r in now if r["kind"] == "runner"]
     if runner:

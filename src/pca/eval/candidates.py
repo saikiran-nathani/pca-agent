@@ -45,7 +45,10 @@ def score(item: L.Item, checkout: str | Path, pi: ProjectIndex, ks: list[int]) -
     out = []
     for query, text in (("title", item.title), ("title+body", f"{item.title}\n{item.body or ''}")):
         t0 = time.monotonic()
-        ranked = [(c.symbol.path, c.symbol.start, c.symbol.end) for c in pi.search(text, k=max(ks))]
+        # Code only: since index v2, config keys are searchable too and would take candidate slots from the code a
+        # fix changes (top 8 fell 18 -> 16 with them in, results/14).
+        code = [c for c in pi.search(text, k=max(ks) * 3) if getattr(c.symbol, "kind", "") != "config"]
+        ranked = [(c.symbol.path, c.symbol.start, c.symbol.end) for c in code[: max(ks)]]
         hits = [i for i, key in enumerate(ranked, 1) if key in keys]
         out.append(ItemCandidates(item.id, query, len(keys), hits[0] if hits else None,
                                   {str(k): len({ranked[i - 1] for i in hits if i <= k}) for k in ks},

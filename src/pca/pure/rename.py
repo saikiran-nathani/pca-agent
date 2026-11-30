@@ -142,13 +142,60 @@ def _module_aliases(root: Node, sources: set[str], path: str) -> set[str]:
         if n.type != "import_statement":
             continue
         for c in n.children:
-            if c.type == "dotted_name" and _txt(c) in sources:
-                out.add(_txt(c))
+            if c.type == "dotted_name":
+                # `import a.b.c` binds `a`, so `a.<anything>` resolves at runtime: follow chains from `a`.
+                imported = shown = _txt(c).split(".")[0]
             elif c.type == "aliased_import":
-                nm = c.child_by_field_name("name")
-                al = c.child_by_field_name("alias")
-                if nm is not None and al is not None and _txt(nm) in sources:
-                    out.add(_txt(al))
+                nm, al = c.child_by_field_name("name"), c.child_by_field_name("alias")
+                if nm is None or al is None:
+                    continue
+                imported, shown = _txt(nm), _txt(al)
+            else:
+                continue
+            # `import pkg` (or `import pkg as p`) reaches every module under it as an attribute chain:
+            # `pkg.core.old()` names pkg.core's old just as `import pkg.core` would. humanize's tests call
+            # `humanize.i18n.activate(...)` after `import humanize` (found by `pca eval pure`, results/14).
+            for src_mod in sources:
+                if src_mod == imported:
+                    out.add(shown)
+                elif src_mod.startswith(imported + "."):
+                    out.add(shown + src_mod[len(imported):])
+    out |= {name for name, _ in _dynamic_imports(root, sources)}
+    return out
+
+
+_MODULE_FETCHERS = ("import_module", "importlib.import_module", "__import__")
+
+
+def _fetches_module(string: Node) -> bool:
+    """Is this string the module argument of import_module/__import__, or a sys.modules[...] key?"""
+    p = string.parent
+    if p is not None and p.type == "argument_list" and p.parent is not None and p.parent.type == "call":
+        fn = _txt(p.parent.child_by_field_name("function"))
+        return fn in _MODULE_FETCHERS or fn.endswith("modules.get")
+    if p is not None and p.type == "subscript":
+        return _txt(p.child_by_field_name("value")).endswith("modules")
+    return False
+
+
+def _dynamic_imports(root: Node, sources: set[str]) -> list[tuple[str, Node]]:
+    """`name = importlib.import_module("<a source module>")` (or `import_module(...)`): (name, the string node).
+    humanize's tests bind a module this way and call `i18n.activate(...)` through it (results/14)."""
+    out = []
+    for n in _walk(root):
+        if n.type != "assignment":
+            continue
+        left, right = n.child_by_field_name("left"), n.child_by_field_name("right")
+        if left is None or right is None or left.type != "identifier" or right.type != "call":
+            continue
+        fn, args = right.child_by_field_name("function"), right.child_by_field_name("arguments")
+        if fn is None or args is None or _txt(fn) not in ("importlib.import_module", "import_module"):
+            continue
+        first = next((a for a in args.named_children if a.type != "comment"), None)
+        if first is not None and first.type == "string":
+            content = "".join(_txt(c) for c in first.children if c.type == "string_content")
+            if content in sources:
+                out.append((_txt(left), first))
     return out
 
 
@@ -314,11 +361,23 @@ def rename_symbol(files: dict[str, str], old: str, new: str, *, defined_in: str 
                     edits.setdefault(p, set()).add((a, a + len(old.encode())))
 
     rewritten = {(p, s_, e_) for p in edits for s_, e_ in edits[p]}
+    followed = {p: {node.start_byte for _, node in _dynamic_imports(roots[p], sources)} for p in roots}
     for p in sorted(roots):
         for n in _walk(roots[p]):
             if n.type != "string":
                 continue
             content = "".join(_txt(c) for c in n.children if c.type == "string_content")
+            # A module's name as a string is dangerous only where it FETCHES the module -- an argument to
+            # `import_module` / `__import__`, or a `sys.modules[...]` key -- because attribute reads through what
+            # that returns cannot be followed. A name in a set (humanize's `__lazy_modules__`) or a gettext
+            # domain (`translation("humanize", ...)`) reads nothing. `m = import_module("m")` is followed.
+            if content.startswith(".") and _fetches_module(n) and \
+                    module_name(p).split(".")[0] in {m.split(".")[0] for m in sources}:
+                return _refuse(f"relative module string '{content}' at {p}:{n.start_point[0] + 1} may reach the "
+                               "module dynamically; rename by hand")
+            if content in sources and _fetches_module(n) and n.start_byte not in followed.get(p, set()):
+                return _refuse(f"string '{content}' at {p}:{n.start_point[0] + 1} names the module dynamically; "
+                               "rename by hand")
             if content != old and not content.endswith("." + old):
                 continue
             if any((p, c.start_byte, c.end_byte) in rewritten for c in n.children if c.type == "string_content"):

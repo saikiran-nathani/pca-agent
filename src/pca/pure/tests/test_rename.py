@@ -177,3 +177,62 @@ def test_doctests_in_the_module_and_its_importers_are_renamed_elsewhere_refused(
     other = '"""\n>>> from pkg.core import old\n>>> old()\n1\n"""\n'
     r = rename_symbol({"pkg/core.py": core, "pkg/docs.py": other}, "old", "new")
     assert not r.ok and "doctest at pkg/docs.py:1" in r.refused
+
+
+def test_a_package_import_reaching_the_module_through_a_dotted_path_is_renamed():
+    # Found by `pca eval pure` on humanize (results/14): its tests do `import humanize` and call
+    # `humanize.i18n.activate(...)`; renaming `activate` left that call dangling and broke the i18n tests.
+    files = {"pkg/__init__.py": "", "pkg/core.py": "def old():\n    return 1\n",
+             "use.py": "import pkg\n\npkg.core.old()\n", "alias.py": "import pkg as p\n\np.core.old()\n"}
+    r = rename_symbol(files, "old", "new")
+    assert r.ok, r.refused
+    assert r.files["use.py"] == "import pkg\n\npkg.core.new()\n"
+    assert r.files["alias.py"] == "import pkg as p\n\np.core.new()\n"
+
+
+def test_a_module_bound_by_import_module_is_followed_and_other_name_strings_refuse():
+    # humanize's tests bind `i18n = importlib.import_module("humanize.i18n")` and call `i18n.activate(...)`
+    # (found by `pca eval pure`, results/14).
+    core = {"pkg/__init__.py": "", "pkg/core.py": "def old():\n    return 1\n"}
+    dyn = "import importlib\n\n\ndef f():\n    m = importlib.import_module(\"pkg.core\")\n    return m.old()\n"
+    r = rename_symbol({**core, "t.py": dyn}, "old", "new")
+    assert r.ok, r.refused
+    assert "return m.new()" in r.files["t.py"]
+    other = "import sys\n\nmod = sys.modules[\"pkg.core\"]\nmod.old()\n"
+    r = rename_symbol({**core, "u.py": other}, "old", "new")
+    assert not r.ok and "names the module" in r.refused
+    # A module name in a set reads nothing through it (humanize's `__lazy_modules__`): no refusal.
+    lazy = {**core, "pkg/__init__.py": "__lazy_modules__ = {\"pkg.core\"}\n"}
+    assert rename_symbol(lazy, "old", "new").ok
+    # Nor does the package name as a gettext domain (humanize's i18n.py).
+    domain = {**core, "pkg/i18n.py": "import gettext\n\nt = gettext.translation(\"pkg.core\", None)\n"}
+    assert rename_symbol(domain, "old", "new").ok
+    bare = {**core, "v.py": "x = __import__(\"pkg.core\").core.old\n"}
+    assert not rename_symbol(bare, "old", "new").ok
+
+
+CORE = "def old():\n    return 1\n"
+
+
+def test_import_of_sibling_submodule_binds_package():
+    files = {"pkg/core.py": CORE, "pkg/other.py": "X = 1\n",
+             "t.py": "import pkg.other\nimport pkg.core\n\nx = pkg.core.old()\n"}
+    r = run(files)
+    assert r.ok and "pkg.core.new()" in r.files["t.py"]
+    # only the sibling is imported, yet `pkg.core.old()` still works at runtime
+    files["t.py"] = "import pkg.other\n\nx = pkg.core.old()\n"
+    r = run(files)
+    assert r.ok and "pkg.core.new()" in r.files["t.py"]
+
+
+def test_sys_modules_get_refused():
+    files = {"pkg/core.py": CORE, "t.py": "import sys\n\nm = sys.modules.get('pkg.core')\nx = m.old()\n"}
+    r = run(files)
+    assert not r.ok and "dynamically" in r.refused
+
+
+def test_relative_import_module_in_package_refused():
+    files = {"pkg/core.py": CORE,
+             "pkg/t.py": "import importlib\n\nm = importlib.import_module('.core', 'pkg')\nx = m.old()\n"}
+    r = run(files)
+    assert not r.ok and "dynamically" in r.refused

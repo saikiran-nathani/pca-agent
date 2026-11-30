@@ -19,6 +19,8 @@ PASS = Report(status="pass", applied=True, passed=1, total=1, fraction=1.0)
 
 
 class FakeClient:
+    base_url = "http://localhost:11434"
+
     def __init__(self, answers):
         self.answers = list(answers)
         self.calls = 0
@@ -85,9 +87,13 @@ def test_fix_that_does_not_get_there_exits_1(repo, baseline):
     assert code == 1 and d["status"] == "exhausted" and "next" not in d
 
 
-def test_a_remote_model_counts_tokens_sent(repo, baseline):
-    _, out = run(["fix", *SELECTOR, "--repo", repo, "--url", "https://api.example.com", "--json"],
-                 deps_for(baseline, [FIX_ANSWER]))
+def test_a_remote_client_counts_tokens_sent_whatever_the_url_says(repo, baseline):
+    class Remote(FakeClient):
+        base_url = "https://api.example.com"
+
+    d = cli.Deps(make_client=lambda m, u: Remote([FIX_ANSWER]), make_verifier=lambda r: FakeVerifier(baseline),
+                 now=lambda: "20261128-120000")
+    _, out = run(["fix", *SELECTOR, "--repo", repo, "--json"], d)  # default (localhost) --url
     assert json.loads(out)["tokens_sent_off_machine"] == 120
 
 

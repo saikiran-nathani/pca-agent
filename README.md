@@ -207,7 +207,10 @@ fault; `report` rebuilds `results/phase3-report.md` from the results store. The 
 read is built by `pca eval harvest` from a repository's own bug-fix history. Phase 4 adds
 `pca eval sites` (does the plan name every place the fix changed?), `pca eval candidates` (does a
 search with the requirement's words find that code?), `pca eval runner` (tasks per hour, and work
-lost after real kills) and `pca eval fim` (blanked `return` expressions: exact, wrong or quiet).
+lost after real kills), `pca eval fim` (blanked `return` expressions: exact, wrong or quiet),
+`pca eval selection` (would running only the tests covering a patch's lines have missed a broken
+test?), `pca eval intent` (does the requirement text resolve to the code the fix changed?) and
+`pca eval pure` (do pure-code renames leave the project's real suite unchanged?).
 
 New behaviour arrives as an opt-in feature, measured against the default before it becomes one
 (`--feature NAME`, recorded with every result): `multi-node` runs the fix as a plan, one likely edit
@@ -234,12 +237,24 @@ scripts/pca rename total grand_total --repo ~/code/calc
 ```
 
 ```bash
+scripts/pca do "Rename total to grand_total" --repo ~/code/calc
+```
+
+```bash
+scripts/pca plan tests/test_calc.py::test_total --repo ~/code/calc --save
+```
+
+```bash
 scripts/pca call '{"command": "check", "files": ["pkg/calc.py"], "repo": "/path/to/calc"}'
 ```
 
-`plan` shows the task graph for approval and runs nothing; `rename` prints a diff; `complete FILE LINE
-COL` asks a fill-in-the-middle model and stays quiet when unsure (`--line` stops at the end of the
-line); `call` takes any command as one JSON object, so a tool can drive PCA without parsing flags.
+`plan` shows the task graph for approval and runs nothing (`--save` keeps it in a run folder, and
+`pca run-plan RUN` runs it once you have read it); `do` turns a plain-English request into a plan from
+its type's template and, with `--run`, carries out its pure-code steps with no model tokens; `rename`
+prints a diff; `complete FILE LINE COL` asks a fill-in-the-middle model, finishes the line and stays
+quiet when unsure (`--block` for more); `call` takes any command as one JSON object, so a tool can
+drive PCA without parsing flags. `--model anthropic:<id>` or `openai:<id>` puts an API backend behind
+the same loop; its prompts are redacted before they leave the machine.
 
 Run the gates:
 

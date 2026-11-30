@@ -426,7 +426,15 @@ def fix(
             # Milliseconds on the host instead of seconds in the container (PLAN 4.3): a patch that
             # names an undefined variable is refused before anything runs.
             from pca.check import run_static
-            sres = run_static({p: pr.after[p] for p in pr.files if p.endswith(".py") and p in pr.after})
+            now = {p: pr.after[p] for p in pr.files if p.endswith(".py") and p in pr.after}
+            # Each file as it was before this attempt -- the best patch so far, else the repository -- so the
+            # type stage reports only errors this attempt INTRODUCED, never the project's existing ones.
+            was = {p: overlay[p] if p in overlay
+                   else (_read_text(os.path.join(repo, p)) if os.path.exists(os.path.join(repo, p)) else None)
+                   for p in now}
+            sres = run_static(now, before=was, types=True)
+            for note in sres.notes:  # a stage that did not run is said, never passed off as a pass
+                log(f"check     note: {note}")
             if not sres.ok:
                 i = sres.issues[0]
                 where = f"{i.path}:{i.line}: {i.code} {i.message}"

@@ -51,7 +51,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # completion, the engine commands with JSON in, site and candidate recall, the promoted features and the
 # review's fixes, and 37 more from the second wave: plans run through the loop, static checks in the
 # loop, the index's imports and references, zoom signatures, the completion benchmark, fatal errors in
-# the runner and repo-relative failure paths (results/13). A number the runner asserts is a gate; the same number written
+# the runner and repo-relative failure paths (results/13), and 109 finishing phase 4: the coverage map,
+# config files and history in the index, the type stage, API backends and forced JSON, the intent and
+# pure-code benchmarks, move/add-field/add-setting, requirement templates, plan approval, the data-flow
+# summary, and both reviews' fixes (results/14). A number the runner asserts is a gate; the same number written
 # into prose is drift with a date on it, which is why it lives here and not in
 # the README.
 #
@@ -59,7 +62,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # gate's EXPECTED_RAN. This one catches a suite that shrank. That one catches a
 # suite that shrank, went red, or skipped -- it can be exact because it runs one
 # known platform, where this script also runs on a Mac whose collection differs.
-MIN_COLLECTED_TESTS = 407
+MIN_COLLECTED_TESTS = 516
 
 # How many checks each machine must actually run. Raise these when you add one.
 DECLARED_CHECKS = {"Darwin": 7, "Linux": 10}
