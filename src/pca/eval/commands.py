@@ -51,7 +51,8 @@ def add_parser(sub) -> None:
     m.add_argument("--budget", type=int, default=2048)
     m.add_argument("--answer-tokens", type=int, default=2048)
     m.add_argument("--items", default="", help="comma-separated item ids (default: the whole split)")
-    m.add_argument("--plan-nodes", type=int, default=6, help="with --feature multi-node: the most edit nodes a plan holds")
+    m.add_argument("--plan-nodes", type=int, default=6,
+                   help="with --feature multi-node or multi-node-fallback: the most edit nodes a plan holds")
 
     si = es.add_parser("sites", help="site recall: does the plan make a node of every place the fix changed?")
     si.add_argument("--split", default="dev", choices=["dev", "held-out"])
@@ -163,12 +164,20 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
                                   make_verifier(str(checkout)), str(run_dir), budget=a.budget,
                                   suite=suite_args(str(checkout)), log=item_log,
                                   max_nodes=getattr(a, "plan_nodes", 6))
+            elif enabled("multi-node-fallback"):  # the loop; the plan only where the loop is exhausted (results/15)
+                from pca.plan.loopstep import fix_then_plan
+                r = fix_then_plan(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
+                                  make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts,
+                                  budget=a.budget, suite=suite_args(str(checkout)), log=item_log,
+                                  max_nodes=getattr(a, "plan_nodes", 6))
             else:
                 r = fix(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
                         make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts, budget=a.budget,
                         suite=suite_args(str(checkout)), log=item_log)
             row = {"item": item.id, "status": r.status, "attempts": len(r.attempts), "best": r.best,
                    "scores": [f"{x.status}:{x.passed}/{x.passed + x.failed}" for x in r.attempts]}
+            if r.fallback:  # the loop's part and the plan's, each with its calls and seconds
+                row["fallback"] = r.fallback
         except ModelError as e:  # the model server, not the item: stop rather than score an outage
             return {"error": f"model unavailable: {e}", "rows": rows}, EXIT_ERROR
         except Exception as e:  # one item's crash is a row, never the end of the batch

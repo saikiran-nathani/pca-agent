@@ -1,6 +1,6 @@
 # Measurement report: phases 3 and 4
 
-Regenerated from `results/store/records.jsonl` (2903 records). Do not edit by hand.
+Regenerated from `results/store/records.jsonl` (3409 records). Do not edit by hand.
 
 ## Context recall at budget
 
@@ -58,8 +58,11 @@ Each item: the loop with the model below, whole-suite check on. One run per item
 | `qwen3-coder:30b + multi-node @313e15` | 22 | **7** | 6.8 | 62 |
 | `qwen3-coder:30b + multi-node @471852` | 22 | **7** | 4.7 | 37 |
 | `qwen3-coder:30b + multi-node @c7b867` | 22 | **9** | 6.9 | 71 |
+| `qwen3-coder:30b + multi-node-fallback @7e8a90` | 22 | **10** | 7.7 | 84 |
 | `qwen3-coder:30b + static-check @471852` | 22 | **8** | 3.2 | 44 |
 | `qwen3-coder:30b + static-check @8ac11b` | 22 | **8** | 3.1 | 46 |
+| `qwen3-coder:30b + zoom-signatures @0f0b4e` | 22 | **8** | 3.1 | 42 |
+| `qwen3-coder:30b + zoom-signatures @29a76c` | 22 | **9** | 3.0 | 40 |
 | `qwen3-coder:30b + zoom-signatures @471852` | 22 | **10** | 2.9 | 43 |
 | `qwen3-coder:30b + zoom-signatures @51d221` | 22 | **8** | 3.1 | 45 |
 | `qwen3-coder:30b @20434e` | 22 | **8** | 3.0 | 40 |
@@ -68,30 +71,30 @@ Each item: the loop with the model below, whole-suite check on. One run per item
 | `qwen3-coder:30b @?` | 22 | **8** | 3.0 | 41 |
 | `qwen3-coder:30b @d08bd6` | 22 | **8** | 3.1 | 44 |
 
-| Item | `qwen2.5-coder:32b @?` | `qwen3-coder:30b + advertise-create,import-seeds,lenient-docstring,stable-prefix,widen-retry @20434e` | `qwen3-coder:30b + advertise-create,import-seeds,lenient-docstring,widen-retry @20434e` | `qwen3-coder:30b + multi-node @313e15` | `qwen3-coder:30b + multi-node @471852` | `qwen3-coder:30b + multi-node @c7b867` | `qwen3-coder:30b + static-check @471852` | `qwen3-coder:30b + static-check @8ac11b` | `qwen3-coder:30b + zoom-signatures @471852` | `qwen3-coder:30b + zoom-signatures @51d221` | `qwen3-coder:30b @20434e` | `qwen3-coder:30b @313e15` | `qwen3-coder:30b @471852` | `qwen3-coder:30b @?` | `qwen3-coder:30b @d08bd6` |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `humanize-08cf2c3` | exhausted | **fixed** | exhausted | exhausted | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | exhausted | **fixed** | **fixed** | exhausted | **fixed** |
-| `humanize-0a06a3d` | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
-| `humanize-0f5d294` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-11e62ee` | exhausted | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-318888d` | exhausted | exhausted | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | **fixed** | exhausted | exhausted | **fixed** | exhausted |
-| `humanize-38c9968` | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
-| `humanize-392aef7` | exhausted | **fixed** | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
-| `humanize-6d89dfa` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-7574e0c` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-823ad60` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-906a38c` | exhausted | **fixed** | **fixed** | exhausted | **fixed** | **fixed** | exhausted | exhausted | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-9627694` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-984526c` | exhausted | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-a47a89e` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-a79fb3a` | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
-| `humanize-b48b37b` | **fixed** | **fixed** | **fixed** | **fixed** | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
-| `humanize-ba532d9` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-c2c410c` | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
-| `humanize-ca892b3` | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-d7f5dc5` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-e46732e` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
-| `humanize-ffdf407` | exhausted | **fixed** | **fixed** | exhausted | exhausted | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
+| Item | `qwen2.5-coder:32b @?` | `qwen3-coder:30b + advertise-create,import-seeds,lenient-docstring,stable-prefix,widen-retry @20434e` | `qwen3-coder:30b + advertise-create,import-seeds,lenient-docstring,widen-retry @20434e` | `qwen3-coder:30b + multi-node @313e15` | `qwen3-coder:30b + multi-node @471852` | `qwen3-coder:30b + multi-node @c7b867` | `qwen3-coder:30b + multi-node-fallback @7e8a90` | `qwen3-coder:30b + static-check @471852` | `qwen3-coder:30b + static-check @8ac11b` | `qwen3-coder:30b + zoom-signatures @0f0b4e` | `qwen3-coder:30b + zoom-signatures @29a76c` | `qwen3-coder:30b + zoom-signatures @471852` | `qwen3-coder:30b + zoom-signatures @51d221` | `qwen3-coder:30b @20434e` | `qwen3-coder:30b @313e15` | `qwen3-coder:30b @471852` | `qwen3-coder:30b @?` | `qwen3-coder:30b @d08bd6` |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `humanize-08cf2c3` | exhausted | **fixed** | exhausted | exhausted | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | exhausted | **fixed** | **fixed** | exhausted | **fixed** |
+| `humanize-0a06a3d` | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
+| `humanize-0f5d294` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-11e62ee` | exhausted | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-318888d` | exhausted | exhausted | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | **fixed** | exhausted | exhausted | **fixed** | exhausted |
+| `humanize-38c9968` | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
+| `humanize-392aef7` | exhausted | **fixed** | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
+| `humanize-6d89dfa` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-7574e0c` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-823ad60` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-906a38c` | exhausted | **fixed** | **fixed** | exhausted | **fixed** | **fixed** | **fixed** | exhausted | exhausted | exhausted | **fixed** | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-9627694` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-984526c` | exhausted | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-a47a89e` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-a79fb3a` | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
+| `humanize-b48b37b` | **fixed** | **fixed** | **fixed** | **fixed** | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
+| `humanize-ba532d9` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-c2c410c` | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
+| `humanize-ca892b3` | **fixed** | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-d7f5dc5` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-e46732e` | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted | exhausted |
+| `humanize-ffdf407` | exhausted | **fixed** | **fixed** | exhausted | exhausted | exhausted | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** | **fixed** |
 
 ## The phase 4 floor
 
@@ -160,5 +163,5 @@ fake: 20 ms per call + 10 ms per node, 8 edit nodes + 1 check per task. Work los
 
 Recall and oracle runs with opt-in features are in the store too (import-seeds; import-seeds,widen-retry; zoom-signatures); the tables above show the default code.
 
-PCA commit(s) behind these numbers: `a0244d9-dirty`, `d077b5a-dirty`.
+PCA commit(s) behind these numbers: `142d126-dirty`, `a0244d9-dirty`, `d077b5a-dirty`.
 A `-dirty` commit means uncommitted code produced the number; re-run after committing.

@@ -214,9 +214,11 @@ test?), `pca eval intent` (does the requirement text resolve to the code the fix
 
 New behaviour arrives as an opt-in feature, measured against the default before it becomes one
 (`--feature NAME`, recorded with every result): `multi-node` runs the fix as a plan, one likely edit
-site at a time; `static-check` refuses a patch that cannot run before the container is paid for;
-`zoom-signatures` lists the helpers the context had no room for; `advertise-create` tells the model it
-may create a file. results/13 has each one's numbers.
+site at a time; `multi-node-fallback` runs the plain loop first and that plan only when the loop is
+exhausted, in `RUN/plan` (the folder to promote when the plan fixed it); `static-check` refuses a
+patch that cannot run before the container is paid for; `zoom-signatures` lists the helpers the
+context had no room for; `advertise-create` tells the model it may create a file. results/13-15
+have each one's numbers.
 
 The engine, one command per layer, each `--json`, none writing to your repository:
 

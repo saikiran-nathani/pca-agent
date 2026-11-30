@@ -146,3 +146,14 @@ def test_the_prompt_puts_what_changes_last():
     # Two attempts share everything up to the failure: the part a model server can reuse.
     shared = len(p1[: p1.index("FAILING")])
     assert p2[:shared] == p1[:shared] and shared > len(p1) // 2
+
+
+def test_the_plan_alone_and_the_fallback_are_exclusive(monkeypatch):
+    # Both replace the same step: with both on, one of them would measure nothing.
+    monkeypatch.setenv("PCA_FEATURES", "multi-node,multi-node-fallback")
+    with pytest.raises(ValueError, match="multi-node and multi-node-fallback cannot both be on"):
+        features.active()
+    monkeypatch.setenv("PCA_FEATURES", "multi-node")
+    with pytest.raises(ValueError, match="cannot both be on"):
+        features.turn_on(["multi-node-fallback"])
+    assert features.active() == ["multi-node"]  # a refused request changes nothing

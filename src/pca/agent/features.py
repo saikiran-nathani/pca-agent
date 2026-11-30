@@ -21,9 +21,15 @@ KNOWN = {
                     "container: a patch with an undefined name is refused in milliseconds (PLAN 4.3)",
     "multi-node": "`pca fix` plans the fix as nodes (one per likely edit site) and runs them one at a time "
                   "through a short focused loop, then a final check (PLAN 4.6)",
+    "multi-node-fallback": "the plain loop first; only when it ends exhausted, a multi-node plan on the same "
+                           "repository in RUN/plan, with the rest of the run's attempt budget. On dev the loop "
+                           "fixes 8/22 and the plan 9/22, but different items: together 10 (results/14, PLAN 4.6)",
     "zoom-signatures": "spans dropped for budget still appear, as read-only signature lines, so the model "
                        "knows the helpers it cannot see in full (PLAN 4.2)",
 }
+
+# Switches that replace the same step: with both on, one of them would silently measure nothing.
+EXCLUSIVE = [("multi-node", "multi-node-fallback")]
 
 # Measured on the development set and made the default (results/13, 2026-11-29). Asking for one is an
 # error that says so: it is always on now, and "turning it on" would measure nothing.
@@ -42,11 +48,18 @@ def _unknown(names: list[str]) -> str:
     return f"unknown PCA feature(s) {names}; known: {sorted(KNOWN)}"
 
 
+def _exclusive(names) -> None:
+    for pair in EXCLUSIVE:
+        if set(pair) <= set(names):
+            raise ValueError(f"PCA features {' and '.join(pair)} cannot both be on: pick one")
+
+
 def active() -> list[str]:
     names = sorted({n.strip() for n in os.environ.get("PCA_FEATURES", "").split(",") if n.strip()})
     unknown = [n for n in names if n not in KNOWN]
     if unknown:
         raise ValueError(_unknown(unknown))
+    _exclusive(names)
     return names
 
 
@@ -63,5 +76,6 @@ def turn_on(names: list[str]) -> list[str]:
         if n not in KNOWN:
             raise ValueError(_unknown([n]))
         current.add(n)
+    _exclusive(current)  # before the environment is touched: a refused request changes nothing
     os.environ["PCA_FEATURES"] = ",".join(sorted(current))
     return active()

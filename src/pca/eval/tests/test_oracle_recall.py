@@ -218,6 +218,41 @@ def test_eval_run_scores_a_model_on_the_labelled_set_and_records_it(item_and_che
     assert f"| `fake:1 @{rec[0]['code'][:6]}` | 1 | **1** |" in S.render(S.load())
 
 
+def test_eval_run_with_the_fallback_records_the_loop_and_the_plan(item_and_checkout, tmp_path, monkeypatch):
+    import argparse
+
+    from pca import cli
+    from pca.eval import commands
+    from pca.model.client import Completion
+    from pca.sandbox.verify import Failure
+    item, root = item_and_checkout
+    monkeypatch.setattr(L, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(S, "STORE", tmp_path / "store.jsonl")
+    monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setenv("PCA_LABELLED_ROOT", str(root.parent))
+    monkeypatch.setenv("PCA_FEATURES", "multi-node-fallback")
+    L.save(item)
+
+    class Model:  # no usable answer in the plain loop; the oracle's once a plan node focuses it
+        def chat(self, messages, **kw):
+            p = messages[0]["content"]
+            return Completion(text=Oracle(item, root)(p, 1) if "FOCUS:" in p else "no idea", stop="stop",
+                              prompt_tokens=10, completion_tokens=5)
+
+    failures = [Failure(**f) for f in item.baseline_failures]
+    a = argparse.Namespace(model="fake:1", split="dev", attempts=2, budget=2048, answer_tokens=2048, items="",
+                           plan_nodes=6)
+    d, code = commands.cmd_run(a, lambda m: None, make_client=lambda m: Model(), make_verifier=lambda c: Verify(failures))
+    row = d["rows"][0]
+    assert code == 0 and d["fixed"] == 1 and row["status"] == "fixed"
+    f = row["fallback"]
+    assert (f["loop_status"], f["loop_attempts"], f["loop_calls"], f["plan_status"]) == ("exhausted", 2, 2, "fixed")
+    assert row["scores"][:2] == ["refused:0/0", "refused:0/0"]  # the loop's two attempts come first
+    assert row["tokens"]["calls"] == f["loop_calls"] + f["plan_calls"]
+    rec = [r for r in S.load() if r["kind"] == "model"]
+    assert len(rec) == 1 and rec[0]["features"] == ["multi-node-fallback"] and rec[0]["fallback"] == f
+
+
 def test_the_oracle_never_applies_a_docstring_change_it_was_shown_folded(item_and_checkout):
     # A human fix that rewrites the whole folded docstring AND the code: the oracle can only make the
     # code change, keeps the marker, and the patch builder restores the original docstring.

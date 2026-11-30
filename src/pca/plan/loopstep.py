@@ -1,16 +1,30 @@
 """Plan and run: each plan node goes through a short, focused repair loop; the result is a run folder
-that `pca promote` accepts. Nothing is written outside the run folder."""
+that `pca promote` accepts. Nothing is written outside the run folder.
+
+    fix_with_plan(...)   the plan alone (feature multi-node)
+    fix_then_plan(...)   the plain loop first, the plan only when the loop is exhausted (multi-node-fallback)
+"""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import os
+import time
 from collections.abc import Callable
 from pathlib import Path
 
 from pca.agent.bridge import VerifierUnavailable
 from pca.agent.edits import _diff, build_patch, parse_creates, parse_edits
-from pca.agent.loop import Attempt, FixResult, _failure_text, build_prompt, nodeid_from_junit
+from pca.agent.loop import (
+    Attempt,
+    FixResult,
+    _failure_text,
+    _write_json,
+    build_prompt,
+    fix,
+    nodeid_from_junit,
+)
 from pca.context.spans import build_context, index
 from pca.model.client import ModelError, PromptTooLong
 from pca.plan.fixplan import plan_fix
@@ -37,8 +51,41 @@ def _failing(r) -> list[str]:
     return [f.test for f in r.failures]
 
 
+# How the loop and a plan node word a prompt that no budget made fit: the one attempt that asked no model.
+_WINDOW = "the prompt does not fit the model's window"
+
+
+class CallBudget:
+    """The most model calls a plan may make, kept on disk: written when the plan starts, so a resumed run reads
+    back both the limit it started with and what it already spent -- neither a kill nor a resume with other
+    arguments can buy it a second budget. A call is counted when its answer arrives; one cut off by a kill was
+    never answered and is not."""
+
+    def __init__(self, path: str, limit: int):
+        self.path = path
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as fh:
+                saved = json.load(fh)
+            self.limit, self.spent = saved["limit"], saved["spent"]
+        else:
+            self.limit, self.spent = limit, 0
+            self._save()
+
+    def left(self) -> int:
+        return max(self.limit - self.spent, 0)
+
+    def spend(self) -> None:
+        self.spent += 1
+        self._save()
+
+    def _save(self) -> None:
+        _write_json(self.path, {"limit": self.limit, "spent": self.spent})
+
+
 def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None, attempts_per_node=2,
-              log=lambda m: None) -> Callable[[StepInput], StepResult]:
+              calls: CallBudget | None = None, log=lambda m: None) -> Callable[[StepInput], StepResult]:
+    """`calls`: a budget shared by every node. Once it is spent, a node is left as it was without asking the model,
+    and the check node decides -- a budget, not an error."""
     cache: dict[str, object] = {}
 
     def verify(patch, sel):
@@ -61,15 +108,23 @@ def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None,
                 return StepResult(False, detail=f"breaks {len(broke)} test(s) that passed before: {', '.join(broke[:6])}")
         return StepResult(True, {}, 0, "the selected tests pass and the suite does not regress")
 
+    def budget_spent(node_id: str, tried: int) -> str:
+        log(f"{node_id}: the attempt budget is spent ({calls.limit} model calls)")
+        return f"the attempt budget is spent ({calls.limit} model calls) after {tried} attempt(s) here; left as it was"
+
     def step(inp: StepInput) -> StepResult:
         if any(nd.kind == "check" for nd in inp.nodes):
             return check_step(inp)
+        if calls is not None and not calls.left():  # nothing to spend: not even a container run for the base
+            return StepResult(True, {}, 0, budget_spent(inp.nodes[0].id, 0))
         base = verify(overlay_diff(repo, inp.files), selector)
         if base.ok:
             return StepResult(True, {}, 0, "already passing: nothing to change at this site")
         feedback = ""
         tokens = 0
         for k in range(1, attempts_per_node + 1):
+            if calls is not None and not calls.left():
+                return StepResult(True, {}, tokens, budget_spent(inp.nodes[0].id, k - 1))
             n = inp.retry * attempts_per_node + k
             nodeid = nodeid_from_junit(base.failures[0].test, repo) if base.failures else ""
             trace = "\n".join(f.text for f in base.failures)
@@ -86,6 +141,8 @@ def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None,
                 got = propose(prompt, n)
             except PromptTooLong as e:  # this node's context is too big: a failure of the step, not an outage
                 return StepResult(False, tokens=tokens, detail=f"the prompt does not fit the model's window: {e}")
+            if calls is not None:
+                calls.spend()
             answer = got if isinstance(got, str) else got.text
             tokens += getattr(got, "prompt_tokens", 0) + getattr(got, "completion_tokens", 0)
             pr = build_patch(repo, ctx.chosen, parse_edits(answer), overlay=inp.files, creates=parse_creates(answer))
@@ -199,8 +256,19 @@ def finish_run(run_dir: str, repo: str, selector, summary, start: dict[str, str]
     return "fixed", f"{len(summary.done)} node(s) done"
 
 
+def _plan_attempts(jpath: str) -> list[Attempt]:
+    """A plan's steps as attempts, from its journal: a done step is `pass`, a failed one `fail`."""
+    if not os.path.exists(jpath):
+        return []
+    return [Attempt(n=e["step"], status="pass" if e["event"] == "done" else "fail",
+                    detail=e.get("detail", ""), files=sorted(e.get("files", {})))
+            for e in Journal(jpath).events() if e["event"] in ("done", "failed")]
+
+
 def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, max_nodes=6, attempts_per_node=2,
-                  suite=None, log=lambda m: None) -> FixResult:
+                  suite=None, max_calls: int | None = None, log=lambda m: None) -> FixResult:
+    """`max_calls`: the most model calls the whole plan may make, across resumes (None: each node's
+    `attempts_per_node` is the only bound)."""
     os.makedirs(run_dir, exist_ok=True)
     baseline = verifier(None, selector)
     if baseline.ok:
@@ -225,19 +293,98 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
     if not any(nd.kind == "edit" for nd in plan.nodes):
         return FixResult("unseeded", run_dir, [], detail="; ".join(plan.questions) or "no code site found")
     jpath = os.path.join(run_dir, "plan-journal.jsonl")
+    calls = CallBudget(os.path.join(run_dir, "plan-calls.json"), max_calls) if max_calls is not None else None
     summary = run_plan(plan, make_step(repo, selector, propose, verifier, suite=suite, suite_base=suite_base,
-                                       attempts_per_node=attempts_per_node, log=log),
+                                       attempts_per_node=attempts_per_node, calls=calls, log=log),
                        jpath, workers=1, max_failures=2, max_size=1,
                        # An outage stops the run (and an eval batch) instead of being scored as a failure,
                        # exactly as the plain loop does: "the model could not" and "the server was off"
                        # must never look the same.
                        fatal=(ModelError, VerifierUnavailable))
-    attempts = [Attempt(n=e["step"], status="pass" if e["event"] == "done" else "fail",
-                        detail=e.get("detail", ""), files=sorted(e.get("files", {})))
-                for e in Journal(jpath).events() if e["event"] in ("done", "failed")]
-    status, detail = finish_run(run_dir, repo, selector, summary, start,
-                                extra={"suite_check": suite_note} if suite_note else None)
+    attempts = _plan_attempts(jpath)
+    extra = {"suite_check": suite_note} if suite_note else {}
+    if calls is not None:
+        extra["model_calls"] = {"limit": calls.limit, "spent": calls.spent}
+    status, detail = finish_run(run_dir, repo, selector, summary, start, extra=extra or None)
     patch = Path(run_dir, "final.diff").read_text() if status == "fixed" else None
     if patch is not None:
         return FixResult(status, run_dir, attempts, final_patch=patch, detail=detail)
     return FixResult(status, run_dir, attempts, detail=detail)
+
+
+def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4, budget=2048, suite=None,
+                  resume=False, max_nodes=6, attempts_per_node=2, log=lambda m: None) -> FixResult:
+    """multi-node-fallback: the plain loop; only when it ends `exhausted`, `fix_with_plan` on the same repository,
+    in RUN/plan, with the rest of the run's attempt budget.
+
+    On dev the loop fixes 8/22 and a 6-node plan 9/22, but not the same items -- the loop alone gets ffdf407, the
+    plan alone 906a38c and 984526c -- so together they fix 10 (results/14). The plan starts from the repository,
+    not from the loop's best partial patch: that is the plan that was measured.
+
+    The run's attempt budget is what the two are allowed alone: `max_attempts + max_nodes * attempts_per_node`
+    model calls, 4 + 6 x 2 = 16 at the defaults. The plan gets what the loop left (12 after an exhausted loop),
+    counted on disk (`CallBudget`), so a resumed run cannot spend it twice. Any other ending of the loop --
+    fixed, unseeded, out of time, a baseline that does not fail -- is the run's ending: the plan would start
+    from the same failure and the same budget of time.
+
+    The loop's folder keeps its attempts and best.diff; its state.json gets a `fallback` entry naming the plan's
+    folder, which holds final.diff and is the folder to promote when the plan fixed it.
+
+    Resumable like the loop: a run killed in the loop goes on in the loop, one killed in the plan goes on in the
+    plan, and a finished one returns its outcome without running anything -- a second plan would re-run the
+    baselines and could write another ending over a fix that was verified, or already promoted. The counts in
+    `fallback` come from the run's folders, not from this process, so a resumed run reports what the whole run
+    did; `loop_seconds` and `plan_seconds` are this process's."""
+    t0 = time.monotonic()
+    r = fix(repo, selector, propose, verifier, run_dir, max_attempts=max_attempts, budget=budget, suite=suite,
+            resume=resume, log=log)
+    if r.status != "exhausted":
+        return r
+    state_path = os.path.join(run_dir, "state.json")
+    with open(state_path, encoding="utf-8") as fh:
+        st = json.load(fh)
+    sub = os.path.join(run_dir, "plan")
+    fb = st.get("fallback") or {}
+    # Fixed when the plan first starts, from the arguments the run started with: a resume cannot change it.
+    left = fb.get("max_calls", st.get("max_attempts", max_attempts) + max_nodes * attempts_per_node - len(r.attempts))
+    info = {"loop_status": r.status, "loop_attempts": len(r.attempts),
+            # one answered model call per attempt, except an attempt refused because no prompt fit the window
+            "loop_calls": sum(1 for a in r.attempts if not a.detail.startswith(_WINDOW)),
+            "loop_seconds": round(time.monotonic() - t0, 1), "plan_run_dir": sub}
+    best = r.best or st.get("best")  # fix() returns a finished run without it
+
+    def point(status: str, detail: str = "") -> None:  # the loop's own state says where the run went on
+        st["fallback"] = {"run_dir": sub, "status": status, "detail": detail, "max_calls": left}
+        _write_json(state_path, st)
+
+    t1 = time.monotonic()
+    if fb.get("status") not in (None, "running"):
+        status, detail = fb["status"], fb.get("detail", "")  # finished before: nothing runs again
+    elif not fb and left <= 0:
+        r.best = best
+        r.fallback = {**info, "plan_max_calls": left, "plan_status": "skipped",
+                      "plan_detail": "no attempt budget left for a plan"}
+        return r
+    else:
+        log(f"fallback  the loop is exhausted after {len(r.attempts)} attempt(s): a plan of up to {max_nodes} "
+            f"node(s), with {left} model call(s) left, in {sub}")
+        point("running")
+        p = fix_with_plan(repo, selector, propose, verifier, sub, budget=budget, max_nodes=max_nodes,
+                          attempts_per_node=attempts_per_node, suite=suite, max_calls=left, log=log)
+        point(p.status, p.detail)
+        status, detail = p.status, p.detail
+    limit, spent = left, 0
+    calls_path = os.path.join(sub, "plan-calls.json")
+    if os.path.exists(calls_path):  # absent when the plan ended before its first node (unseeded, already passing)
+        with open(calls_path, encoding="utf-8") as fh:
+            saved = json.load(fh)
+        limit, spent = saved["limit"], saved["spent"]
+    # The plan's steps follow the loop's attempts in one list, numbered on from them.
+    steps = [dataclasses.replace(a, n=len(r.attempts) + a.n)
+             for a in _plan_attempts(os.path.join(sub, "plan-journal.jsonl"))]
+    info |= {"plan_status": status, "plan_detail": detail, "plan_calls": spent, "plan_max_calls": limit,
+             "plan_steps": len(steps), "plan_seconds": round(time.monotonic() - t1, 1)}
+    fixed = status == "fixed"
+    patch = Path(sub, "final.diff").read_text() if fixed else ""
+    return FixResult(status, sub if fixed else run_dir, r.attempts + steps, final_patch=patch,
+                     detail=f"the loop: {r.detail}; the plan: {detail}", best=best, fallback=info)

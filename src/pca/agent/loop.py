@@ -115,6 +115,7 @@ class FixResult:
     final_patch: str = ""
     detail: str = ""
     best: dict | None = None  # {"attempt", "passed", "total"} of the best partial patch, if any beat the baseline
+    fallback: dict | None = None  # multi-node-fallback: how the loop ended and what the plan after it did
 
     @property
     def ok(self) -> bool:

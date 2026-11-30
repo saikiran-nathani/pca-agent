@@ -41,6 +41,13 @@ def runs_root(tmp_path, monkeypatch):
     return root
 
 
+@pytest.fixture(autouse=True)
+def no_features(monkeypatch):
+    # `--feature` sets PCA_FEATURES for the process, as the real CLI does; setenv here restores it after each
+    # test, so a test that turned one on cannot leak it into the next (test_features.py has the same guard).
+    monkeypatch.setenv("PCA_FEATURES", "")
+
+
 def run(argv, deps):
     buf = io.StringIO()
     code = cli.main(argv, deps=deps, out=buf)
@@ -219,3 +226,98 @@ def test_the_suite_check_is_on_by_default_and_can_be_turned_off(repo, baseline):
     d.now = lambda: "b"
     _, out = run(["fix", *SELECTOR, "--repo", repo, "--no-suite-check", "--json"], d)
     assert json.loads(out)["suite_check"] is False and all(s == SELECTOR for s in seen)
+
+
+# -- multi-node-fallback (results/15) ----------------------------------------------------------------
+
+class FocusClient(FakeClient):
+    """Wrong in the plain loop, right once a plan node focuses it: a model only the fallback can use."""
+
+    def chat(self, messages, **kw):
+        from pca.agent.tests.test_loop import WRONG_ANSWER
+        self.calls += 1
+        p = messages[0]["content"]
+        return Completion(text=(FIX_ANSWER if "FOCUS:" in p else WRONG_ANSWER).format(n=span_of_total(p)),
+                          stop="stop", prompt_tokens=100, completion_tokens=20)
+
+
+def test_the_fallback_fixes_what_the_loop_cannot_and_its_plan_folder_promotes(repo, baseline):
+    d = cli.Deps(make_client=lambda m, u: FocusClient([]), make_verifier=lambda r: FakeVerifier(baseline),
+                 now=lambda: "fb")
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "2", "--feature", "multi-node-fallback",
+                     "--json"], d)
+    res = json.loads(out)
+    plan = f"{res['run_dir']}/plan"
+    assert code == 0 and res["status"] == "fixed" and res["features"] == ["multi-node-fallback"]
+    assert res["run_dir"].endswith("calc_repo-fb")  # the run's own folder, the one --resume takes
+    assert res["next"] == f"pca promote {plan}" and res["final_diff"] == f"{plan}/final.diff"
+    assert res["files"] == ["pkg/calc.py"] and "+" + FIXED_LINE in res["final_patch"]
+    f = res["fallback"]
+    assert (f["loop_status"], f["loop_attempts"], f["plan_status"], f["plan_max_calls"]) == ("exhausted", 2, "fixed", 12)
+    assert res["tokens"]["calls"] == f["loop_calls"] + f["plan_calls"] == 3
+    # The run's folder itself is not promotable -- the loop did not fix it -- and says where to go instead.
+    code, out = run(["promote", res["run_dir"], "--no-verify", "--json"], cli.Deps())
+    assert code == 1 and json.loads(out)["next"] == f"pca promote {plan}"
+    pd = cli.Deps(make_verifier=lambda r: (lambda patch, sel: PASS))
+    code, out = run(["promote", plan, "--json"], pd)
+    assert code == 0 and json.loads(out)["status"] == "verified" and FIXED_LINE in Path(repo, "pkg/calc.py").read_text()
+    code, out = run(["status", res["run_dir"], "--json"], pd)
+    s = json.loads(out)["run"]
+    assert s["status"] == "exhausted" and s["fallback"] == {"run_dir": plan, "status": "fixed", "promotion": "verified"}
+    code, out = run(["status"], pd)
+    assert "exhausted, plan fixed verified" in " ".join(out.split())
+
+
+def test_the_fallback_is_rendered_for_a_person(repo, baseline):
+    d = cli.Deps(make_client=lambda m, u: FocusClient([]), make_verifier=lambda r: FakeVerifier(baseline),
+                 now=lambda: "fb")
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "2", "--feature", "multi-node-fallback"], d)
+    assert code == 0
+    for line in ("fallback  the loop is exhausted after 2 attempt(s)",
+                 "fallback  the loop exhausted after 2 attempt(s) · the plan fixed, 1 of 12 model calls",
+                 "review    ", "/plan/final.diff", "apply     pca promote "):
+        assert line in out, line
+
+
+def test_with_the_fallback_on_a_loop_that_fixes_it_is_the_plain_loop(repo, baseline):
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--feature", "multi-node-fallback", "--json"],
+                    deps_for(baseline, [FIX_ANSWER]))
+    d = json.loads(out)
+    assert code == 0 and d["status"] == "fixed" and "fallback" not in d and d["next"] == f"pca promote {d['run_dir']}"
+    assert not Path(d["run_dir"], "plan").exists()
+
+
+def test_the_plan_alone_and_the_fallback_cannot_both_be_on(repo, baseline):
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--feature", "multi-node", "--feature", "multi-node-fallback",
+                     "--json"], deps_for(baseline, [FIX_ANSWER]))
+    assert code == 2 and "cannot both be on" in json.loads(out)["error"]
+
+
+def test_a_resume_hint_carries_the_model_and_the_features(repo, baseline):
+    from pca.agent.tests.test_loop import WRONG_ANSWER
+
+    class DiesInThePlan(FakeClient):
+        def chat(self, messages, **kw):
+            p = messages[0]["content"]
+            if "FOCUS:" in p:
+                raise ModelUnavailable("connection refused")
+            return Completion(text=WRONG_ANSWER.format(n=span_of_total(p)), stop="stop", prompt_tokens=1,
+                              completion_tokens=1)
+
+    d = cli.Deps(make_client=lambda m, u: DiesInThePlan([]), make_verifier=lambda r: FakeVerifier(baseline),
+                 now=lambda: "x")
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--model", "m1", "--max-attempts", "2",
+                     "--feature", "multi-node-fallback", "--json"], d)
+    hint = json.loads(out)["resume"]
+    assert code == 2 and "--model m1" in hint and "--feature multi-node-fallback" in hint and "--max-attempts 2" in hint
+    # Without the feature the resumed run would end "exhausted" at once; with the hint, the plan goes on.
+    d2 = cli.Deps(make_client=lambda m, u: FocusClient([]), make_verifier=lambda r: FakeVerifier(baseline))
+    code, out = run([*hint.split()[1:], "--json"], d2)
+    assert code == 0 and json.loads(out)["status"] == "fixed"
+
+
+def test_conflicting_features_in_the_environment_are_an_error_not_a_traceback(repo, baseline, monkeypatch):
+    monkeypatch.setenv("PCA_FEATURES", "multi-node,multi-node-fallback")
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--json"], deps_for(baseline, [FIX_ANSWER]))
+    assert code == 2 and "cannot both be on" in json.loads(out)["error"]
+    assert cli.main(["status", "--json"], out=io.StringIO()) == 0  # a command with no --feature is not refused

@@ -32,6 +32,7 @@ import argparse
 import ipaddress
 import json
 import os
+import shlex
 import sys
 import time
 from collections.abc import Callable
@@ -133,6 +134,21 @@ def _load(path: Path) -> dict | None:
         return None
 
 
+def resume_command(a: argparse.Namespace, repo: str, run_dir: str) -> str:
+    """The command that continues this run as it was started: the same model, limits and features, quoted for
+    a shell. A resume without them is a different run -- without `--feature multi-node-fallback` an exhausted
+    loop ends there and its plan never starts, and without `--model` the default model takes over."""
+    from pca.agent.features import active
+    args = ["pca", "fix", *a.selector, "--repo", repo, "--model", a.model, "--url", a.url,
+            "--max-attempts", str(a.max_attempts), "--budget", str(a.budget), "--plan-nodes", str(a.plan_nodes),
+            "--answer-tokens", str(a.answer_tokens)]
+    if a.no_suite_check:
+        args.append("--no-suite-check")
+    for name in active():
+        args += ["--feature", name]
+    return shlex.join([*args, "--resume", run_dir])
+
+
 # ------------------------------------------------------------------------------- commands
 
 
@@ -173,15 +189,23 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
             from pca.plan.loopstep import fix_with_plan
             r = fix_with_plan(repo, a.selector, propose, verifier, run_dir, budget=budget, suite=suite, log=log,
                               max_nodes=a.plan_nodes)
+        elif enabled("multi-node-fallback"):
+            # The loop, and the plan only where the loop is exhausted, in RUN/plan (results/15). --resume continues
+            # whichever of the two was interrupted.
+            from pca.plan.loopstep import fix_then_plan
+            r = fix_then_plan(repo, a.selector, propose, verifier, run_dir, max_attempts=a.max_attempts,
+                              budget=budget, suite=suite, resume=bool(a.resume), max_nodes=a.plan_nodes, log=log)
         else:
             r = fix(repo, a.selector, propose, verifier, run_dir, max_attempts=a.max_attempts,
                     budget=budget, suite=suite, resume=bool(a.resume), log=log)
     except (VerifierUnavailable, ModelError) as e:
         # The run folder holds every completed step; `--resume RUN` continues from it.
         return {"error": f"{type(e).__name__}: {e}", "run_dir": run_dir,
-                "resume": f"pca fix {' '.join(a.selector)} --repo {repo} --resume {run_dir}"}, EXIT_ERROR
+                "resume": resume_command(a, repo, run_dir)}, EXIT_ERROR
 
-    final = _load(Path(run_dir, "final.json")) or {}
+    # Where the outcome is: the run folder, or with multi-node-fallback the plan's folder inside it when the plan
+    # fixed it. That folder is the one to promote; `run_dir` stays the run's own (the one --resume takes).
+    final = _load(Path(r.run_dir, "final.json")) or {}
     from pca.gateway import Gateway
     sent = 0 if Gateway(client).local else tokens["prompt"] + tokens["completion"]
     out = {
@@ -197,8 +221,11 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
         "suite_check": not a.no_suite_check,
         "features": __import__("pca.agent.features", fromlist=["active"]).active(),
     }
+    if r.fallback:
+        out["fallback"] = r.fallback
     if r.ok:
-        out["next"] = f"pca promote {run_dir}"
+        out["final_diff"] = str(Path(r.run_dir, "final.diff"))
+        out["next"] = f"pca promote {r.run_dir}"
     return out, EXIT_DONE if r.status in ("fixed", "already_passing") else EXIT_NOT_DONE
 
 
@@ -221,7 +248,12 @@ def cmd_promote(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
         r = promotion.promote(run_dir, verifier=verifier)
     except VerifierUnavailable as e:
         return {"error": f"re-verify failed to run: {e}. Run `pca recover {run_dir}` to restore the files."}, EXIT_ERROR
-    return {"run_dir": run_dir, **asdict(r)}, EXIT_DONE if r.ok or r.status == "nothing" else EXIT_NOT_DONE
+    out = {"run_dir": run_dir, **asdict(r)}
+    fb = state.get("fallback") or {}
+    if r.status == "refused" and fb.get("status") == "fixed":
+        # multi-node-fallback: the loop did not fix it, the plan after it did -- in a folder of its own
+        out["next"] = f"pca promote {fb['run_dir']}"
+    return out, EXIT_DONE if r.ok or r.status == "nothing" else EXIT_NOT_DONE
 
 
 def _undo(fn, a) -> tuple[dict, int]:
@@ -235,12 +267,17 @@ def _undo(fn, a) -> tuple[dict, int]:
 def _summary(run_dir: Path) -> dict:
     state, journal = _run_state(str(run_dir))
     state = state or {}
-    return {
+    out = {
         "run_dir": str(run_dir), "repo": state.get("repo"), "selector": state.get("selector"),
         "status": state.get("status", "unreadable"), "detail": state.get("detail", ""),
         "attempts": len(state.get("attempts", [])),
         "promotion": (journal or {}).get("state"),
     }
+    fb = state.get("fallback")
+    if fb:  # multi-node-fallback: the loop ended exhausted and a plan went on in a folder of its own
+        out["fallback"] = {"run_dir": fb["run_dir"], "status": fb.get("status"),
+                           "promotion": (_run_state(fb["run_dir"])[1] or {}).get("state")}
+    return out
 
 
 def cmd_env(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
@@ -305,8 +342,12 @@ def render(command: str, d: dict) -> str:
         lines = ["", f"  {d['status']:9} {d['detail']}",
                  f"  {n} attempt{'s' if n != 1 else ''} · {d['seconds']:.0f}s · "
                  f"{d['tokens_sent_off_machine']} tokens sent off this machine"]
+        if d.get("fallback"):
+            f = d["fallback"]
+            lines.append(f"  fallback  the loop {f['loop_status']} after {f['loop_attempts']} attempt(s) · the plan "
+                         f"{f['plan_status']}, {f.get('plan_calls', 0)} of {f['plan_max_calls']} model calls")
         if d.get("next"):
-            lines += [f"  review    {d['run_dir']}/final.diff", f"  apply     {d['next']}"]
+            lines += [f"  review    {d['final_diff']}", f"  apply     {d['next']}"]
         else:
             if d.get("best"):
                 b = d["best"]
@@ -338,15 +379,26 @@ def render(command: str, d: dict) -> str:
         return "\n".join(lines)
     if command in ("promote", "revert", "recover"):
         files = ", ".join(d.get("files", [])) or "-"
-        return f"  {d['status']:9} {d['detail']}\n  files     {files}"
+        return f"  {d['status']:9} {d['detail']}\n  files     {files}" + (f"\n  next      {d['next']}" if d.get("next") else "")
     if command == "status":
         if "run" in d:
             r = d["run"]
-            return (f"  {r['status']:15} {r['attempts']} attempt(s) · promotion: {r['promotion'] or '-'}\n"
-                    f"  repo      {r['repo']}\n  tests     {' '.join(r['selector'] or [])}\n  run       {r['run_dir']}")
+            out = (f"  {r['status']:15} {r['attempts']} attempt(s) · promotion: {r['promotion'] or '-'}\n"
+                   f"  repo      {r['repo']}\n  tests     {' '.join(r['selector'] or [])}\n  run       {r['run_dir']}")
+            if r.get("fallback"):
+                f = r["fallback"]
+                out += f"\n  plan      {f['status']} · promotion: {f['promotion'] or '-'} · {f['run_dir']}"
+            return out
+
+        def shown(r: dict) -> tuple[str, str]:  # a fallback run is what its plan made of it
+            f = r.get("fallback")
+            if not f:
+                return r["status"], r["promotion"] or "-"
+            return f"{r['status']}, plan {f['status']}", f["promotion"] or r["promotion"] or "-"
+
         if not d["runs"]:
             return f"  no runs under {d['runs_root']}"
-        rows = [f"  {r['status']:15} {r['promotion'] or '-':9} {os.path.basename(r['run_dir'])}" for r in d["runs"]]
+        rows = [f"  {shown(r)[0]:15} {shown(r)[1]:9} {os.path.basename(r['run_dir'])}" for r in d["runs"]]
         return "\n".join([f"  {d['total']} run(s) under {d['runs_root']}", *rows])
     return json.dumps(d, indent=2)
 
@@ -368,7 +420,8 @@ def parser() -> argparse.ArgumentParser:
     # humanize #354 1,016 of 1,024 were used and the file's imports were dropped (results/10).
     # 2,048 estimated tokens is ~1,450 real ones, well inside the client's 8,192-token window.
     f.add_argument("--budget", type=int, default=2048, help="context budget in tokens (clamped to the model's window)")
-    f.add_argument("--plan-nodes", type=int, default=6, help="with --feature multi-node: the most edit nodes a plan holds")
+    f.add_argument("--plan-nodes", type=int, default=6,
+                   help="with --feature multi-node or multi-node-fallback: the most edit nodes a plan holds")
     # A span rewrite costs output tokens in proportion to the span: humanize's intcomma, with its
     # docstring, is ~650 tokens. 2048 + a ~1.3k prompt fits the client's 4096-token window.
     f.add_argument("--answer-tokens", type=int, default=2048, help="output limit per model answer")
@@ -421,10 +474,15 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None,
         except ValueError as e:  # bad JSON included: JSONDecodeError is a ValueError
             print(json.dumps({"command": "call", "error": str(e)}), file=out)
             return EXIT_ERROR
-    if getattr(a, "feature", None):
+    if hasattr(a, "feature"):
+        # The commands that read features: a bad name or a conflicting pair is refused here, whether it came from
+        # --feature or from PCA_FEATURES alone -- not raised from deep inside a run.
         from pca.agent import features
         try:
-            features.turn_on(a.feature)
+            if a.feature:
+                features.turn_on(a.feature)
+            else:
+                features.active()
         except ValueError as e:
             print(json.dumps({"command": a.command, "error": str(e)}) if a.json else f"  error     {e}", file=out)
             return EXIT_ERROR

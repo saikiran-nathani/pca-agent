@@ -237,3 +237,206 @@ def test_an_unusable_suite_baseline_turns_the_suite_check_off(repo, baseline, tm
     assert r.status == "fixed"
     assert json.loads(Path(run, "state.json").read_text())["suite_check"] == "off: baseline timeout"
     assert usable_suite_base(Report(status="fail", applied=True)) and not usable_suite_base(Report(status="timeout", applied=True))
+
+
+# -- multi-node-fallback (results/15): the plain loop first, the plan only when the loop is exhausted -------------
+
+def plan_only_fixes(prompt, n):
+    """Wrong in the plain loop, right once a plan node focuses it: a model only the fallback can use."""
+    return (FIX_ANSWER if "FOCUS:" in prompt else WRONG_ANSWER).format(n=span_of_total(prompt))
+
+
+def test_an_exhausted_loop_falls_back_to_a_plan_in_a_folder_of_its_own(repo, baseline, tmp_path):
+    from pca.plan.loopstep import fix_then_plan
+    run, before = str(tmp_path / "run"), fingerprint(repo)
+    r = fix_then_plan(repo, SELECTOR, plan_only_fixes, FakeVerifier(baseline), run, max_attempts=2)
+    plan = os.path.join(run, "plan")
+    assert r.status == "fixed" and r.run_dir == plan and FIXED_LINE in r.final_patch
+    assert FIXED_LINE in Path(plan, "final.diff").read_text() and not os.path.exists(os.path.join(run, "final.diff"))
+    # The loop's own folder is still the loop's, and says where the run went on.
+    st = json.loads(Path(run, "state.json").read_text())
+    assert st["status"] == "exhausted" and len(st["attempts"]) == 2
+    assert st["fallback"] == {"run_dir": plan, "status": "fixed", "detail": r.fallback["plan_detail"], "max_calls": 12}
+    f = r.fallback
+    assert (f["loop_status"], f["loop_attempts"], f["loop_calls"]) == ("exhausted", 2, 2)
+    assert f["plan_max_calls"] == 2 + 6 * 2 - 2 and f["plan_calls"] == 1 and f["plan_status"] == "fixed"
+    assert json.loads(Path(plan, "state.json").read_text())["model_calls"] == {"limit": 12, "spent": 1}
+    # One attempt list: the loop's two attempts, then the plan's steps numbered on from them.
+    assert [a.n for a in r.attempts] == list(range(1, len(r.attempts) + 1)) and len(r.attempts) > 2
+    assert fingerprint(repo) == before
+
+
+def test_a_loop_that_fixes_it_never_plans(repo, baseline, tmp_path):
+    from pca.plan.loopstep import fix_then_plan
+    run = str(tmp_path / "run")
+    r = fix_then_plan(repo, SELECTOR, FIX, FakeVerifier(baseline), run)
+    assert r.status == "fixed" and r.run_dir == run and r.fallback is None and len(r.attempts) == 1
+    assert not os.path.exists(os.path.join(run, "plan"))
+    assert "fallback" not in json.loads(Path(run, "state.json").read_text())
+
+
+def test_only_an_exhausted_loop_falls_back(repo, baseline, tmp_path):
+    from pca.plan.loopstep import fix_then_plan
+    from pca.sandbox.verify import Failure, Report
+    ok = Report(status="pass", applied=True, passed=1, total=1, fraction=1.0)
+    r = fix_then_plan(repo, SELECTOR, lambda p, n: pytest.fail("asked"), lambda patch, sel: ok, str(tmp_path / "a"))
+    assert r.status == "already_passing" and r.fallback is None and not os.path.exists(tmp_path / "a" / "plan")
+    # A failure the loop cannot locate in the code: the plan would start from the same failure, so it does not run.
+    lost = Report(status="fail", applied=True, failed=1, total=1,
+                  failures=[Failure(test="x::y", kind="failure", message="boom", text="E   boom")])
+    r = fix_then_plan(repo, SELECTOR, lambda p, n: pytest.fail("asked"), lambda patch, sel: lost, str(tmp_path / "b"))
+    assert r.status == "unseeded" and r.fallback is None and not os.path.exists(tmp_path / "b" / "plan")
+
+
+def test_no_budget_left_means_no_plan(repo, baseline, tmp_path):
+    from pca.plan.loopstep import fix_then_plan
+    run = str(tmp_path / "run")
+    r = fix_then_plan(repo, SELECTOR, lambda p, n: WRONG_ANSWER.format(n=span_of_total(p)), FakeVerifier(baseline),
+                      run, max_attempts=2, max_nodes=0)  # 2 + 0 x 2 calls, all spent by the loop
+    assert r.status == "exhausted" and r.fallback["plan_status"] == "skipped" and r.fallback["plan_max_calls"] == 0
+    assert not os.path.exists(os.path.join(run, "plan"))
+
+
+def test_the_plan_never_makes_more_model_calls_than_its_budget(repo, baseline, tmp_path):
+    asked = []
+
+    def wrong(p, n):
+        asked.append(n)
+        return WRONG_ANSWER.format(n=span_of_total(p))
+
+    run = str(tmp_path / "run")
+    r = fix_with_plan(repo, SELECTOR, wrong, FakeVerifier(baseline), run, max_calls=1)
+    assert r.status == "exhausted" and len(asked) == 1
+    assert any("attempt budget is spent" in a.detail for a in r.attempts)
+    assert json.loads(Path(run, "state.json").read_text())["model_calls"] == {"limit": 1, "spent": 1}
+    assert "model_calls" not in json.loads(Path(fix_with_plan(repo, SELECTOR, wrong, FakeVerifier(baseline),
+                                                              str(tmp_path / "free")).run_dir, "state.json").read_text())
+
+
+def test_a_killed_plan_cannot_spend_its_budget_twice(repo, baseline, tmp_path):
+    run, answered = str(tmp_path / "run"), []
+
+    def killed_on_the_second_call(p, n):
+        if answered:
+            raise KeyboardInterrupt  # the second call never gets its answer
+        answered.append(n)
+        return WRONG_ANSWER.format(n=span_of_total(p))
+
+    with pytest.raises(KeyboardInterrupt):
+        fix_with_plan(repo, SELECTOR, killed_on_the_second_call, FakeVerifier(baseline), run, max_calls=2)
+    after = []
+
+    def wrong(p, n):
+        after.append(n)
+        return WRONG_ANSWER.format(n=span_of_total(p))
+
+    r = fix_with_plan(repo, SELECTOR, wrong, FakeVerifier(baseline), run, max_calls=2)
+    assert r.status == "exhausted" and len(answered) + len(after) == 2  # 1 before the kill, the 1 left after it
+
+
+def test_a_resumed_fallback_goes_on_with_the_plan_and_never_reruns_the_loop(repo, baseline, tmp_path):
+    from pca.plan.loopstep import fix_then_plan
+    run, seen = str(tmp_path / "run"), []
+
+    def dies_in_the_plan(p, n):
+        seen.append("plan" if "FOCUS:" in p else "loop")
+        if seen[-1] == "plan":
+            raise KeyboardInterrupt
+        return WRONG_ANSWER.format(n=span_of_total(p))
+
+    with pytest.raises(KeyboardInterrupt):
+        fix_then_plan(repo, SELECTOR, dies_in_the_plan, FakeVerifier(baseline), run, max_attempts=2)
+    assert seen == ["loop", "loop", "plan"]
+    assert json.loads(Path(run, "state.json").read_text())["fallback"]["status"] == "running"
+    seen.clear()
+
+    def fixes_in_the_plan(p, n):
+        seen.append("plan" if "FOCUS:" in p else "loop")
+        return plan_only_fixes(p, n)
+
+    r = fix_then_plan(repo, SELECTOR, fixes_in_the_plan, FakeVerifier(baseline), run, max_attempts=2, resume=True)
+    assert r.status == "fixed" and seen == ["plan"] and r.fallback["loop_attempts"] == 2
+    assert json.loads(Path(run, "state.json").read_text())["fallback"]["status"] == "fixed"
+
+
+# -- the fallback across a resume (review of 2026-11-30) ----------------------------------------------------
+
+def test_resuming_a_finished_fallback_returns_its_outcome_and_runs_nothing(repo, baseline, tmp_path):
+    from pca.plan.loopstep import fix_then_plan
+    from pca.sandbox.verify import Report
+    run = str(tmp_path / "run")
+    first = fix_then_plan(repo, SELECTOR, plan_only_fixes, FakeVerifier(baseline), run, max_attempts=2)
+    assert first.status == "fixed"
+    # As after `pca promote`: the tests pass now. A second plan would report already_passing over the fix.
+    asked: list = []
+
+    def passing(patch, sel):
+        asked.append(sel)
+        return Report(status="pass", applied=True, passed=1, total=1, fraction=1.0)
+
+    again = fix_then_plan(repo, SELECTOR, lambda p, n: pytest.fail("asked"), passing, run, max_attempts=2, resume=True)
+    assert asked == [] and again.status == "fixed" and again.run_dir == first.run_dir
+    assert again.final_patch == first.final_patch and again.detail == first.detail
+    assert [a.n for a in again.attempts] == [a.n for a in first.attempts]
+    assert json.loads(Path(run, "state.json").read_text())["fallback"]["status"] == "fixed"
+    assert json.loads(Path(run, "plan", "state.json").read_text())["status"] == "fixed"
+
+
+def test_resuming_an_exhausted_fallback_runs_nothing_either(repo, baseline, tmp_path):
+    from pca.plan.loopstep import fix_then_plan
+    run = str(tmp_path / "run")
+    wrong = lambda p, n: WRONG_ANSWER.format(n=span_of_total(p))  # noqa: E731
+    first = fix_then_plan(repo, SELECTOR, wrong, FakeVerifier(baseline), run, max_attempts=2)
+    assert first.status == "exhausted" and first.fallback["plan_status"] == "exhausted"
+    v = FakeVerifier(baseline)
+    again = fix_then_plan(repo, SELECTOR, lambda p, n: pytest.fail("asked"), v, run, max_attempts=2, resume=True)
+    assert v.calls == [] and again.status == "exhausted" and again.detail == first.detail
+    assert again.fallback["plan_calls"] == first.fallback["plan_calls"] > 0
+
+
+def test_counts_and_the_best_partial_patch_survive_a_resume(repo, baseline, tmp_path):
+    from pca.agent.tests.test_loop import PARTIAL, ScoringVerifier
+    from pca.plan.loopstep import fix_then_plan
+    run, plan_answers = str(tmp_path / "run"), []
+
+    def partial_then_dies(p, n):  # the loop's best is 1 of 2; the plan is killed on its second call
+        if "FOCUS:" not in p:
+            return PARTIAL.format(n=span_of_total(p))
+        if plan_answers:
+            raise KeyboardInterrupt
+        plan_answers.append(n)
+        return WRONG_ANSWER.format(n=span_of_total(p))
+
+    with pytest.raises(KeyboardInterrupt):
+        fix_then_plan(repo, SELECTOR, partial_then_dies, ScoringVerifier(baseline), run, max_attempts=2)
+    r = fix_then_plan(repo, SELECTOR, lambda p, n: WRONG_ANSWER.format(n=span_of_total(p)), ScoringVerifier(baseline),
+                      run, max_attempts=2, resume=True)
+    assert r.status == "exhausted" and r.best == {"attempt": 1, "passed": 1, "total": 2}
+    spent = json.loads(Path(run, "plan", "plan-calls.json").read_text())["spent"]
+    # Calls from the disk, not from this process: the loop's 2, and every plan call before and after the kill.
+    assert r.fallback["loop_calls"] == 2 and r.fallback["plan_calls"] == spent > 1
+
+
+def test_a_call_budget_keeps_the_limit_it_started_with(tmp_path):
+    from pca.plan.loopstep import CallBudget
+    path = str(tmp_path / "plan-calls.json")
+    b = CallBudget(path, 3)
+    assert json.loads(Path(path).read_text()) == {"limit": 3, "spent": 0}  # pinned before the first call
+    b.spend()
+    again = CallBudget(path, 10)  # a resume with other arguments cannot buy a bigger budget
+    assert (again.limit, again.spent, again.left()) == (3, 1, 2)
+
+
+def test_a_resumed_fallback_keeps_the_budget_it_started_with(repo, baseline, tmp_path):
+    from pca.plan.loopstep import fix_then_plan
+    run = str(tmp_path / "run")
+
+    def dies_in_the_plan(p, n):
+        if "FOCUS:" in p:
+            raise KeyboardInterrupt
+        return WRONG_ANSWER.format(n=span_of_total(p))
+
+    with pytest.raises(KeyboardInterrupt):
+        fix_then_plan(repo, SELECTOR, dies_in_the_plan, FakeVerifier(baseline), run, max_attempts=2)
+    r = fix_then_plan(repo, SELECTOR, plan_only_fixes, FakeVerifier(baseline), run, max_attempts=8, resume=True)
+    assert r.status == "fixed" and r.fallback["plan_max_calls"] == 2 + 6 * 2 - 2  # the run's start, not 8 + 12 - 2

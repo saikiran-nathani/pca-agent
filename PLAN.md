@@ -484,9 +484,15 @@ that defines done; signatures for neighbours; one line per earlier step. Sized t
 window. On a failed attempt, **widen context before escalating the model** (notes §12.2).
 *Moves:* context recall at budget.
 
-> ✅ **Done, 2026-11-29** (results/13-14). Widen-before-escalate is `widen-retry` (promoted, oracle 22/22). Zoom:
+> ✅ **Done, 2026-11-29** (results/13-15). Widen-before-escalate is `widen-retry` (promoted, oracle 22/22). Zoom:
 > spans dropped for budget appear as read-only signatures, with 6% of the budget reserved for them (opt-in
-> `zoom-signatures`: 10/22 against the loop's 8, no item lost, recall at 2,048 down to 20/22; opt-in). Every budget is clamped to the model's window.
+> `zoom-signatures`: 10/22 against the loop's 8, no item lost, recall at 2,048 down to 20/22). Every budget is clamped to the model's window.
+> **Checked and not promoted, 2026-11-30 (results/15):** recall at 2,048 is 20/22 with a 3%, 4% or 6% reserve
+> alike (21/22 without) — in 392aef7 the function to fix fills the context with 30 tokens to spare, so any
+> reserve over 30 tokens (1.5%) drops it and two-hop helpers take its place — and a smaller reserve keeps none of the
+> model gain (3%: 8/22, 4%: 9/22, no item lost). Of the 6% run's two gains, 11e62ee never showed a signature:
+> the reserve moved its test window by two lines. **Open:** a reserve that never displaces a seed span, a
+> read-only cap taken from the full budget, and a set larger than 22 items to tell a gain from that noise.
 
 #### 4.3 · Check chain — 15–20 h
 Cheapest first, stop at the first failure: parse → pyright → ruff → **only the tests covering the
@@ -540,11 +546,17 @@ when the whole task passes** (R2; 2.4's promotion already works this way). Git h
 plan: past similar changes as templates, co-change as a completeness check.
 *Moves:* site recall · *Measures:* tasks/hour with a fixed-speed fake model · work lost after a random kill (target 0).
 
-> ✅ **Done, 2026-11-29** (`pca.plan`, `pca plan --save`, `pca run-plan`, `pca do`; results/13-14). Site recall
+> ✅ **Done, 2026-11-29** (`pca.plan`, `pca plan --save`, `pca run-plan`, `pca do`; results/13-15). Site recall
 > 36/38 at 6 nodes (floor 0); 0 finished nodes re-run after 10 SIGKILLs; adaptive step size and parallel
 > steps measured with a fake model. Plans run through the real loop (opt-in `multi-node`, v2 keeps only
 > improving changes: 9/22 against the loop's 8 at 1.65x the time, together 10); a saved plan runs only after `pca run-plan`; requirement templates for
 > rename / add-field / config-flag; co-change becomes plan questions. **Open:** git-history templates.
+> **The loop first, the plan only where it is exhausted (2026-11-30, results/15):** opt-in
+> `multi-node-fallback`, **10/22** — the loop's 8 plus 906a38c and 984526c, none lost — in 30.8 min against
+> 14.3, 179 model calls against 69; the loop part reproduced the default run attempt for attempt, the plan
+> part results/14's plan-alone run call for call. The plan's budget is the run's, 4 + 6x2 = 16 calls less
+> the loop's 4, pinned on disk. **Open (SK):** promote it or not — +2 for 2.2x the time; a 3-node fallback
+> is predicted from stored runs to keep both items in about 23 min (one `pca eval run` to confirm).
 
 #### 4.7 · Pure-code steps — 8–10 h
 Steps that need no model: renames and moves through the language server or `rope`; mechanical
