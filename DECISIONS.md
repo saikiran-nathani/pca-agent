@@ -32,6 +32,24 @@ nothing here stops work that does not depend on it.
 
 ---
 
+## Settled on 2026-11-30
+
+| | Decision | Answer |
+|---|---|---|
+| **L1** | The loop's default model | **`qwen3-coder:30b`**; `qwen2.5-coder:1.5b-base` stays the completion model. Dev set: 8/22 in 15 min, against `qwen2.5-coder:32b`'s 3/22 in 76 min (results/13). The one-line change in `src/pca/cli.py` follows once results/15's runs are done |
+| **R1** | Requirement types | **The ten types stand**: 91% of dev requests fit a core type, against the 60% bar (results/14). The slots per type come later |
+| **R2** | When PCA changes your repository | **Once per task**, as built |
+| **R3** | The glossary | **A table in the project index (SQLite), exported to `glossary.md`** for editing, as built |
+| **B1** | Phase 5's task set | **Phase 3.2's labelled set** (dev 22 items; held-out 92, scored once) **+ SAFIM** for completion, every number re-measured locally |
+| **B2** | Phase 5's board | **12 cells, frozen**: PCA, Cline, goose and OpenCode × `qwen2.5-coder:1.5b`, `qwen2.5-coder:7b` and `devstral-small-2:24b`, all Q4_K_M, **+ one frontier ceiling row** (its model and budget are asked when phase 5 reaches it). Nothing widens until it is published |
+
+Downloads SK approved in chat the same day, for this work: coverage 7.18.0 (in an image layer used only to
+build the coverage map; the sandbox image stays pytest-only), aider-chat 0.86.2 in its own venv (phase 3.4),
+and for phase 5 the three rival agents, the three Ollama models above and SAFIM. Not now: MLX as a backend
+(phase 5 runs every agent on the same Ollama endpoint).
+
+---
+
 # ~~Blocking the first push~~ — answered 2026-11-21
 
 ## P1 — What is the repository called on GitHub?
@@ -144,7 +162,7 @@ labelled set into types.** The share that fits a core type is the number that va
 (risk table: under 60% → revise). Designing slots for ten types before seeing which ones real
 issues fall into is the expensive half done blind.
 
-`SK:`
+`SK:` **2026-11-30 — the list stands as is.** The slots per type come later.
 
 ## R2 — When PCA changes your repository: per task or per node · **blocks 4.6**
 
@@ -153,7 +171,7 @@ changes once, when the whole task passes; you can choose to take partial work. T
 promotion already does for a single repair, so it costs nothing to keep. Per node leaves half a
 feature in the tree when node 5 of 6 fails.
 
-`SK:`
+`SK:` **2026-11-30 — once per task.**
 
 ## R3 — The glossary's storage and how you edit it · **blocks 4.5**
 
@@ -161,7 +179,7 @@ feature in the tree when node 5 of 6 fails.
 readable `glossary.md` in the run folder that you edit and PCA re-imports, with every entry keyed
 to the identifier's content hash so a change invalidates it.
 
-`SK:`
+`SK:` **2026-11-30 — confirmed.**
 
 ## R4 — Which language comes after Python · **blocks nothing before phase 5**
 
@@ -214,7 +232,7 @@ are wrong.
 
 ---
 
-# Blocking phase 2 (the loop), now
+# ~~Blocking phase 2 (the loop), now~~ — answered 2026-11-30
 
 ## L1 — Which local model does the loop drive by default?
 
@@ -248,11 +266,11 @@ second one first, because that is where the measurement is cleanest.
 > **Recommendation:** make `qwen3-coder:30b` the loop default (one line in `src/pca/cli.py`). The code
 > is unchanged until you decide.
 
-`SK:`
+`SK:` **2026-11-30 — `qwen3-coder:30b` is the loop default; `qwen2.5-coder:1.5b-base` stays the completion model.**
 
 ---
 
-# Blocking phase 5 (the head-to-head), ~9 weeks out
+# ~~Blocking phase 5 (the head-to-head), ~9 weeks out~~ — answered 2026-11-30
 
 ## B1 — Which task set?
 
@@ -273,7 +291,7 @@ and quoting one as though it were is a mistake this project should be too carefu
 > stays for completion. SWE-bench Verified becomes possible for the ~24B column, where scores are
 > no longer near zero — but only re-measured locally.
 
-`SK:`
+`SK:` **2026-11-30 — the labelled set + SAFIM.**
 
 ## B2 — How many cells before the board is frozen?
 
@@ -287,7 +305,8 @@ row.** Widen only after the narrow board is published.
 > **4 agents (PCA, Cline, goose, OpenCode) × 3 sizes (1.5B, 7–8B, ~24B) × 1 quantisation (Q4_K_M)
 > = 12 cells, plus one frontier ceiling row.** Widen nothing else until it is published.
 
-`SK:`
+`SK:` **2026-11-30 — the 12 cells + one frontier ceiling row, frozen.** 1.5B = `qwen2.5-coder:1.5b`,
+7B = `qwen2.5-coder:7b`, 24B = `devstral-small-2:24b`.
 
 ---
 
