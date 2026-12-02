@@ -12,6 +12,7 @@ whatever the numbers say: a low recall is a measurement, not a failure of the co
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 
@@ -39,6 +40,31 @@ def add_parser(sub) -> None:
     r.add_argument("--split", default="dev", choices=["dev", "held-out"])
     r.add_argument("--budgets", default="512,1024,2048,4096")
 
+    rv = es.add_parser("rivals", help="rival agents on labelled items, each in a no-network container that "
+                                      "reaches the model only through the logging proxy (PLAN 5.2)")
+    rv.add_argument("--agents", default="goose,opencode,cline")
+    rv.add_argument("--model", required=True)
+    rv.add_argument("--split", default="dev", choices=["dev", "held-out"])
+    rv.add_argument("--items", default="3", help="a count (the first N) or comma-separated ids; empty: all")
+    rv.add_argument("--timeout", type=int, default=300,
+                    help="seconds per agent per item (300: DECISIONS B2, no calibration fix took over 165)")
+    rv.add_argument("--allow-battery", action="store_true",
+                    help="run on battery power (refused by default, and checked again before every run)")
+
+    es.add_parser("leaderboard", help="write results/leaderboard.md from the board's runs in the store (PLAN 5.5)")
+
+    kl = es.add_parser("kill", help="does each agent survive a kill? killed mid-task, resumed, scored (PLAN 5.2)")
+    kl.add_argument("--agents", default="pca,goose,opencode,cline")
+    kl.add_argument("--model", required=True)
+    kl.add_argument("--per-agent", type=int, default=3, help="items per agent, from those it fixed on the board")
+    kl.add_argument("--kill-after", type=int, default=45, help="seconds before the kill")
+    kl.add_argument("--timeout", type=int, default=300, help="seconds for both runs together")
+    kl.add_argument("--allow-battery", action="store_true")
+
+    am = es.add_parser("aider-map", help="Aider's repo map against PCA's context at the same budget (no model)")
+    am.add_argument("--split", default="dev", choices=["dev", "held-out"])
+    am.add_argument("--budgets", default="512,1024,2048,4096")
+
     o = es.add_parser("oracle", help="run the loop with a model that is right whenever it can see the code")
     o.add_argument("--split", default="dev", choices=["dev", "held-out"])
     o.add_argument("--budget", type=int, default=2048)
@@ -51,8 +77,13 @@ def add_parser(sub) -> None:
     m.add_argument("--budget", type=int, default=2048)
     m.add_argument("--answer-tokens", type=int, default=2048)
     m.add_argument("--items", default="", help="comma-separated item ids (default: the whole split)")
-    m.add_argument("--plan-nodes", type=int, default=6,
-                   help="with --feature multi-node or multi-node-fallback: the most edit nodes a plan holds")
+    m.add_argument("--plan-nodes", type=int, default=None,
+                   help="the most edit nodes a plan holds: 3 for the plan after an exhausted loop (the default), "
+                        "6 with --feature multi-node; 0 runs the plain loop alone")
+    m.add_argument("--held-out-once", action="store_true",
+                   help="with --split held-out: the one scoring of the held-out half (PLAN 5.4)")
+    m.add_argument("--ladder", default=None, metavar="MODELS",
+                   help="after --model spends every attempt on an item, try these models in turn (PLAN 5.3)")
 
     si = es.add_parser("sites", help="site recall: does the plan make a node of every place the fix changed?")
     si.add_argument("--split", default="dev", choices=["dev", "held-out"])
@@ -127,6 +158,22 @@ def cmd_harvest(a: argparse.Namespace, log) -> tuple[dict, int]:
             "data_dir": str(L.DATA_DIR)}, EXIT_DONE
 
 
+def procedure_of(a: argparse.Namespace) -> str:
+    """What a run did, for its record: the plain loop, the loop then a plan, or the plan alone. A
+    record without it cannot tell the default from the baseline it is measured against."""
+    from pca.agent.features import enabled
+    from pca.plan.loopstep import FALLBACK_NODES, PLAN_NODES
+    nodes = getattr(a, "plan_nodes", None)
+    if nodes == 0:
+        return "loop"
+    if enabled("multi-node"):
+        return f"plan-{PLAN_NODES if nodes is None else nodes}"
+    default = f"loop+plan-{FALLBACK_NODES if nodes is None else nodes}"
+    if getattr(a, "ladder", None):  # the record's model is the first rung; the rest are named here
+        return f"ladder[{','.join(m.strip() for m in a.ladder.split(',') if m.strip())}] {default}"
+    return default
+
+
 def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) -> tuple[dict, int]:
     """The real loop, a real model, every item: the pass rate every later change is judged by."""
     import time
@@ -135,8 +182,13 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
     from pca.agent.loop import fix
     from pca.cli import RUNS_ROOT, model_propose
     from pca.eval import store
-    from pca.model.client import ModelError, OllamaClient
-    make_client = make_client or (lambda m: OllamaClient(m))
+    from pca.model.client import ModelError
+    if make_client is None:  # the same backends as `pca fix`: Ollama, or a prefixed API / CLI model
+        from pca.cli import make_backend
+        from pca.model.client import OLLAMA_URL
+
+        def make_client(m):
+            return make_backend(m, OLLAMA_URL)
     if make_verifier is None:
         from pca.agent.bridge import ContainerVerifier
         make_verifier = ContainerVerifier
@@ -146,7 +198,45 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
         items = [i for i in items if i.id in wanted]
     if not items:
         return {"error": f"no matching {a.split} items in {L.DATA_DIR}"}, EXIT_ERROR
+    held_out_run = None
+    if a.split == "held-out":  # PLAN 5.4: scored exactly once, all of it, by PCA (DECISIONS B2)
+        if not getattr(a, "held_out_once", False):
+            return {"error": "the held-out half is scored exactly once (PLAN 5.4): pass --held-out-once "
+                             "to do it now"}, EXIT_ERROR
+        if a.items:
+            return {"error": "the held-out half is scored whole: --items would spend its one run on part"}, \
+                EXIT_ERROR
+        # One run, resumable: a manifest names it before the first item, so an interruption (power,
+        # Docker, the model server) resumes the same run on the items it has not scored yet.
+        manifest = store.STORE.parent / "held-out-run.json"
+        held = {i.id for i in items}
+        scored = [r for r in store.load() if r.get("item") in held]
+        m = json.loads(manifest.read_text()) if manifest.exists() else None
+        if m and not m.get("complete") and m.get("model") == a.model:
+            held_out_run = m["run_id"]
+            if any(r.get("held_out_run") != held_out_run for r in scored):
+                return {"error": "held-out records from another run exist: it is scored once"}, EXIT_ERROR
+            done = {r["item"] for r in scored}
+            items = [i for i in items if i.id not in done]
+            log(f"held-out run {held_out_run}: resuming, {len(done)} scored, {len(items)} to go")
+        elif scored or m:
+            return {"error": "the held-out half has been scored already, and it is scored once"
+                             + (f" (run {m['run_id']}, model {m.get('model')})" if m else "")}, EXIT_ERROR
+        else:
+            held_out_run = time.strftime("%Y-%m-%dT%H:%M:%S")
+            manifest.parent.mkdir(parents=True, exist_ok=True)
+            manifest.write_text(json.dumps({"run_id": held_out_run, "model": a.model,
+                                            "items": sorted(held), "complete": False}, indent=2))
     client = make_client(a.model)
+    clients = {a.model: client}
+    rungs = [a.model, *(m.strip() for m in (getattr(a, "ladder", None) or "").split(",") if m.strip())]
+    if len(rungs) > 1:
+        from pca.agent.features import enabled as _on
+        if getattr(a, "plan_nodes", None) == 0 or _on("multi-node"):
+            return {"error": "--ladder runs the default procedure on every rung: drop --plan-nodes 0 and "
+                             "--feature multi-node"}, EXIT_ERROR
+        if len(set(rungs)) < len(rungs):
+            return {"error": f"a model appears twice on the ladder: {rungs}"}, EXIT_ERROR
     rows = []
     for item in items:
         checkout = L.checkout_path(item, L.default_root())
@@ -158,26 +248,44 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
                 log(f"[{i}] {msg}")
 
             from pca.agent.features import enabled
-            if enabled("multi-node"):  # PLAN 4.6, measured against the plain loop on the same items
+            from pca.plan.loopstep import FALLBACK_NODES, PLAN_NODES
+            nodes = getattr(a, "plan_nodes", None)
+            ladder = None
+            if len(rungs) > 1:  # PLAN 5.3: the model ladder, smallest first, each rung the default procedure
+                from pca.plan.ladder import fix_on_ladder
+
+                def make_propose(m: str, tokens=tokens):
+                    if m not in clients:
+                        clients[m] = make_client(m)
+                    return model_propose(clients[m], a.answer_tokens, tokens)
+
+                lr = fix_on_ladder(str(checkout), item.selector, rungs, make_propose,
+                                   make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts,
+                                   budget=a.budget, suite=suite_args(str(checkout)), log=item_log,
+                                   max_nodes=FALLBACK_NODES if nodes is None else nodes)
+                r, ladder = lr.result, {"tried": lr.tried, "fixed_by": lr.fixed_by}
+            elif nodes == 0:  # the plain loop alone, first: 0 means no plan whatever else is asked for
+                r = fix(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
+                        make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts, budget=a.budget,
+                        suite=suite_args(str(checkout)), log=item_log)
+            elif enabled("multi-node"):  # PLAN 4.6, measured against the plain loop on the same items
                 from pca.plan.loopstep import fix_with_plan
                 r = fix_with_plan(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
                                   make_verifier(str(checkout)), str(run_dir), budget=a.budget,
                                   suite=suite_args(str(checkout)), log=item_log,
-                                  max_nodes=getattr(a, "plan_nodes", 6))
-            elif enabled("multi-node-fallback"):  # the loop; the plan only where the loop is exhausted (results/15)
+                                  max_nodes=PLAN_NODES if nodes is None else nodes)
+            else:  # the default (results/16): the loop; a plan only where the loop is exhausted
                 from pca.plan.loopstep import fix_then_plan
                 r = fix_then_plan(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
                                   make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts,
                                   budget=a.budget, suite=suite_args(str(checkout)), log=item_log,
-                                  max_nodes=getattr(a, "plan_nodes", 6))
-            else:
-                r = fix(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
-                        make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts, budget=a.budget,
-                        suite=suite_args(str(checkout)), log=item_log)
+                                  max_nodes=FALLBACK_NODES if nodes is None else nodes)
             row = {"item": item.id, "status": r.status, "attempts": len(r.attempts), "best": r.best,
                    "scores": [f"{x.status}:{x.passed}/{x.passed + x.failed}" for x in r.attempts]}
             if r.fallback:  # the loop's part and the plan's, each with its calls and seconds
                 row["fallback"] = r.fallback
+            if ladder:  # each rung's model, ending, seconds and calls, and the model that fixed it
+                row["ladder"] = ladder
         except ModelError as e:  # the model server, not the item: stop rather than score an outage
             return {"error": f"model unavailable: {e}", "rows": rows}, EXIT_ERROR
         except Exception as e:  # one item's crash is a row, never the end of the batch
@@ -186,8 +294,13 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
         row |= {"seconds": round(time.monotonic() - t0, 1), "tokens": tokens, "run_dir": str(run_dir)}
         rows.append(row)
         store.record("model", item.id, {"model": a.model, "budget": a.budget, "attempts_max": a.attempts,
+                                        "procedure": procedure_of(a),
+                                        **({"held_out_run": held_out_run} if held_out_run else {}),
                                         **{k: v for k, v in row.items() if k != "item"}})
         log(f"[{item.id}] {row['status']} in {row['seconds']} s")
+    if held_out_run:  # every held-out item scored: the one run is complete
+        m = json.loads(manifest.read_text())
+        manifest.write_text(json.dumps({**m, "complete": True}, indent=2))
     fixed = sum(r["status"] == "fixed" for r in rows)
     return {"model": a.model, "split": a.split, "items": len(rows), "fixed": fixed, "rows": rows}, EXIT_DONE
 
@@ -213,6 +326,18 @@ def handle(a: argparse.Namespace, log) -> tuple[dict, int]:
     if a.eval_command == "recall":
         from pca.eval.recall import cmd_recall
         return cmd_recall(a, log)
+    if a.eval_command == "aider-map":
+        from pca.eval.aider_map import cmd_aider_map
+        return cmd_aider_map(a, log)
+    if a.eval_command == "rivals":
+        from pca.board.rivals import cmd_rivals
+        return cmd_rivals(a, log)
+    if a.eval_command == "leaderboard":
+        from pca.board.leaderboard import cmd_leaderboard
+        return cmd_leaderboard(a, log)
+    if a.eval_command == "kill":
+        from pca.board.kill import cmd_kill
+        return cmd_kill(a, log)
     if a.eval_command == "oracle":
         from pca.eval.oracle import cmd_oracle
         return cmd_oracle(a, log)
@@ -261,6 +386,33 @@ def render(d: dict) -> str:
         lines += [f"  {s['budget']:>6} tok  {s['full_recall']:>3}/{s['items']} items · hunks {s['hunk_recall']}"
                   f" · mean {s['mean_tokens']} tok" for s in d["summary"]]
         lines += [f"  missed    {n} x {why}" for why, n in sorted(d["missed_at_largest_budget"].items(), key=lambda kv: -kv[1])]
+        return "\n".join(lines)
+    if d.get("eval_command") == "leaderboard":
+        miss = d.get("missing") or []
+        return (f"  leaderboard  {d['path']} · {d['cells']} cell(s)"
+                + (f" · MISSING {len(miss)}: {'; '.join(miss)}" if miss else " · complete"))
+    if d.get("eval_command") == "kill":
+        return "\n".join([f"  kill      {d['model']} · killed mid-task, resumed, scored"]
+                         + [f"  {ag:9} survived {s['survived']}/{s['tested']}" for ag, s in d["summary"].items()])
+    if d.get("eval_command") == "rivals":
+        lines = [f"  rivals    {d['model']} · {d['split']} split · each in a no-network container ({d['run_dir']})"]
+        for s in d["summary"]:
+            lines.append(f"  {s['agent']:9} {s['fixed']}/{s['items']} fixed · {s['mean_seconds']} s and "
+                         f"{s['mean_tokens']} tokens per item ({s['mean_calls']} calls) · temperatures "
+                         f"{s['temperatures']} · timed out {s['timed_out']} · touched tests {s['touched_tests']}"
+                         + (f" · NO MODEL CALL on {s['no_model_call']}" if s["no_model_call"] else "")
+                         + (f" · TOKENS MISSING for {s['tokens_missing']} call(s)" if s.get("tokens_missing") else "")
+                         + (f" · errors on {s['errors']}" if s["errors"] else ""))
+        return "\n".join(lines)
+    if d.get("eval_command") == "aider-map":
+        net = "network denied" if d["network_denied"] else "NETWORK NOT RESTRICTED"
+        lines = [f"  aider-map {d['split']} split · items complete, PCA vs Aider's repo map at the same budget ({net})"]
+        for s in d["summary"]:
+            lf, df, ff, mt = s["line_full"], s["def_full"], s["file_full"], s["mean_tokens"]
+            lines.append(f"  {s['budget']:>6} tok  lines {lf['pca']:>2} vs {lf['aider']:>2} of {s['items']}"
+                         f" · defs {df['pca']:>2} vs {df['aider']:>2} of {df['of']}"
+                         f" · files {ff['pca']:>2} vs {ff['aider']:>2} of {ff['of']}"
+                         f" · mean {mt['pca']} vs {mt['aider']} tok")
         return "\n".join(lines)
     if d.get("eval_command") == "sites":
         lines = [f"  sites     {d['split']} split · share of the real fix's edit sites that become plan nodes"]

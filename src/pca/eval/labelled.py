@@ -339,6 +339,9 @@ def _function_ids(junit_ids: list[str], repo: str) -> list[str]:
     out = []
     for t in junit_ids:
         nid = re.sub(r"\[.*\]$", "", nodeid_from_junit(t, repo))
+        if not nid:  # a module that fails to import: junit names the module, the selector is its file
+            path = t.replace(".", "/") + ".py"
+            nid = path if (Path(repo) / path).is_file() else ""
         if nid and nid not in out:
             out.append(nid)
     return out

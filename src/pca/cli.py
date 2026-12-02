@@ -46,7 +46,7 @@ from pca.agent.bridge import VerifierUnavailable
 from pca.agent.loop import TERMINAL, fix
 from pca.model.client import OLLAMA_URL, ModelError, OllamaClient
 
-DEFAULT_MODEL = os.environ.get("PCA_MODEL", "qwen2.5-coder:32b")  # DECISIONS L1, 2026-11-27
+DEFAULT_MODEL = os.environ.get("PCA_MODEL", "qwen3-coder:30b")  # DECISIONS L1, 2026-11-30
 # Retries must diverge: with 0 then 0.4, 3 of 8 gate runs ended re-proposing a failed patch
 # (results/10). Seeded per attempt, so a rerun of the same run is still reproducible.
 TEMPERATURES = (0.0, 0.4, 0.7, 0.9)
@@ -74,6 +74,9 @@ def make_backend(model: str, url: str):
     if model.startswith("anthropic:"):
         from pca.model.api import AnthropicClient
         return AnthropicClient(model.split(":", 1)[1])
+    if model.startswith("claude-cli:"):  # the user's Claude subscription, through `claude -p` (PLAN 5.2 ceiling)
+        from pca.model.claude_cli import ClaudeCliClient
+        return ClaudeCliClient(model.split(":", 1)[1])
     if model.startswith("openai:"):
         from pca.model.api import OpenAICompatClient
         return OpenAICompatClient(model.split(":", 1)[1], url)
@@ -136,12 +139,16 @@ def _load(path: Path) -> dict | None:
 
 def resume_command(a: argparse.Namespace, repo: str, run_dir: str) -> str:
     """The command that continues this run as it was started: the same model, limits and features, quoted for
-    a shell. A resume without them is a different run -- without `--feature multi-node-fallback` an exhausted
-    loop ends there and its plan never starts, and without `--model` the default model takes over."""
+    a shell. A resume without them is a different run -- without `--plan-nodes 0` a plain-loop run would gain
+    a plan, and without `--model` the default model takes over."""
     from pca.agent.features import active
     args = ["pca", "fix", *a.selector, "--repo", repo, "--model", a.model, "--url", a.url,
-            "--max-attempts", str(a.max_attempts), "--budget", str(a.budget), "--plan-nodes", str(a.plan_nodes),
+            "--max-attempts", str(a.max_attempts), "--budget", str(a.budget),
             "--answer-tokens", str(a.answer_tokens)]
+    if a.plan_nodes is not None:
+        args += ["--plan-nodes", str(a.plan_nodes)]
+    if getattr(a, "ladder", None):
+        args += ["--ladder", a.ladder]
     if a.no_suite_check:
         args.append("--no-suite-check")
     for name in active():
@@ -176,28 +183,56 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
 
     propose = model_propose(client, a.answer_tokens, tokens)
     budget = window_budget(client, a.budget, a.answer_tokens)
+    clients = {a.model: client}
+    ladder = None
+    rungs = [a.model, *(m.strip() for m in (a.ladder or "").split(",") if m.strip())]
+    if len(rungs) > 1 and len(set(rungs)) < len(rungs):
+        return {"error": f"a model appears twice on the ladder: {rungs}"}, EXIT_ERROR
 
     t0 = deps.clock()
     try:
         from pca.agent.env import suite_args
         suite = None if a.no_suite_check else suite_args(repo)
         from pca.agent.features import enabled
-        if enabled("multi-node"):
+        from pca.plan.loopstep import FALLBACK_NODES, PLAN_NODES
+        if len(rungs) > 1:
+            # PLAN 5.3: --model first, then each --ladder model in turn, only while a rung spends every
+            # attempt. Each rung is the default procedure, in RUN/rung-<n>-<model>.
+            if a.plan_nodes == 0 or enabled("multi-node"):
+                return {"error": "--ladder runs the default procedure on every rung: drop --plan-nodes 0 "
+                                 "and --feature multi-node"}, EXIT_ERROR
+            from pca.plan.ladder import fix_on_ladder
+
+            def make_propose(m: str):
+                if m not in clients:
+                    clients[m] = deps.make_client(m, a.url)
+                return model_propose(clients[m], a.answer_tokens, tokens)
+
+            lr = fix_on_ladder(repo, a.selector, rungs, make_propose, verifier, run_dir,
+                               max_attempts=a.max_attempts, budget=budget, suite=suite,
+                               max_nodes=FALLBACK_NODES if a.plan_nodes is None else a.plan_nodes,
+                               resume=bool(a.resume), log=log)
+            r = lr.result
+            ladder = {"rungs": rungs, "tried": lr.tried, "fixed_by": lr.fixed_by}
+        elif a.plan_nodes == 0:
+            # The plain loop alone: the baseline every change to the default is measured against. First,
+            # so that 0 means no plan whatever else is asked for (a 0-node plan would be no plan at all).
+            r = fix(repo, a.selector, propose, verifier, run_dir, max_attempts=a.max_attempts,
+                    budget=budget, suite=suite, resume=bool(a.resume), log=log)
+        elif enabled("multi-node"):
             # PLAN 4.6: one node per likely edit site, each through a short focused loop, then a check.
             # Writes the same final.diff/final.json/state.json, so `pca promote` works unchanged; a second
             # call with --resume replays the plan journal instead of starting over.
             from pca.plan.loopstep import fix_with_plan
             r = fix_with_plan(repo, a.selector, propose, verifier, run_dir, budget=budget, suite=suite, log=log,
-                              max_nodes=a.plan_nodes)
-        elif enabled("multi-node-fallback"):
-            # The loop, and the plan only where the loop is exhausted, in RUN/plan (results/15). --resume continues
-            # whichever of the two was interrupted.
+                              max_nodes=PLAN_NODES if a.plan_nodes is None else a.plan_nodes)
+        else:
+            # The default (results/16): the loop, and a plan only where the loop is exhausted, in RUN/plan.
+            # --resume continues whichever of the two was interrupted.
             from pca.plan.loopstep import fix_then_plan
             r = fix_then_plan(repo, a.selector, propose, verifier, run_dir, max_attempts=a.max_attempts,
-                              budget=budget, suite=suite, resume=bool(a.resume), max_nodes=a.plan_nodes, log=log)
-        else:
-            r = fix(repo, a.selector, propose, verifier, run_dir, max_attempts=a.max_attempts,
-                    budget=budget, suite=suite, resume=bool(a.resume), log=log)
+                              budget=budget, suite=suite, resume=bool(a.resume),
+                              max_nodes=FALLBACK_NODES if a.plan_nodes is None else a.plan_nodes, log=log)
     except (VerifierUnavailable, ModelError) as e:
         # The run folder holds every completed step; `--resume RUN` continues from it.
         return {"error": f"{type(e).__name__}: {e}", "run_dir": run_dir,
@@ -207,7 +242,8 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     # fixed it. That folder is the one to promote; `run_dir` stays the run's own (the one --resume takes).
     final = _load(Path(r.run_dir, "final.json")) or {}
     from pca.gateway import Gateway
-    sent = 0 if Gateway(client).local else tokens["prompt"] + tokens["completion"]
+    local = all(Gateway(c).local for c in clients.values())
+    sent = 0 if local else tokens["prompt"] + tokens["completion"]
     out = {
         "status": r.status, "ok": r.ok, "detail": r.detail,
         "repo": repo, "selector": a.selector, "model": a.model, "run_dir": run_dir,
@@ -223,6 +259,8 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     }
     if r.fallback:
         out["fallback"] = r.fallback
+    if ladder:
+        out["ladder"] = ladder
     if r.ok:
         out["final_diff"] = str(Path(r.run_dir, "final.diff"))
         out["next"] = f"pca promote {r.run_dir}"
@@ -420,8 +458,12 @@ def parser() -> argparse.ArgumentParser:
     # humanize #354 1,016 of 1,024 were used and the file's imports were dropped (results/10).
     # 2,048 estimated tokens is ~1,450 real ones, well inside the client's 8,192-token window.
     f.add_argument("--budget", type=int, default=2048, help="context budget in tokens (clamped to the model's window)")
-    f.add_argument("--plan-nodes", type=int, default=6,
-                   help="with --feature multi-node or multi-node-fallback: the most edit nodes a plan holds")
+    f.add_argument("--plan-nodes", type=int, default=None,
+                   help="the most edit nodes a plan holds: 3 for the plan after an exhausted loop (the default), "
+                        "6 with --feature multi-node; 0 runs the plain loop alone")
+    f.add_argument("--ladder", default=None, metavar="MODELS",
+                   help="after --model spends every attempt, try these models in turn, comma-separated "
+                        "(PLAN 5.3); each rung runs in RUN/rung-<n>-<model>")
     # A span rewrite costs output tokens in proportion to the span: humanize's intcomma, with its
     # docstring, is ~650 tokens. 2048 + a ~1.3k prompt fits the client's 4096-token window.
     f.add_argument("--answer-tokens", type=int, default=2048, help="output limit per model answer")

@@ -210,15 +210,22 @@ search with the requirement's words find that code?), `pca eval runner` (tasks p
 lost after real kills), `pca eval fim` (blanked `return` expressions: exact, wrong or quiet),
 `pca eval selection` (would running only the tests covering a patch's lines have missed a broken
 test?), `pca eval intent` (does the requirement text resolve to the code the fix changed?) and
-`pca eval pure` (do pure-code renames leave the project's real suite unchanged?).
+`pca eval pure` (do pure-code renames leave the project's real suite unchanged?). Phase 5 adds
+`pca eval aider-map` (Aider's repo map against PCA's context at the same budget, no model) and
+`pca eval leaderboard` (writes `results/leaderboard.md` from the board's runs), and
+`pca eval rivals` (PCA, goose, OpenCode and Cline on the same items and the same local model; each
+rival in a container whose only way out is a logging proxy to the model, every patch scored by the
+same check, and refused on battery power).
 
-New behaviour arrives as an opt-in feature, measured against the default before it becomes one
-(`--feature NAME`, recorded with every result): `multi-node` runs the fix as a plan, one likely edit
-site at a time; `multi-node-fallback` runs the plain loop first and that plan only when the loop is
-exhausted, in `RUN/plan` (the folder to promote when the plan fixed it); `static-check` refuses a
-patch that cannot run before the container is paid for; `zoom-signatures` lists the helpers the
-context had no room for; `advertise-create` tells the model it may create a file. results/13-15
-have each one's numbers.
+`pca fix` runs the loop and, only when the loop is exhausted, a 3-node plan in `RUN/plan` (the
+folder to promote when the plan fixed it); `--plan-nodes 0` runs the plain loop alone;
+`--ladder <bigger>,<biggest>` tries bigger models in turn, only after `--model` spent every attempt
+(each rung in `RUN/rung-<n>-<model>`). New behaviour
+arrives as an opt-in feature, measured against the default before it becomes one (`--feature NAME`,
+recorded with every result): `multi-node` runs the fix as a 6-node plan alone; `static-check`
+refuses a patch that cannot run before the container is paid for; `zoom-signatures` lists the
+helpers the context had no room for; `advertise-create` tells the model it may create a file.
+results/13-16 have each one's numbers.
 
 The engine, one command per layer, each `--json`, none writing to your repository:
 

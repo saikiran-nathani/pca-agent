@@ -215,7 +215,7 @@ def test_eval_run_scores_a_model_on_the_labelled_set_and_records_it(item_and_che
     rec = [r for r in S.load() if r["kind"] == "model"]
     assert len(rec) == 1 and rec[0]["model"] == "fake:1" and rec[0]["status"] == "fixed"
     # Model rows carry the code that produced them, so a later run never hides an earlier one.
-    assert f"| `fake:1 @{rec[0]['code'][:6]}` | 1 | **1** |" in S.render(S.load())
+    assert f"| `fake:1 [{rec[0]['procedure']}] @{rec[0]['code'][:6]}` | 1 | **1** |" in S.render(S.load())
 
 
 def test_eval_run_with_the_fallback_records_the_loop_and_the_plan(item_and_checkout, tmp_path, monkeypatch):
@@ -230,7 +230,7 @@ def test_eval_run_with_the_fallback_records_the_loop_and_the_plan(item_and_check
     monkeypatch.setattr(S, "STORE", tmp_path / "store.jsonl")
     monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
     monkeypatch.setenv("PCA_LABELLED_ROOT", str(root.parent))
-    monkeypatch.setenv("PCA_FEATURES", "multi-node-fallback")
+    monkeypatch.delenv("PCA_FEATURES", raising=False)  # the fallback is the default (results/16)
     L.save(item)
 
     class Model:  # no usable answer in the plain loop; the oracle's once a plan node focuses it
@@ -241,7 +241,7 @@ def test_eval_run_with_the_fallback_records_the_loop_and_the_plan(item_and_check
 
     failures = [Failure(**f) for f in item.baseline_failures]
     a = argparse.Namespace(model="fake:1", split="dev", attempts=2, budget=2048, answer_tokens=2048, items="",
-                           plan_nodes=6)
+                           plan_nodes=None)
     d, code = commands.cmd_run(a, lambda m: None, make_client=lambda m: Model(), make_verifier=lambda c: Verify(failures))
     row = d["rows"][0]
     assert code == 0 and d["fixed"] == 1 and row["status"] == "fixed"
@@ -250,7 +250,45 @@ def test_eval_run_with_the_fallback_records_the_loop_and_the_plan(item_and_check
     assert row["scores"][:2] == ["refused:0/0", "refused:0/0"]  # the loop's two attempts come first
     assert row["tokens"]["calls"] == f["loop_calls"] + f["plan_calls"]
     rec = [r for r in S.load() if r["kind"] == "model"]
-    assert len(rec) == 1 and rec[0]["features"] == ["multi-node-fallback"] and rec[0]["fallback"] == f
+    assert len(rec) == 1 and rec[0]["features"] == [] and rec[0]["fallback"] == f
+
+
+def test_eval_run_on_a_ladder_records_each_rung_and_the_model_that_fixed_it(item_and_checkout, tmp_path,
+                                                                            monkeypatch):
+    """PLAN 5.3: a small model that never answers, then the oracle as the bigger one."""
+    import argparse
+
+    from pca import cli
+    from pca.eval import commands
+    from pca.model.client import Completion
+    from pca.sandbox.verify import Failure
+    item, root = item_and_checkout
+    monkeypatch.setattr(L, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(S, "STORE", tmp_path / "store.jsonl")
+    monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setenv("PCA_LABELLED_ROOT", str(root.parent))
+    monkeypatch.delenv("PCA_FEATURES", raising=False)
+    L.save(item)
+
+    class Small:
+        def chat(self, messages, **kw):
+            return Completion(text="no idea", stop="stop", prompt_tokens=10, completion_tokens=5)
+
+    class Big:
+        def chat(self, messages, **kw):
+            return Completion(text=Oracle(item, root)(messages[0]["content"], 1), stop="stop",
+                              prompt_tokens=10, completion_tokens=5)
+
+    failures = [Failure(**f) for f in item.baseline_failures]
+    a = argparse.Namespace(model="fake:small", ladder="fake:big", split="dev", attempts=2, budget=2048,
+                           answer_tokens=2048, items="", plan_nodes=None)
+    d, code = commands.cmd_run(a, lambda m: None, make_client=lambda m: Small() if m == "fake:small" else Big(),
+                               make_verifier=lambda c: Verify(failures))
+    row = d["rows"][0]
+    assert code == 0 and row["status"] == "fixed" and row["ladder"]["fixed_by"] == "fake:big"
+    assert [t["model"] for t in row["ladder"]["tried"]] == ["fake:small", "fake:big"]
+    rec = [r for r in S.load() if r["kind"] == "model"]
+    assert rec[0]["procedure"] == "ladder[fake:big] loop+plan-3" and rec[0]["ladder"] == row["ladder"]
 
 
 def test_the_oracle_never_applies_a_docstring_change_it_was_shown_folded(item_and_checkout):
@@ -316,3 +354,54 @@ def test_the_code_fingerprint_is_taken_once_per_process(tmp_path, monkeypatch):
     monkeypatch.setattr(S, "_hash_run_files", lambda: "edited-on-disk")
     assert S.record("recall", "x", {}, tmp_path / "s.jsonl")["code"] == first
     assert S.code_hash(fresh=True) == "edited-on-disk"
+
+
+def test_the_held_out_run_is_once_but_resumable(item_and_checkout, tmp_path, monkeypatch):
+    """PLAN 5.4 and the 2026-12-01 review: an interruption must not strand the rest of the one run."""
+    import argparse
+    import shutil
+    from dataclasses import replace
+
+    from pca import cli
+    from pca.eval import commands
+    from pca.model.client import Completion, ModelUnavailable
+    from pca.sandbox.verify import Failure
+    item, root = item_and_checkout
+    second = replace(item, id="pkg-def5678", split="held-out")
+    first = replace(item, split="held-out")
+    shutil.copytree(root, root.parent / second.id)
+    monkeypatch.setattr(L, "DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(S, "STORE", tmp_path / "store" / "records.jsonl")
+    monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
+    monkeypatch.setenv("PCA_LABELLED_ROOT", str(root.parent))
+    monkeypatch.delenv("PCA_FEATURES", raising=False)
+    L.save(first)
+    L.save(second)
+    down = {"on": True}
+
+    class Model:
+        def chat(self, messages, **kw):
+            if (down["on"] and "pkg-def5678" in str(kw) + str(messages)) or (down["on"] and Model.calls > 0):
+                raise ModelUnavailable("server gone")
+            Model.calls += 1
+            return Completion(text=Oracle(item, root)(messages[0]["content"], 1), stop="stop")
+    Model.calls = 0
+    failures = [Failure(**f) for f in item.baseline_failures]
+
+    def run(**kw):
+        a = argparse.Namespace(model="fake:1", split="held-out", attempts=2, budget=2048, answer_tokens=2048,
+                               items="", plan_nodes=None, held_out_once=True, **kw)
+        return commands.cmd_run(a, lambda m: None, make_client=lambda m: Model(),
+                                make_verifier=lambda c: Verify(failures))
+
+    d, code = run()  # the first item is scored, then the model server goes away
+    assert code != 0 and "model unavailable" in d["error"]
+    recs = [r for r in S.load() if r["kind"] == "model"]
+    assert len(recs) == 1 and recs[0]["held_out_run"]
+    down["on"] = False
+    d, code = run()  # resumed: only the item not yet scored, under the same run id
+    assert code == 0 and [r["item"] for r in d["rows"]] == ["pkg-def5678"]
+    recs = [r for r in S.load() if r["kind"] == "model"]
+    assert len({r["held_out_run"] for r in recs}) == 1 and len(recs) == 2
+    d, code = run()  # complete: never again
+    assert code != 0 and "scored already" in d["error"]

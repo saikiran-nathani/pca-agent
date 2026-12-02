@@ -454,6 +454,10 @@ def verify(
                 f"the selector matched no tests: {selector or '(whole suite)'}. "
                 "This is not a pass."
             )
+        elif countable == 0:
+            # Every selected test was skipped: nothing was checked, so this is not a pass either.
+            report.status = "no_tests"
+            report.detail = f"all {report.total} selected test(s) were skipped. This is not a pass."
         elif report.errored:
             report.status = "error"
             report.detail = f"{report.errored} test(s) errored before running"

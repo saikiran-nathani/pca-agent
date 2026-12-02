@@ -21,7 +21,11 @@
     "tests/test_schema.py",
     "tests/test_serialization.py"
   ],
-  "selector": [],
+  "selector": [
+    "tests/test_deserialization.py",
+    "tests/test_schema.py",
+    "tests/test_serialization.py"
+  ],
   "fail_to_pass": [
     "tests.test_deserialization",
     "tests.test_schema",

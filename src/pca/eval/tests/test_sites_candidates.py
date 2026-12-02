@@ -77,6 +77,53 @@ def test_a_change_outside_every_span_is_a_missed_site_not_a_dropped_one(tmp_path
     assert C.site_keys(item, tmp_path) == set()  # no span, so no candidate can ever hit it
 
 
+def test_runs_of_different_procedures_are_kept_apart_and_labelled(tmp_path, monkeypatch):
+    """Review finding 7: the default and the --plan-nodes 0 baseline on the same code hid each other."""
+    import argparse
+
+    from pca.eval import commands
+    monkeypatch.setenv("PCA_FEATURES", "")
+    ns = argparse.Namespace
+    assert commands.procedure_of(ns(plan_nodes=None)) == "loop+plan-3"
+    assert commands.procedure_of(ns(plan_nodes=0)) == "loop"
+    assert commands.procedure_of(ns(plan_nodes=5)) == "loop+plan-5"
+    assert commands.procedure_of(ns(plan_nodes=None, ladder="b, c")) == "ladder[b,c] loop+plan-3"
+    monkeypatch.setenv("PCA_FEATURES", "multi-node")
+    assert commands.procedure_of(ns(plan_nodes=None)) == "plan-6"
+    monkeypatch.setenv("PCA_FEATURES", "")
+    store = tmp_path / "s.jsonl"
+    for proc, status in (("loop", "exhausted"), ("loop+plan-3", "fixed")):
+        S.record("model", "x", {"model": "m", "procedure": proc, "status": status, "attempts": 4,
+                                "seconds": 9.0}, store)
+    text = S.render(S.load(store))
+    assert "`m [loop]" in text and "`m [loop+plan-3]" in text
+
+
+def test_missing_token_counts_are_summed_over_a_cells_items(tmp_path):
+    """Review finding 8: the report kept the last item's count instead of the cell's sum."""
+    store = tmp_path / "s.jsonl"
+    for item in ("a", "b", "c"):
+        S.record("rival", item, {"agent": "cline", "model": "m", "fixed": False, "seconds": 1.0,
+                                 "proxy": {"prompt_tokens": 1, "completion_tokens": 1, "model_calls": 3,
+                                           "temperatures": [0.0], "tokens_missing": 2}}, store)
+    assert "cline on `m` 6." in S.render(S.load(store))
+
+
+def test_the_report_keeps_each_board_agent_and_shows_the_aider_comparison(tmp_path):
+    store = tmp_path / "s.jsonl"
+    proxy = {"prompt_tokens": 90, "completion_tokens": 10, "model_calls": 2, "temperatures": [0.0]}
+    for agent, fixed in (("goose", True), ("cline", False)):  # the same item and model: both must stay
+        S.record("rival", "x", {"agent": agent, "model": "m", "fixed": fixed, "seconds": 30.0,
+                                "timed_out": not fixed, "proxy": proxy}, store)
+    S.record("aider-map", "x", {"budget": 512, "hunks": 2, "defs": 2, "files": 1,
+                                "pca": {"line": 2, "def": 2, "file": 1, "tokens": 500},
+                                "aider": {"line": 0, "def": 1, "file": 1, "tokens": 480}}, store)
+    text = S.render(S.load(store))
+    assert "| `m` | goose | 1 | **1** | 30 | 100 | 2.0 | 0 | 0.0 |" in text
+    assert "| `m` | cline | 1 | **0** | 30 | 100 | 2.0 | 1 | 0.0 |" in text
+    assert "| 512 | 1 | 2/2 | 0/2 | 2/2 | 1/2 | 1/1 | 1/1 | 500 | 480 |" in text
+
+
 def test_the_report_keeps_every_cap_and_query_and_both_code_versions_of_a_model_run(tmp_path, monkeypatch):
     store = tmp_path / "s.jsonl"
     for cap, matched in ((3, 1), (6, 2)):

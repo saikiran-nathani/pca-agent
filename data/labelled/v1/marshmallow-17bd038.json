@@ -19,7 +19,9 @@
     "tests/test_schema.py",
     "tests/test_serialization.py"
   ],
-  "selector": [],
+  "selector": [
+    "tests/test_context.py"
+  ],
   "fail_to_pass": [
     "tests.test_context"
   ],

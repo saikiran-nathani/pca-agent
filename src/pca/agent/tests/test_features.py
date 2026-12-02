@@ -35,7 +35,7 @@ def test_unknown_features_are_errors_not_silence(monkeypatch):
 
 @pytest.mark.parametrize("name", sorted(features.PROMOTED))
 def test_asking_for_a_promoted_feature_says_it_is_the_default(name):
-    with pytest.raises(ValueError, match=f"'{name}' is the default since 2026-11-29"):
+    with pytest.raises(ValueError, match=f"'{name}' is the default since 2026-11-"):
         features.turn_on([name])
 
 
@@ -148,12 +148,24 @@ def test_the_prompt_puts_what_changes_last():
     assert p2[:shared] == p1[:shared] and shared > len(p1) // 2
 
 
-def test_the_plan_alone_and_the_fallback_are_exclusive(monkeypatch):
-    # Both replace the same step: with both on, one of them would measure nothing.
-    monkeypatch.setenv("PCA_FEATURES", "multi-node,multi-node-fallback")
-    with pytest.raises(ValueError, match="multi-node and multi-node-fallback cannot both be on"):
+def test_the_fallback_is_the_default_and_asking_for_it_says_so(monkeypatch):
+    monkeypatch.setenv("PCA_FEATURES", "multi-node-fallback")
+    with pytest.raises(ValueError, match="'multi-node-fallback' is the default since 2026-11-30"):
         features.active()
     monkeypatch.setenv("PCA_FEATURES", "multi-node")
-    with pytest.raises(ValueError, match="cannot both be on"):
+    with pytest.raises(ValueError, match="is the default since"):
         features.turn_on(["multi-node-fallback"])
     assert features.active() == ["multi-node"]  # a refused request changes nothing
+
+
+def test_switches_that_replace_the_same_step_are_still_refused_together(monkeypatch):
+    # Both would replace the same step: with both on, one of them would measure nothing.
+    monkeypatch.setattr(features, "KNOWN", {**features.KNOWN, "x-one": "", "x-two": ""})
+    monkeypatch.setattr(features, "EXCLUSIVE", [("x-one", "x-two")])
+    monkeypatch.setenv("PCA_FEATURES", "x-one,x-two")
+    with pytest.raises(ValueError, match="x-one and x-two cannot both be on"):
+        features.active()
+    monkeypatch.setenv("PCA_FEATURES", "x-one")
+    with pytest.raises(ValueError, match="cannot both be on"):
+        features.turn_on(["x-two"])
+    assert features.active() == ["x-one"]  # a refused request changes nothing

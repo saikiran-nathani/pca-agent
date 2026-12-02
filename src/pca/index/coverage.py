@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -16,6 +18,13 @@ from pca.sandbox import verify
 from pca.sandbox.coverage_cli import MARKER
 
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "run-in-container.sh"
+
+# The one coverage.py SK approved (2026-11-30), pinned by content: a project whose own test dependencies
+# lack coverage.py gets it from this file, installed offline in a layer used only to build the map.
+COVERAGE_WHEEL = ("coverage-7.18.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64."
+                  "manylinux_2_28_aarch64.whl",
+                  "9a63d93b51d8c9b39c202a6a6efe783cbc44264191471e02a50f1a978fbe9cc4")
+WHEELS_DIR = Path(os.environ.get("PCA_WHEELS_DIR", str(Path.home() / ".cache" / "pca" / "wheels")))
 
 
 @dataclass
@@ -128,10 +137,45 @@ def _content_hash(repo: str) -> str:
     return h.hexdigest()[:16]
 
 
-def cached(repo: str, *, build_fn=None, cache_dir: Path | None = None, image: str | None = None) -> CoverageMap:
+def coverage_image(image: str, *, run=subprocess.run) -> tuple[str | None, str]:
+    """(an image whose Python imports coverage.py, or None; why). The project's own image when it already
+    has coverage.py. Otherwise a layer on top of it holding the pinned wheel, installed with no network and
+    no index. The sandbox image `verify()` runs in never gets it: that stays pytest-only."""
+    probe = run(["docker", "run", "--rm", "--network", "none", "--entrypoint", "python", image, "-c",
+                 "import coverage"], capture_output=True, text=True)
+    if probe.returncode == 0:
+        return image, "the project's image has coverage.py"
+    name, sha = COVERAGE_WHEEL
+    wheel = WHEELS_DIR / name
+    if not wheel.is_file():
+        return None, f"coverage.py is not in {image}, and its pinned wheel is not at {wheel}"
+    if hashlib.sha256(wheel.read_bytes()).hexdigest() != sha:
+        return None, f"{wheel} does not match its pinned sha256: not installed"
+    image_id = run(["docker", "image", "inspect", "--format", "{{.Id}}", image], capture_output=True,
+                   text=True).stdout.strip()
+    tag = f"pca-cov:{_sha16((image_id + sha).encode())}"
+    if run(["docker", "image", "inspect", tag], capture_output=True, text=True).returncode == 0:
+        return tag, f"{tag}, built before"
+    with tempfile.TemporaryDirectory(prefix="pca-cov-") as ctx:
+        shutil.copy(wheel, Path(ctx) / name)
+        (Path(ctx) / "Dockerfile").write_text(
+            f"FROM {image}\nUSER root\nCOPY {name} /tmp/{name}\n"
+            f"RUN pip install --no-index --no-deps --no-cache-dir --root-user-action=ignore /tmp/{name}"
+            f" && rm /tmp/{name}\nUSER runner\n")
+        built = run(["docker", "build", "--network", "none", "-q", "-t", tag, ctx], capture_output=True,
+                    text=True)
+    if built.returncode != 0:
+        return None, f"building {tag} failed: {(built.stderr or built.stdout)[-300:]}"
+    return tag, f"{tag}, built from {image} with {name}"
+
+
+def cached(repo: str, *, build_fn=None, cache_dir: Path | None = None, image: str | None = None,
+           layer=coverage_image) -> CoverageMap:
     base = cache_dir or Path.home() / ".cache" / "pca" / "coverage"
     if image is None:
         image = image_for(repo)[1]
+    # Keyed by the project's own image: whether a coverage layer goes on top follows from it, so a map
+    # cached before can be read without asking Docker anything (it may not be running).
     key = f"{_sha16(os.path.abspath(repo).encode())}-{_content_hash(repo)}-{_sha16((image or '').encode())}.json"
     path = base / key
     if path.exists():
@@ -139,7 +183,14 @@ def cached(repo: str, *, build_fn=None, cache_dir: Path | None = None, image: st
             return CoverageMap.from_json(path.read_text())
         except (ValueError, KeyError):
             pass
-    cov = (build_fn or build)(repo)
+    if build_fn is None and image is not None:  # a real build: make sure its image has coverage.py
+        try:
+            image, detail = layer(image)
+        except OSError as e:  # docker missing from PATH, or its socket gone
+            return CoverageMap("unavailable", f"docker is not available: {e}")
+        if image is None:
+            return CoverageMap("unavailable", detail)
+    cov = build_fn(repo) if build_fn else build(repo, image=image)
     if cov.status == "ok":
         base.mkdir(parents=True, exist_ok=True)
         path.write_text(cov.to_json())

@@ -92,7 +92,7 @@ fi
 # model's patch outside the container, so its tests decline to pretend. Inside
 # Linux all ten must RUN -- a skip in here means a test this container exists to
 # make possible did not happen.
-EXPECTED_RAN=50
+EXPECTED_RAN=51
 
 # Do NOT let a non-zero exit short-circuit the parse. pytest exits 1 on a test
 # failure, and the old `|| { echo; exit 1; }` threw away every count before

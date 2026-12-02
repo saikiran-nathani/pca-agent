@@ -62,7 +62,7 @@ ROOT = Path(__file__).resolve().parent.parent
 # gate's EXPECTED_RAN. This one catches a suite that shrank. That one catches a
 # suite that shrank, went red, or skipped -- it can be exact because it runs one
 # known platform, where this script also runs on a Mac whose collection differs.
-MIN_COLLECTED_TESTS = 516
+MIN_COLLECTED_TESTS = 679
 
 # How many checks each machine must actually run. Raise these when you add one.
 DECLARED_CHECKS = {"Darwin": 7, "Linux": 10}
@@ -211,29 +211,39 @@ def check_sandbox_invariants_are_present() -> Result:
 # TUF only
 # --------------------------------------------------------------------------
 
-def check_held_out_never_scored() -> Result:
-    """PLAN 3.3: the held-out half is scored exactly once, in phase 5 (5.4). Until then the store must
-    hold no record on a held-out item -- and there must BE held-out items, or this protects nothing."""
+def check_held_out_scored_at_most_once(root: Path = ROOT) -> Result:
+    """PLAN 5.4: the held-out half is scored exactly once, by PCA, in one marked run (kind "model",
+    shared `held_out_run`). Any other record on a held-out item fails -- and there must BE held-out
+    items, or this protects nothing."""
     import json
 
+    name = "held-out half scored at most once"
     held = set()
-    for f in sorted((ROOT / "data" / "labelled").glob("v*/*.json")):
+    for f in sorted((root / "data" / "labelled").glob("v*/*.json")):
         try:
             item = json.loads(f.read_text())
         except ValueError as exc:
-            return Result("held-out half never scored", False, f"{f.name}: unreadable ({exc})")
+            return Result(name, False, f"{f.name}: unreadable ({exc})")
         if item.get("split") == "held-out":
             held.add(item["id"])
     if not held:
-        return Result("held-out half never scored", False, "no held-out items found: nothing to protect")
-    store = ROOT / "results" / "store" / "records.jsonl"
+        return Result(name, False, "no held-out items found: nothing to protect")
+    store = root / "results" / "store" / "records.jsonl"
     lines = store.read_text().splitlines() if store.exists() else []
-    touched = sorted({r["item"] for r in map(json.loads, filter(str.strip, lines)) if r.get("item") in held})
+    recs = [r for r in map(json.loads, filter(str.strip, lines)) if r.get("item") in held]
+    if not recs:
+        return Result(name, True, f"{len(held)} held-out items, {len(lines)} store records, none scored yet")
+    kinds = sorted({str(r.get("kind")) for r in recs if r.get("kind") != "model"})
+    if kinds:
+        return Result(name, False, f"held-out items touched by {', '.join(kinds)}")
+    if any(not r.get("held_out_run") for r in recs):
+        return Result(name, False, "held-out records with no held_out_run marker")
+    runs = sorted({str(r["held_out_run"]) for r in recs})
+    if len(runs) > 1:
+        return Result(name, False, f"scored {len(runs)} times: {', '.join(runs[:3])}")
     return Result(
-        "held-out half never scored",
-        not touched,
-        f"{len(held)} held-out items, {len(lines)} store records, none on a held-out item"
-        if not touched else f"scored before phase 5: {', '.join(touched[:5])}",
+        name, True,
+        f"scored once, in run {runs[0]}: {len(recs)} records on {len({r['item'] for r in recs})} items",
     )
 
 
@@ -296,7 +306,7 @@ COMMON = [
     check_pytest_timeout_is_active,
     check_collected_test_count,
     check_sandbox_invariants_are_present,
-    check_held_out_never_scored,
+    check_held_out_scored_at_most_once,
 ]
 LINUX_ONLY = [check_cuda_allocates, check_torchvision_matches_torch, check_bf16_supported]
 

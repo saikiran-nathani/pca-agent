@@ -16,21 +16,28 @@ MARKER = "PCA-COVERAGE-JSON "
 
 
 def collect(tree: str, selector: list[str], *, timeout_s: int = 900) -> dict:
-    if importlib.util.find_spec("coverage") is None or importlib.util.find_spec("pytest_cov") is None:
+    if importlib.util.find_spec("coverage") is None:
         return {
             "status": "unavailable",
-            "detail": "coverage/pytest-cov is not installed in this project's environment image",
+            "detail": "coverage.py is not installed in this project's environment image",
         }
     home = tempfile.mkdtemp()
+    env = verify._env(home, tree)
+    if importlib.util.find_spec("pytest_cov") is not None:
+        how = ["--cov=.", "--cov-context=test", "--cov-report="]
+    else:  # coverage.py alone (PCA's coverage layer): PCA's own per-test contexts, in the same form
+        shutil.copy(os.path.join(os.path.dirname(__file__), "cov_plugin.py"), os.path.join(home, "pca_cov_plugin.py"))
+        env["PYTHONPATH"] = os.pathsep.join([home, env["PYTHONPATH"]])
+        how = ["-p", "pca_cov_plugin"]
     argv = [
         sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-o", "addopts=", "-q", "--tb=no",
-        "--cov=.", "--cov-context=test", "--cov-report=", *selector,
+        *how, *selector,
     ]  # fmt: skip
     try:
         proc = subprocess.run(
             argv,
             cwd=tree,
-            env=verify._env(home, tree),
+            env=env,
             preexec_fn=verify._limits(2048, timeout_s, verify.default_nproc(), 512),
             timeout=timeout_s,
             capture_output=True,

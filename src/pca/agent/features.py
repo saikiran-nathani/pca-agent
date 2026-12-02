@@ -21,15 +21,13 @@ KNOWN = {
                     "container: a patch with an undefined name is refused in milliseconds (PLAN 4.3)",
     "multi-node": "`pca fix` plans the fix as nodes (one per likely edit site) and runs them one at a time "
                   "through a short focused loop, then a final check (PLAN 4.6)",
-    "multi-node-fallback": "the plain loop first; only when it ends exhausted, a multi-node plan on the same "
-                           "repository in RUN/plan, with the rest of the run's attempt budget. On dev the loop "
-                           "fixes 8/22 and the plan 9/22, but different items: together 10 (results/14, PLAN 4.6)",
     "zoom-signatures": "spans dropped for budget still appear, as read-only signature lines, so the model "
                        "knows the helpers it cannot see in full (PLAN 4.2)",
 }
 
 # Switches that replace the same step: with both on, one of them would silently measure nothing.
-EXCLUSIVE = [("multi-node", "multi-node-fallback")]
+# None at present: multi-node-fallback, the one that clashed with multi-node, is the default now.
+EXCLUSIVE: list[tuple[str, str]] = []
 
 # Measured on the development set and made the default (results/13, 2026-11-29). Asking for one is an
 # error that says so: it is always on now, and "turning it on" would measure nothing.
@@ -38,6 +36,9 @@ PROMOTED = {
     "widen-retry": "2026-11-29: oracle 21 -> 22 of 22 (the retry sees 4,096 tokens)",
     "lenient-docstring": "2026-11-29: refusals for a dropped docstring marker 7 -> 0 per 22-item run",
     "stable-prefix": "2026-11-29: prompt processing 201 -> 109 s per 22-item run, wall 17.5 -> 13.8 min",
+    "multi-node-fallback": "2026-11-30: 8 -> 10 of 22 fixed on dev, none lost, with a 3-node plan after "
+                           "an exhausted loop (22.5 min against the loop's 14.3; results/16). "
+                           "--plan-nodes 0 runs the plain loop alone",
 }
 
 

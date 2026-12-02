@@ -414,8 +414,8 @@ Every gate from here on is "the number goes up", which makes the set a **develop
 repository, not by PR, so a repository's style cannot leak across it.
 
 > ✅ **Split by repository, 2026-11-29** (results/13). dev: humanize (22, tuned against). held-out:
-> cachetools, python-slugify, marshmallow (92). `scripts/check_env.py` fails if the store holds any record
-> on a held-out item — 0 today.
+> cachetools, python-slugify, marshmallow (92). `scripts/check_env.py` fails on any record on a
+> held-out item outside the one marked run of 5.4, scored 2026-12-01 (17/92, results/17 §4).
 
 #### 3.4 · The scorers — 8–10 h
 - **Context recall at budget:** the share of items where every line the real fix changed is inside
@@ -430,7 +430,8 @@ repository, not by PR, so a repository's style cannot leak across it.
 > ✅ **Built 2026-11-29** (`pca eval recall`, `pca eval sites`): context recall **21 of 22 at 2,048, 22 at
 > 4,096** under the promoted defaults (20 and 21 before); byte-identical across runs; tokens and wall
 > clock per call in the store. Site recall from phase 4.6's planner: **36 of 38 sites at a 6-node cap**.
-> **Open:** Aider's repo map (needs installing Aider: SK's call); CPU time is not recorded.
+> Aider's repo map scored 2026-11-30 (results/16 §2): at 2,048 tokens PCA's context holds every changed
+> line for 21/22 items, Aider's map for 0/22. **Open:** CPU time is not recorded (phase 5's gate, too).
 
 #### 3.5 · The store, and back it up — 4 h · before 3.4 records its first number
 Results written to one store, keyed by commit and dataset version; the report regenerates from it.
@@ -450,7 +451,8 @@ report from the restored copy.** A backup never restored is a file, not a backup
 > is lost to context, format, patching or verification. Real models: `qwen3-coder:30b` 8/22 (twice, the
 > same items) → 10/22 with the features later promoted; `qwen2.5-coder:32b` 3/22 at five times the time.
 > **Ranked losses, all at the model:** wrong patch (25–36 attempts per run) > no change (8–17) > format
-> (2–4). The held-out half has never been scored (asserted). Open: Aider's repo map.
+> (2–4). The held-out half had never been scored (asserted) until 5.4 scored it once. Aider's repo map:
+> scored in phase 5 (results/16 §2).
 
 ---
 
@@ -595,28 +597,56 @@ the gateway, quiet when unsure.
 Sits between a rival and the same real model; records tokens per call, how much of each prompt
 repeats, and how many answers fail the format. It measures the rivals without modifying them.
 
+> ✅ **Built 2026-11-30** (`pca.board.proxy`, results/16-17): every call's tokens, repeated prefix,
+> malformed tool calls, text answers where a tool call was expected, and temperature. Two changes on
+> the wire, both recorded: Cline's temperature pinned to 0 (B2), and anything but model calls and
+> read-only queries refused (the review's security finding 3).
+
 #### 5.2 · The board — 16–20 h · shape frozen first (B2)
 PCA against **Cline**, **goose** and **OpenCode**, every one configured to the same endpoint, at
-**three model sizes**: 1.5B (`qwen2.5-coder:1.5b`), 7–8B, and ~24B (Devstral Small 2 class; fits
-the 48 GB Mac). Then the ceiling row with a frontier model. Per cell: tasks solved · **tokens per
+**three model sizes**: 1.5B (`qwen2.5-coder:1.5b`), 7B (`qwen2.5-coder:7b`) and 30B
+(`qwen3-coder:30b`, a mixture of experts with ~3B active), all Q4_K_M: the lean board, B2 revised
+2026-11-30. Then the ceiling row with a frontier model, through its API. Every rival runs in a Linux
+container whose only way out is the logging proxy (5.1), and each is first calibrated on 3 items, so
+the full board starts from a measured estimate of its time. Per cell: tasks solved · **tokens per
 solved task** · median time to a verified fix · the largest task completed (edit sites) · whether
 it survives a kill · offline. Task set: B1.
+
+> ✅ **Done 2026-12-01** (results/17, `results/leaderboard.md`). 30B: PCA 10/22 at 33k tokens per fix,
+> the rivals 4–6/22 at 731–936k. 7B: PCA 2/22, the rivals 0 (the model writes its tool calls as
+> text). 1.5B: none (Cline's cell left at 2 items). Survives a kill: PCA 1/1, goose 3/3, OpenCode 0/1.
+> Ceiling, PCA on Opus 5.5 through the subscription: 22/22.
 
 #### 5.3 · The model ladder — 6–8 h
 Small model first, escalate to 7–8B or ~24B only when the checks still fail, routed by requirement
 type from the trace — skip the small model for types where it keeps failing. Headline metric:
 median time to a verified fix.
 
+> ✅ **Measured 2026-12-01** (`--ladder`, results/17): 1.5B → 7B → 30B fixes the same 10/22 as 30B
+> alone, at a median 127 s to a fix against 30 s. Not adopted; routing by requirement type not built.
+
 #### 5.4 · Held-out, once — 2 h
-Score the held-out half of the phase 3 set exactly once, here, and report whatever it says.
+Score the held-out half of the phase 3 set exactly once, here, and report whatever it says. For
+PCA only (B2): the rivals never saw the dev items, so their dev scores carry no tuning bias.
+
+> ✅ **Scored once 2026-12-01** (run `2026-12-01T14:09:42`, 30B): **17/92** against dev's 10/22.
 
 #### 5.5 · Publish `results/leaderboard.md` — 6–8 h
 The headline to aim for, stated as a hypothesis until measured: *"PCA's architecture lets a 7B
 model finish what a standard agent loop needs 32B for."*
 
-> **Phase 5 gate.** One command, one number per cell, 3 seeds, ± std · the report regenerates from
-> the store · the format gate fails when a cell is missing · the held-out half scored exactly once ·
+> ✅ **Published 2026-12-01** (`pca eval leaderboard`). The hypothesis is **not supported** at these
+> sizes: PCA at 7B fixes 2/22, the rivals at 30B 4–6/22. At the same model PCA fixes the most, with
+> 22–28 times fewer tokens per fix.
+
+> **Phase 5 gate.** One command, one number per cell, one seed at temperature 0 (3 seeds, ± std, for
+> an agent that cannot be set to 0) · the report regenerates from the store · the format gate fails
+> when a cell is missing · PCA's held-out half scored exactly once ·
 > tokens, wall clock and CPU reported together.
+>
+> **Met 2026-12-01 except CPU time** (results/17 §4): no stored run records it, so the leaderboard's
+> CPU column is blank. One cell is open by SK's choice: Cline at 1.5B stopped at 2 of 22, and the
+> format gate fails on it, as it should.
 
 ---
 

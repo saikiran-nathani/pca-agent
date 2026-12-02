@@ -192,7 +192,7 @@ def test_status_lists_runs_newest_first(repo, baseline, runs_root):
 def test_retries_raise_the_temperature_so_they_diverge(repo, baseline):
     client = FakeClient(["no idea"])
     d = cli.Deps(make_client=lambda m, u: client, make_verifier=lambda r: FakeVerifier(baseline), now=lambda: "t")
-    run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "4", "--json"], d)
+    run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "4", "--plan-nodes", "0", "--json"], d)  # the loop alone
     assert [k["temperature"] for k in client.kwargs] == [0.0, 0.4, 0.7, 0.9]
     assert [k["seed"] for k in client.kwargs] == [1, 2, 3, 4]
 
@@ -228,7 +228,7 @@ def test_the_suite_check_is_on_by_default_and_can_be_turned_off(repo, baseline):
     assert json.loads(out)["suite_check"] is False and all(s == SELECTOR for s in seen)
 
 
-# -- multi-node-fallback (results/15) ----------------------------------------------------------------
+# -- the fallback (results/15), the default since results/16 ----------------------------------------
 
 class FocusClient(FakeClient):
     """Wrong in the plain loop, right once a plan node focuses it: a model only the fallback can use."""
@@ -244,16 +244,16 @@ class FocusClient(FakeClient):
 def test_the_fallback_fixes_what_the_loop_cannot_and_its_plan_folder_promotes(repo, baseline):
     d = cli.Deps(make_client=lambda m, u: FocusClient([]), make_verifier=lambda r: FakeVerifier(baseline),
                  now=lambda: "fb")
-    code, out = run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "2", "--feature", "multi-node-fallback",
-                     "--json"], d)
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "2", "--json"], d)
     res = json.loads(out)
     plan = f"{res['run_dir']}/plan"
-    assert code == 0 and res["status"] == "fixed" and res["features"] == ["multi-node-fallback"]
+    assert code == 0 and res["status"] == "fixed" and res["features"] == []  # no switch: it is the default
     assert res["run_dir"].endswith("calc_repo-fb")  # the run's own folder, the one --resume takes
     assert res["next"] == f"pca promote {plan}" and res["final_diff"] == f"{plan}/final.diff"
     assert res["files"] == ["pkg/calc.py"] and "+" + FIXED_LINE in res["final_patch"]
     f = res["fallback"]
-    assert (f["loop_status"], f["loop_attempts"], f["plan_status"], f["plan_max_calls"]) == ("exhausted", 2, "fixed", 12)
+    # 3 nodes by default: 2 + 3 x 2 = 8 calls for the run, 6 of them left for the plan.
+    assert (f["loop_status"], f["loop_attempts"], f["plan_status"], f["plan_max_calls"]) == ("exhausted", 2, "fixed", 6)
     assert res["tokens"]["calls"] == f["loop_calls"] + f["plan_calls"] == 3
     # The run's folder itself is not promotable -- the loop did not fix it -- and says where to go instead.
     code, out = run(["promote", res["run_dir"], "--no-verify", "--json"], cli.Deps())
@@ -271,26 +271,83 @@ def test_the_fallback_fixes_what_the_loop_cannot_and_its_plan_folder_promotes(re
 def test_the_fallback_is_rendered_for_a_person(repo, baseline):
     d = cli.Deps(make_client=lambda m, u: FocusClient([]), make_verifier=lambda r: FakeVerifier(baseline),
                  now=lambda: "fb")
-    code, out = run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "2", "--feature", "multi-node-fallback"], d)
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "2"], d)
     assert code == 0
     for line in ("fallback  the loop is exhausted after 2 attempt(s)",
-                 "fallback  the loop exhausted after 2 attempt(s) · the plan fixed, 1 of 12 model calls",
+                 "fallback  the loop exhausted after 2 attempt(s) · the plan fixed, 1 of 6 model calls",
                  "review    ", "/plan/final.diff", "apply     pca promote "):
         assert line in out, line
 
 
-def test_with_the_fallback_on_a_loop_that_fixes_it_is_the_plain_loop(repo, baseline):
-    code, out = run(["fix", *SELECTOR, "--repo", repo, "--feature", "multi-node-fallback", "--json"],
-                    deps_for(baseline, [FIX_ANSWER]))
+def test_a_loop_that_fixes_it_never_starts_the_plan(repo, baseline):
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--json"], deps_for(baseline, [FIX_ANSWER]))
     d = json.loads(out)
     assert code == 0 and d["status"] == "fixed" and "fallback" not in d and d["next"] == f"pca promote {d['run_dir']}"
     assert not Path(d["run_dir"], "plan").exists()
 
 
-def test_the_plan_alone_and_the_fallback_cannot_both_be_on(repo, baseline):
-    code, out = run(["fix", *SELECTOR, "--repo", repo, "--feature", "multi-node", "--feature", "multi-node-fallback",
-                     "--json"], deps_for(baseline, [FIX_ANSWER]))
-    assert code == 2 and "cannot both be on" in json.loads(out)["error"]
+def test_plan_nodes_zero_is_the_plain_loop_alone(repo, baseline):
+    # The baseline every change to the default is measured against: no plan after an exhausted loop.
+    d = cli.Deps(make_client=lambda m, u: FocusClient([]), make_verifier=lambda r: FakeVerifier(baseline),
+                 now=lambda: "p0")
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "2", "--plan-nodes", "0", "--json"], d)
+    res = json.loads(out)
+    assert code == 1 and res["status"] == "exhausted" and "fallback" not in res
+    assert not Path(res["run_dir"], "plan").exists()
+    # An interrupted plain-loop run must resume as one: the hint carries --plan-nodes 0.
+    import argparse
+    a = argparse.Namespace(selector=SELECTOR, model="m", url="u", max_attempts=2, budget=2048, answer_tokens=2048,
+                           plan_nodes=0, no_suite_check=False)
+    assert "--plan-nodes 0" in cli.resume_command(a, repo, res["run_dir"])
+
+
+def test_plan_nodes_zero_is_the_plain_loop_even_with_multi_node(repo, baseline):
+    """Review finding 13: --feature multi-node --plan-nodes 0 gave a plan cut to zero nodes."""
+    d = cli.Deps(make_client=lambda m, u: FocusClient([]), make_verifier=lambda r: FakeVerifier(baseline),
+                 now=lambda: "mn0")
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--max-attempts", "2", "--plan-nodes", "0",
+                     "--feature", "multi-node", "--json"], d)
+    res = json.loads(out)
+    assert code == 1 and res["status"] == "exhausted" and len(res["attempts"]) == 2  # the loop's two
+    assert not Path(res["run_dir"], "plan-journal.jsonl").exists()
+
+
+def test_the_ladder_climbs_only_when_a_rung_spends_every_attempt(repo, baseline):
+    """PLAN 5.3: --model first; --ladder's models only after it is exhausted."""
+    from pca.agent.tests.test_loop import WRONG_ANSWER
+    made = []
+
+    def make_client(m, u):
+        made.append(m)
+        return FakeClient([WRONG_ANSWER] if m == "small" else [FIX_ANSWER])
+
+    d = cli.Deps(make_client=make_client, make_verifier=lambda r: FakeVerifier(baseline), now=lambda: "lad")
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--model", "small", "--ladder", "big",
+                     "--max-attempts", "2", "--json"], d)
+    res = json.loads(out)
+    lad = res["ladder"]
+    assert code == 0 and res["status"] == "fixed" and lad["fixed_by"] == "big" and made == ["small", "big"]
+    assert [t["model"] for t in lad["tried"]] == ["small", "big"] and lad["tried"][0]["status"] == "exhausted"
+    assert res["next"].startswith(f"pca promote {res['run_dir']}/rung-2-big")
+    # A model that already fixes it never brings in the next rung.
+    made.clear()
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--model", "big", "--ladder", "bigger", "--json"], d)
+    assert code == 0 and json.loads(out)["ladder"]["fixed_by"] == "big" and made == ["big"]
+
+
+def test_the_ladder_refuses_the_plain_loop_and_a_repeated_model(repo, baseline):
+    d = deps_for(baseline, [FIX_ANSWER])
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--model", "a", "--ladder", "b", "--plan-nodes", "0",
+                     "--json"], d)
+    assert code == 2 and "--ladder runs the default procedure" in json.loads(out)["error"]
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--model", "a", "--ladder", "b,a", "--json"], d)
+    assert code == 2 and "appears twice" in json.loads(out)["error"]
+
+
+def test_asking_for_the_fallback_says_it_is_the_default(repo, baseline):
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--feature", "multi-node-fallback", "--json"],
+                    deps_for(baseline, [FIX_ANSWER]))
+    assert code == 2 and "is the default since" in json.loads(out)["error"]
 
 
 def test_a_resume_hint_carries_the_model_and_the_features(repo, baseline):
@@ -306,11 +363,11 @@ def test_a_resume_hint_carries_the_model_and_the_features(repo, baseline):
 
     d = cli.Deps(make_client=lambda m, u: DiesInThePlan([]), make_verifier=lambda r: FakeVerifier(baseline),
                  now=lambda: "x")
-    code, out = run(["fix", *SELECTOR, "--repo", repo, "--model", "m1", "--max-attempts", "2",
-                     "--feature", "multi-node-fallback", "--json"], d)
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--model", "m1", "--max-attempts", "2", "--json"], d)
     hint = json.loads(out)["resume"]
-    assert code == 2 and "--model m1" in hint and "--feature multi-node-fallback" in hint and "--max-attempts 2" in hint
-    # Without the feature the resumed run would end "exhausted" at once; with the hint, the plan goes on.
+    assert code == 2 and "--model m1" in hint and "--max-attempts 2" in hint
+    assert "--feature" not in hint and "--plan-nodes" not in hint  # the defaults resume as the defaults
+    # Resumed with the hint, the plan goes on where the model server failed.
     d2 = cli.Deps(make_client=lambda m, u: FocusClient([]), make_verifier=lambda r: FakeVerifier(baseline))
     code, out = run([*hint.split()[1:], "--json"], d2)
     assert code == 0 and json.loads(out)["status"] == "fixed"
@@ -319,5 +376,5 @@ def test_a_resume_hint_carries_the_model_and_the_features(repo, baseline):
 def test_conflicting_features_in_the_environment_are_an_error_not_a_traceback(repo, baseline, monkeypatch):
     monkeypatch.setenv("PCA_FEATURES", "multi-node,multi-node-fallback")
     code, out = run(["fix", *SELECTOR, "--repo", repo, "--json"], deps_for(baseline, [FIX_ANSWER]))
-    assert code == 2 and "cannot both be on" in json.loads(out)["error"]
+    assert code == 2 and "is the default since" in json.loads(out)["error"]
     assert cli.main(["status", "--json"], out=io.StringIO()) == 0  # a command with no --feature is not refused

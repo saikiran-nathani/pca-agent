@@ -41,11 +41,12 @@ nothing here stops work that does not depend on it.
 | **R2** | When PCA changes your repository | **Once per task**, as built |
 | **R3** | The glossary | **A table in the project index (SQLite), exported to `glossary.md`** for editing, as built |
 | **B1** | Phase 5's task set | **Phase 3.2's labelled set** (dev 22 items; held-out 92, scored once) **+ SAFIM** for completion, every number re-measured locally |
-| **B2** | Phase 5's board | **12 cells, frozen**: PCA, Cline, goose and OpenCode × `qwen2.5-coder:1.5b`, `qwen2.5-coder:7b` and `devstral-small-2:24b`, all Q4_K_M, **+ one frontier ceiling row** (its model and budget are asked when phase 5 reaches it). Nothing widens until it is published |
+| **B2** | Phase 5's board | **The lean board, frozen** (revised the same day from 12 cells with Devstral and 3 seeds, guessed at roughly 45–135 h of the Mac at full load, to a board guessed at 7–20 h; calibration then measured it at ~22.6 h with a 300 s cap per run and ~37.8 h with 600 s, results/16): PCA, Cline, goose and OpenCode × `qwen2.5-coder:1.5b`, `qwen2.5-coder:7b` and `qwen3-coder:30b`, all Q4_K_M; one seed at temperature 0 (three only for an agent that cannot be set to 0); the held-out half once, for PCA only; the rivals in a Linux container, each calibrated on 3 items first; **+ one frontier ceiling row** through its API (its model and budget are asked when phase 5 reaches it). Nothing widens until it is published |
 
 Downloads SK approved in chat the same day, for this work: coverage 7.18.0 (in an image layer used only to
 build the coverage map; the sandbox image stays pytest-only), aider-chat 0.86.2 in its own venv (phase 3.4),
-and for phase 5 the three rival agents, the three Ollama models above and SAFIM. Not now: MLX as a backend
+and for phase 5 the three rival agents (their Linux arm64 builds: the rivals run in a container),
+`qwen2.5-coder:1.5b`, `qwen2.5-coder:7b`, `devstral-small-2:24b` (unused since the lean board) and SAFIM. Not now: MLX as a backend
 (phase 5 runs every agent on the same Ollama endpoint).
 
 ---
@@ -307,6 +308,20 @@ row.** Widen only after the narrow board is published.
 
 `SK:` **2026-11-30 — the 12 cells + one frontier ceiling row, frozen.** 1.5B = `qwen2.5-coder:1.5b`,
 7B = `qwen2.5-coder:7b`, 24B = `devstral-small-2:24b`.
+
+`SK:` **2026-11-30, later — the lean board instead**, to spare the Mac: 30B = `qwen3-coder:30b` (a
+mixture of experts, ~3B active) in place of Devstral; one seed at temperature 0, since runs at 0 repeat
+item for item (three only for an agent that cannot be set to 0); the held-out half once, for PCA only
+(the rivals never saw the dev items, so their dev scores carry no tuning bias); each rival calibrated on
+3 items before the full board. A frontier-only board was considered and set aside: it says nothing
+about small models, which is PCA's claim, and it is the case where PCA's narrow questions help least.
+The frontier model stays as the ceiling row.
+
+`SK:` **2026-11-30, after calibration (results/16) — a 300 s cap per run, and Cline pinned to
+temperature 0 by the proxy.** No fix in the calibration took more than 165 s. Cline has no temperature
+setting, so the proxy sets its requests' temperature to 0, like goose's and OpenCode's own settings:
+one seed for every agent. It is the one change the board makes to a rival's requests; each record
+keeps the temperature Cline asked for beside the one sent. About 4.7 h per model size, 7B first.
 
 ---
 

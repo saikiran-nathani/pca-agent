@@ -440,3 +440,17 @@ def test_a_resumed_fallback_keeps_the_budget_it_started_with(repo, baseline, tmp
         fix_then_plan(repo, SELECTOR, dies_in_the_plan, FakeVerifier(baseline), run, max_attempts=2)
     r = fix_then_plan(repo, SELECTOR, plan_only_fixes, FakeVerifier(baseline), run, max_attempts=8, resume=True)
     assert r.status == "fixed" and r.fallback["plan_max_calls"] == 2 + 6 * 2 - 2  # the run's start, not 8 + 12 - 2
+
+
+def test_an_empty_suite_argument_list_is_the_whole_suite_not_no_check(repo, baseline, tmp_path):
+    """Review (2026-12-01): suite=[] (a project with no addopts to carry) skipped the plan's whole-suite
+    baseline, while the loop ran it. The plan must ask for the suite with [] as the loop does."""
+    seen = []
+
+    class V(FakeVerifier):
+        def __call__(self, patch, selector):
+            seen.append(selector)
+            return super().__call__(patch, selector)
+
+    fix_with_plan(repo, SELECTOR, FIX, V(baseline), str(tmp_path / "run"), suite=[])
+    assert [] in seen  # the whole-suite baseline ran, with no extra arguments

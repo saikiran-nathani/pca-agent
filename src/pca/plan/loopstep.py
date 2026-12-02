@@ -275,7 +275,8 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
         return FixResult("already_passing", run_dir, [], detail="the tests already pass")
     if baseline.status not in ("fail", "error"):
         return FixResult("baseline_error", run_dir, [], detail=f"{baseline.status}: {baseline.detail}")
-    suite_base = verifier(None, suite) if suite else None
+    # `suite` is [] for a project with no addopts to carry: that is the whole suite, not "no check".
+    suite_base = verifier(None, suite) if suite is not None else None
     suite_note = None
     if suite_base is not None and not usable_suite_base(suite_base):
         suite_note = f"off: baseline {suite_base.status}"
@@ -310,6 +311,12 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
     if patch is not None:
         return FixResult(status, run_dir, attempts, final_patch=patch, detail=detail)
     return FixResult(status, run_dir, attempts, detail=detail)
+
+
+# How many edit nodes a plan holds, measured on dev with qwen3-coder:30b.
+PLAN_NODES = 6  # the plan alone (--feature multi-node): 9/22 at 6 nodes, 7/22 at 3 (results/14)
+FALLBACK_NODES = 3  # the plan after an exhausted loop, the default: 10/22 at 3 nodes as at 6, 22.5 min
+#                     against 30.8 (results/16)
 
 
 def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4, budget=2048, suite=None,

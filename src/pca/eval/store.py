@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -23,11 +24,15 @@ from pathlib import Path
 from pca.eval.labelled import DATASET
 
 ROOT = Path(__file__).resolve().parents[3]
-STORE = ROOT / "results" / "store" / "records.jsonl"
+# PCA_STORE and PCA_COMMIT let a frozen copy of the code (a long measurement run while development
+# goes on in the checkout) write into the checkout's store under the commit it was copied from.
+STORE = Path(os.environ.get("PCA_STORE") or ROOT / "results" / "store" / "records.jsonl")
 REPORT = ROOT / "results" / "phase3-report.md"
 
 
 def pca_commit() -> str:
+    if os.environ.get("PCA_COMMIT"):
+        return os.environ["PCA_COMMIT"]
     try:
         head = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"], capture_output=True,
                               text=True, timeout=10).stdout.strip()
@@ -108,13 +113,13 @@ def latest(records: list[dict]) -> list[dict]:
     for r in records:  # file order is time order
         code = r.get("code", "?") if r["kind"] == "model" else None
         keep[(r["kind"], r["item"], r.get("budget"), r.get("model"), ",".join(r.get("features", [])),
-              r.get("cap"), r.get("query"), r.get("mode"), code)] = r
+              r.get("cap"), r.get("query"), r.get("mode"), r.get("agent"), r.get("procedure"), code)] = r
     return list(keep.values())
 
 
 def render(records: list[dict]) -> str:
     now = latest(records)
-    lines = ["# Measurement report: phases 3 and 4", "",
+    lines = ["# Measurement report: phases 3 to 5", "",
              f"Regenerated from `results/store/records.jsonl` ({len(records)} records). Do not edit by hand.", ""]
     def feats(r) -> str:
         return ",".join(r.get("features", []))
@@ -151,7 +156,8 @@ def render(records: list[dict]) -> str:
         lines.append("")
     model = [r for r in now if r["kind"] == "model"]
     for r in model:
-        r["label"] = r["model"] + (f" + {feats(r)}" if feats(r) else "") + f" @{r.get('code', '?')[:6]}"
+        r["label"] = (r["model"] + (f" + {feats(r)}" if feats(r) else "")
+                      + (f" [{r['procedure']}]" if r.get("procedure") else "") + f" @{r.get('code', '?')[:6]}")
     if model:
         lines += ["## Real models, the real loop", "",
                   "Each item: the loop with the model below, whole-suite check on. One run per item per model.", "",
@@ -170,6 +176,7 @@ def render(records: list[dict]) -> str:
             lines.append(f"| `{it}` | " + " | ".join(cells) + " |")
         lines.append("")
     lines += _phase4(now)
+    lines += _phase5(now)
     extra = sorted({feats(r) for r in now if r["kind"] in ("recall", "oracle") and feats(r)})
     if extra:
         lines += [f"Recall and oracle runs with opt-in features are in the store too ({'; '.join(extra)}); "
@@ -255,6 +262,61 @@ def _phase4(now: list[dict]) -> list[str]:
                 f"{r['files_match']}; in-flight steps re-run: {r['in_flight_steps_rerun']}.", "",
                 "| Mode | Tasks/hour |", "|---|---|"]
         out += [f"| {k} | {v} |" for k, v in t.items() if k != "model"]
+        out.append("")
+    return out
+
+
+def _phase5(now: list[dict]) -> list[str]:
+    """Phase 5's measurements: Aider's repo map at PCA's budget (PLAN 3.4) and the board's agents (5.2)."""
+    out: list[str] = []
+    am = [r for r in now if r["kind"] == "aider-map"]
+    if am:
+        out += ["## Aider's repo map against PCA's context at the same budget (PLAN 3.4)", "",
+                "Hunks of the human fix whose required lines are all shown (PCA: also editable); the def or "
+                "class line around each hunk; the files the fix changes. The same failure text and the same "
+                "token counter on both sides. Aider ran with the network denied.", "",
+                "| Budget | Items | Lines PCA | Lines Aider | Defs PCA | Defs Aider | Files PCA | Files Aider "
+                "| Tokens PCA | Tokens Aider |", "|---|---|---|---|---|---|---|---|---|---|"]
+        for b in sorted({r["budget"] for r in am}):
+            at = [r for r in am if r["budget"] == b]
+            n = {k: sum(r[k] for r in at) for k in ("hunks", "defs", "files")}
+
+            def side(s: str, k: str, at=at) -> int:
+                return sum(r[s][k] for r in at)
+
+            out.append(f"| {b} | {len(at)} | {side('pca', 'line')}/{n['hunks']} | {side('aider', 'line')}/"
+                       f"{n['hunks']} | {side('pca', 'def')}/{n['defs']} | {side('aider', 'def')}/{n['defs']} | "
+                       f"{side('pca', 'file')}/{n['files']} | {side('aider', 'file')}/{n['files']} | "
+                       f"{round(side('pca', 'tokens') / len(at))} | {round(side('aider', 'tokens') / len(at))} |")
+        out.append("")
+    rv = [r for r in now if r["kind"] == "rival"]
+    if rv:
+        out += ["## The board's agents (PLAN 5.2)", "",
+                "Each rival in a container with no network but the logging proxy to the model; PCA on the host "
+                "through the same proxy; every patch scored by the same check (the item's tests pass, the whole "
+                "suite fails nothing new). Tokens, calls and temperatures are what the proxy recorded.", "",
+                "| Model | Agent | Items | Fixed | Mean s | Mean tokens | Mean calls | Timed out | Temperatures |",
+                "|---|---|---|---|---|---|---|---|---|"]
+        for model, agent in sorted({(r["model"], r["agent"]) for r in rv}):
+            at = [r for r in rv if (r["model"], r["agent"]) == (model, agent)]
+            ran = [r for r in at if "seconds" in r and "proxy" in r]
+            if not ran:
+                out.append(f"| `{model}` | {agent} | {len(at)} | 0 | — | — | — | — | — |")
+                continue
+            tok = [r["proxy"]["prompt_tokens"] + r["proxy"]["completion_tokens"] for r in ran]
+            temps = sorted({str(t) for r in ran for t in r["proxy"].get("temperatures", [])})
+            out.append(f"| `{model}` | {agent} | {len(at)} | **{sum(bool(r.get('fixed')) for r in at)}** | "
+                       f"{sum(r['seconds'] for r in ran) / len(ran):.0f} | {round(sum(tok) / len(tok))} | "
+                       f"{sum(r['proxy']['model_calls'] for r in ran) / len(ran):.1f} | "
+                       f"{sum(bool(r.get('timed_out')) for r in ran)} | {', '.join(temps) or '—'} |")
+        missing: dict[tuple[str, str], int] = {}
+        for r in rv:  # summed over a cell's items (review finding 8: a dict comprehension kept the last)
+            if r.get("proxy", {}).get("tokens_missing"):
+                key = (r["model"], r["agent"])
+                missing[key] = missing.get(key, 0) + r["proxy"]["tokens_missing"]
+        if missing:
+            out += ["", "Calls with no token count (a stream cut off mid-answer), so the tokens above undercount: "
+                    + "; ".join(f"{a} on `{m}` {n}" for (m, a), n in sorted(missing.items())) + "."]
         out.append("")
     return out
 

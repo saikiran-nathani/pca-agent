@@ -217,6 +217,16 @@ def test_a_patch_climbing_out_of_the_tree_is_rejected(repo, tmp_path):
 
 
 @needs_container
+def test_a_selection_whose_every_test_is_skipped_is_not_a_pass(repo, tmp_path):
+    """Review (2026-12-01): passed 0, failed 0, skipped all was scored "pass"."""
+    (tmp_path / "test_skipped.py").write_text(
+        "import pytest\n\n\n@pytest.mark.skip(reason='x')\ndef test_x():\n    assert False\n")
+    report = verify(None, repo, "test_skipped.py::test_x")
+    assert report.status == "no_tests", (report.status, report.skipped)
+    assert report.skipped == 1 and not report.ok and "not a pass" in report.detail
+
+
+@needs_container
 def test_a_selector_that_matches_nothing_is_not_a_pass(repo):
     """pytest exits 5 with no failures. 'No failures' is what a naive wrapper reads.
 

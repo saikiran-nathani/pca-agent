@@ -1,5 +1,7 @@
+import hashlib
 import json
 import subprocess
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -93,6 +95,114 @@ def test_build_timeout(tmp_path):
 def test_build_no_image(tmp_path, monkeypatch):
     monkeypatch.setattr(cm, "image_for", lambda repo: (None, None))
     assert cm.build(str(tmp_path)).status == "unavailable"
+
+
+# -- the coverage layer: coverage.py for projects whose own test dependencies lack it --------------
+
+def _docker(probe_ok=False, tag_exists=False, build_ok=True, calls=None):
+    calls = [] if calls is None else calls
+
+    def run(argv, **kw):
+        calls.append(argv)
+        if argv[:2] == ["docker", "run"]:
+            return SimpleNamespace(returncode=0 if probe_ok else 1, stdout="", stderr="")
+        if argv[:3] == ["docker", "image", "inspect"]:
+            if "--format" in argv:
+                return SimpleNamespace(returncode=0, stdout="sha256:abc\n", stderr="")
+            return SimpleNamespace(returncode=0 if tag_exists else 1, stdout="", stderr="")
+        if argv[:2] == ["docker", "build"]:
+            ctx = Path(argv[-1])
+            calls.append(("context", (ctx / "Dockerfile").read_text(), sorted(p.name for p in ctx.iterdir())))
+            return SimpleNamespace(returncode=0 if build_ok else 1, stdout="", stderr="no space left")
+        raise AssertionError(f"unexpected command {argv}")
+
+    return run
+
+
+@pytest.fixture
+def wheel(tmp_path, monkeypatch):
+    data, name = b"pretend wheel", "coverage-test.whl"
+    (tmp_path / "wheels").mkdir()
+    (tmp_path / "wheels" / name).write_bytes(data)
+    monkeypatch.setattr(cm, "WHEELS_DIR", tmp_path / "wheels")
+    monkeypatch.setattr(cm, "COVERAGE_WHEEL", (name, hashlib.sha256(data).hexdigest()))
+    return name
+
+
+def test_an_image_with_coverage_is_used_as_it_is(wheel):
+    calls = []
+    assert cm.coverage_image("img", run=_docker(probe_ok=True, calls=calls)) == (
+        "img", "the project's image has coverage.py")
+    assert len(calls) == 1  # one probe, nothing built
+
+
+def test_an_image_without_coverage_gets_an_offline_layer_with_the_pinned_wheel(wheel):
+    calls = []
+    tag, detail = cm.coverage_image("img", run=_docker(calls=calls))
+    assert tag.startswith("pca-cov:") and "built from img" in detail
+    build = next(c for c in calls if isinstance(c, list) and c[:2] == ["docker", "build"])
+    assert build[build.index("--network") + 1] == "none"
+    _, dockerfile, files = next(c for c in calls if isinstance(c, tuple))
+    assert dockerfile.startswith("FROM img\n") and "pip install --no-index --no-deps" in dockerfile
+    assert dockerfile.endswith("USER runner\n") and files == ["Dockerfile", wheel]
+
+
+def test_a_layer_built_before_is_reused_and_a_failed_build_is_reported(wheel):
+    calls = []
+    tag, detail = cm.coverage_image("img", run=_docker(tag_exists=True, calls=calls))
+    assert tag.startswith("pca-cov:") and "built before" in detail
+    assert not any(isinstance(c, list) and c[:2] == ["docker", "build"] for c in calls)
+    tag, detail = cm.coverage_image("img", run=_docker(build_ok=False))
+    assert tag is None and "no space left" in detail
+
+
+def test_a_missing_or_altered_wheel_is_refused(wheel, monkeypatch):
+    monkeypatch.setattr(cm, "COVERAGE_WHEEL", (wheel, "0" * 64))
+    tag, detail = cm.coverage_image("img", run=_docker())
+    assert tag is None and "does not match its pinned sha256" in detail
+    monkeypatch.setattr(cm, "COVERAGE_WHEEL", ("missing.whl", "0" * 64))
+    tag, detail = cm.coverage_image("img", run=_docker())
+    assert tag is None and "pinned wheel is not at" in detail
+
+
+def test_the_pinned_wheel_name_is_the_one_approved():
+    name, sha = cm.COVERAGE_WHEEL
+    assert name.startswith("coverage-7.18.0-cp312-cp312-") and name.endswith("aarch64.whl") and len(sha) == 64
+
+
+def test_a_cached_map_is_read_without_asking_docker_and_no_docker_is_not_a_crash(tmp_path, monkeypatch):
+    """Review finding 12: the layer probe ran before the cache lookup, so with Docker stopped a valid
+    cached map came back 'unavailable', and with no docker on PATH it raised."""
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "m.py").write_text("x = 1\n")
+    monkeypatch.setattr(cm, "build", lambda r, image=None: _map())
+    cache = tmp_path / "c"
+    assert cm.cached(str(repo), cache_dir=cache, image="img", layer=lambda i: ("pca-cov:1", "built")) == _map()
+
+    def no_docker(image):
+        raise FileNotFoundError("docker")
+
+    assert cm.cached(str(repo), cache_dir=cache, image="img", layer=no_docker) == _map()  # from the cache
+    out = cm.cached(str(repo), cache_dir=tmp_path / "empty", image="img", layer=no_docker)
+    assert out.status == "unavailable" and "docker is not available" in out.detail
+
+
+def test_cached_builds_in_the_layered_image_and_says_why_when_it_cannot(tmp_path, monkeypatch):
+    repo = tmp_path / "r"
+    repo.mkdir()
+    (repo / "m.py").write_text("x = 1\n")
+    seen = {}
+
+    def fake_build(r, image=None):
+        seen["image"] = image
+        return _map()
+
+    monkeypatch.setattr(cm, "build", fake_build)
+    got = cm.cached(str(repo), cache_dir=tmp_path / "c", image="img", layer=lambda i: ("pca-cov:1", "built"))
+    assert got == _map() and seen["image"] == "pca-cov:1"
+    out = cm.cached(str(repo), cache_dir=tmp_path / "c2", image="img", layer=lambda i: (None, "no wheel"))
+    assert out.status == "unavailable" and out.detail == "no wheel"
 
 
 def test_cached(tmp_path):
