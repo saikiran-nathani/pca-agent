@@ -2,7 +2,7 @@
 
     promote(run_dir, verifier=..., selector=...)   final.diff → the real files, all or nothing
     revert(run_dir)                                put the originals back
-    recover(run_dir)                               finish or undo a promotion that was killed
+    recover(run_dir)                               undo a promotion or a revert that did not finish
 
 **Preconditions, every one checked before the first byte is written:**
 
@@ -16,16 +16,30 @@
 (never `--unsafe-paths`), so a patch that does not apply fails there, with nothing touched. The
 originals are copied into `run_dir/backup/` and `promote.json` is set to `writing` *before* the
 first file changes. Each file is written to a sibling temp file, fsynced, and `os.replace`d into
-place — atomic per file. Atomic across files is what the journal is for: if the process dies
-between two replaces, `recover()` sees `writing` and puts every file back.
+place — atomic per file. Atomic across files is what the journal is for. An error the process
+survives (a full disk, a read-only file) is undone *before* it propagates, so every file is as
+it was, never half-written. A kill cannot be undone in-process, and Ctrl-C deliberately is not
+(`KeyboardInterrupt` is not an `Exception`, and an undo is one more thing to interrupt): the
+journal still says `writing`, and `recover()` puts every file back.
 
 **Then the real repository is verified.** With a verifier, the selected tests run in the
 container against the promoted tree. If they do not pass — the repository moved somewhere the
 diff did not touch, or the environment differs — the promotion is reverted and says why. A diff
-that passed in a scratch copy is evidence; the repository passing is the result.
+that passed in a scratch copy is evidence; the repository passing is the result. Until the check
+passes the journal says `verifying`, not `promoted`, so a verifier that raises (Docker went away)
+or a Ctrl-C during the tests leaves files that `recover()` undoes — the advice `pca promote`
+prints. Recording `promoted` before the check was the bug (docs/codex review.md, priority 1.3):
+`recover()` then reported nothing to recover over unverified files.
+
+**The journal's states.** `writing` → `verifying` → `verified`, or `writing` → `promoted` with no
+verifier; `reverting` → `reverted` on the way back. `writing`, `verifying` and `reverting` are
+UNFINISHED: `promote()` will not stack a promotion on them and `recover()` undoes them.
+`promoted`, `verified` and `reverted` are finished, and `recover()` leaves them alone.
 
 `revert()` only restores a file whose current bytes are the promoted ones. If the user has
-edited it since, it refuses for every file rather than overwrite their work.
+edited it since, it refuses for every file rather than overwrite their work. It sets `reverting`
+before its first restore, so a revert killed halfway is finished by `recover()`, not left
+looking like the promotion it half-undid.
 """
 
 from __future__ import annotations
@@ -44,6 +58,14 @@ from pca.sandbox.verify import Report
 Verifier = Callable[[str | None, list[str] | None], Report]
 
 JOURNAL = "promote.json"
+
+# A journal in one of these states describes a repository that no finished operation left: promote()
+# refuses to stack on it, and recover() undoes it.
+UNFINISHED = {
+    "writing": "an earlier promotion was interrupted while writing",
+    "verifying": "an earlier promotion was written but never verified",
+    "reverting": "an earlier revert was interrupted",
+}
 
 
 @dataclass
@@ -130,12 +152,30 @@ def _stage(repo: str, files: list[str], patch: str) -> dict[str, bytes]:
         return out
 
 
+def _undo_failed_write(run_dir: str, error: Exception) -> None:
+    """Put back what a promotion wrote before `error`, and note on the error what that left.
+
+    The undo is revert(), which checks every file before touching one and moves the journal on only
+    as far as it got: refused, the journal still says `writing`; failed partway, `reverting`. Either
+    way recover() can finish it once the cause (their edit, the full disk) is dealt with.
+    """
+    try:
+        r = revert(run_dir)
+    except Exception as undo:
+        error.add_note(f"putting the files back failed too ({undo!r}); run recover() once that is fixed")
+        return
+    if r.status == "reverted":
+        error.add_note(f"nothing was kept: every file is back as it was ({r.detail})")
+    else:
+        error.add_note(f"the files written so far were not put back ({r.detail}); run recover() once that is resolved")
+
+
 def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[str] | None = None) -> PromoteResult:
     jpath = os.path.join(run_dir, JOURNAL)
     if os.path.exists(jpath):
         j = _load(jpath)
-        if j["state"] == "writing":
-            return PromoteResult("refused", "an earlier promotion was interrupted; run recover() first")
+        if j["state"] in UNFINISHED:
+            return PromoteResult("refused", f"{UNFINISHED[j['state']]}; run recover() first")
         if j["state"] in ("promoted", "verified"):
             return PromoteResult("nothing", f"already {j['state']}", list(j["files"]))
 
@@ -184,9 +224,15 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[st
     journal = {"state": "writing", "repo": repo,
                "files": {rel: {"pre": pre[rel], "post": _sha_bytes(post[rel])} for rel in files}}
     _save(jpath, journal)  # BEFORE the first write: a crash from here on is recoverable
-    for rel in files:
-        _atomic_write(os.path.join(repo, rel), post[rel])
-    journal["state"] = "promoted"
+    try:
+        for rel in files:
+            _atomic_write(os.path.join(repo, rel), post[rel])
+    except Exception as e:  # not BaseException: a kill or Ctrl-C is recover()'s, from `writing`
+        _undo_failed_write(run_dir, e)
+        raise
+    # The check belongs to the promotion: `verifying` until it passes, so an exception or a kill inside
+    # the verifier leaves recover() an unverified promotion to undo, not a `promoted` it leaves alone.
+    journal["state"] = "promoted" if verifier is None else "verifying"
     _save(jpath, journal)
 
     if verifier is None:
@@ -198,7 +244,7 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[st
         journal["state"] = "verified"
         _save(jpath, journal)
         return PromoteResult("verified", f"{report.passed} passed in the real repository", files)
-    _save(jpath, journal)
+    _save(jpath, journal)  # still `verifying`: if the revert below is refused, recover() can retry it
     r = revert(run_dir)
     why = report.detail or (report.failures[0].message if report.failures else report.status)
     return PromoteResult("reverted" if r.status == "reverted" else "refused",
@@ -234,6 +280,11 @@ def revert(run_dir: str) -> PromoteResult:
         if _sha_bytes(data) != files[rel]["pre"]:
             return PromoteResult("refused", f"the backup of {rel} is corrupt; restore it by hand")
         restore[rel] = data
+    if restore:
+        # BEFORE the first restore: killed halfway, a revert of a `verified` promotion would leave the
+        # journal saying `verified` over half-restored files, and recover() would leave it alone.
+        j["state"] = "reverting"
+        _save(jpath, j)
     for rel, data in restore.items():
         if data is None:
             os.unlink(os.path.join(repo, rel))
@@ -245,9 +296,11 @@ def revert(run_dir: str) -> PromoteResult:
 
 
 def recover(run_dir: str) -> PromoteResult:
-    """After a crash mid-promotion: undo it. Leaves completed promotions alone."""
+    """Undo whatever did not finish: a promotion killed while writing, one written but never verified
+    (the verifier raised, the tests were interrupted, or the failed check's revert was refused), or a
+    revert killed halfway. Leaves finished promotions alone."""
     jpath = os.path.join(run_dir, JOURNAL)
-    if not os.path.exists(jpath) or _load(jpath)["state"] != "writing":
+    if not os.path.exists(jpath) or _load(jpath)["state"] not in UNFINISHED:
         return PromoteResult("nothing", "no interrupted promotion")
     r = revert(run_dir)
     return PromoteResult("recovered" if r.status == "reverted" else r.status, r.detail, r.files)
