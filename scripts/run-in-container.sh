@@ -3,6 +3,8 @@
 #
 #   scripts/run-in-container.sh                  # the suite
 #   scripts/run-in-container.sh python -c '...'  # anything else
+#   PCA_RW_DIRS=/deps/target:2g scripts/run-in-container.sh ...   # plus sized writable tmpfs dirs
+#   PCA_DRY_RUN=1 scripts/run-in-container.sh ...   # print the docker argv, one per line; run nothing
 #
 # THE FLAGS ARE THE POINT, and one choice in here is counter-intuitive:
 # --memory and --pids-limit are set GENEROUSLY ON PURPOSE. If Docker's limits
@@ -37,10 +39,58 @@ if command -v sha256sum >/dev/null 2>&1; then
 else
   STAMP="$(cat "$REPO/docker/Dockerfile" "$REPO/docker/entrypoint.sh" | shasum -a 256 | cut -c1-16)"
 fi
-BUILT="$(docker image inspect -f '{{index .Config.Labels "pca.stamp"}}' "$IMAGE" 2>/dev/null || true)"
-if [ "$STAMP" != "$BUILT" ]; then
-  echo "building $IMAGE (recipe stamp $STAMP) ..." >&2
-  docker build -q -t "$IMAGE" --label "pca.stamp=$STAMP" -f "$REPO/docker/Dockerfile" "$REPO" >/dev/null
+# PCA_DRY_RUN=1 builds nothing: it only prints the argv (see below).
+if [ "${PCA_DRY_RUN:-}" != "1" ]; then
+  BUILT="$(docker image inspect -f '{{index .Config.Labels "pca.stamp"}}' "$IMAGE" 2>/dev/null || true)"
+  if [ "$STAMP" != "$BUILT" ]; then
+    echo "building $IMAGE (recipe stamp $STAMP) ..." >&2
+    docker build -q -t "$IMAGE" --label "pca.stamp=$STAMP" -f "$REPO/docker/Dockerfile" "$REPO" >/dev/null
+  fi
+fi
+
+# Phase 8: PCA_RW_DIRS="PATH:SIZE[,PATH:SIZE...]" -- directories a run may write inside a
+# prebuilt dependency tree (Rust's target dir and cargo home). Each is a fresh tmpfs of that
+# size: private to this run, owned by the runner (uid 1000), gone with --rm. tmpfs pages are
+# charged to the container's memory cgroup, so --memory and --memory-swap are raised by the
+# summed sizes and the tests keep their 2g. exec because Rust runs the test binaries cargo
+# builds there; nosuid as everywhere; every other mount keeps its options (/tmp stays noexec).
+# Filling one from the image's read-only copy is the adapter's prepare_tree, not this script's.
+# Unset or empty: the docker argv is exactly what it was before phase 8.
+MEMORY="2g"
+RW_FLAGS=()
+if [ -n "${PCA_RW_DIRS:-}" ]; then
+  RW_PATH_RE='^/[A-Za-z0-9._/-]+$'
+  RW_SIZE_RE='^[1-9][0-9]*[mg]$'
+  rw_mb=0
+  rw_seen=","
+  rw_rest="$PCA_RW_DIRS,"
+  while [ -n "$rw_rest" ]; do
+    rw_entry="${rw_rest%%,*}"
+    rw_rest="${rw_rest#*,}"
+    rw_path="${rw_entry%:*}"
+    rw_size="${rw_entry##*:}"
+    if [ "$rw_path" = "$rw_entry" ] || ! [[ $rw_path =~ $RW_PATH_RE ]] || ! [[ $rw_size =~ $RW_SIZE_RE ]]; then
+      echo "PCA_RW_DIRS: bad entry '$rw_entry'; want /ABSOLUTE/PATH:SIZE, SIZE like 512m or 2g" >&2
+      exit 2
+    fi
+    case "$rw_path" in
+      */.|*/./*|*/..|*/../*|/tmp|/tmp/*|/home/runner|/home/runner/*|/repo|/repo/*|/target|/target/*|/in|/in/*|/src-ro|/src-ro/*)
+        echo "PCA_RW_DIRS: '$rw_path' is not allowed (a . or .. component, or a mount this script already makes)" >&2
+        exit 2 ;;
+    esac
+    case "$rw_seen" in
+      *",$rw_path,"*)
+        echo "PCA_RW_DIRS: '$rw_path' is listed twice" >&2
+        exit 2 ;;
+    esac
+    rw_seen="$rw_seen$rw_path,"
+    case "$rw_size" in
+      *g) rw_mb=$(( rw_mb + ${rw_size%g} * 1024 )) ;;
+      *m) rw_mb=$(( rw_mb + ${rw_size%m} )) ;;
+    esac
+    RW_FLAGS+=(--tmpfs "$rw_path:rw,exec,nosuid,size=$rw_size,uid=1000,gid=1000,mode=0755")
+  done
+  MEMORY="$(( 2048 + rw_mb ))m"
 fi
 
 DOCKER_FLAGS=(
@@ -50,7 +100,7 @@ DOCKER_FLAGS=(
   --tmpfs /tmp:rw,size=512m \
   --tmpfs /home/runner:rw,size=64m \
   --tmpfs /repo:rw,size=256m,mode=1777 \
-  --memory 2g --memory-swap 2g \
+  --memory "$MEMORY" --memory-swap "$MEMORY" \
   --pids-limit 512 \
   --cap-drop ALL \
   --security-opt no-new-privileges \
@@ -69,6 +119,21 @@ if [ -n "${PCA_TARGET:-}" ]; then
 fi
 if [ -n "${PCA_INPUT:-}" ]; then
   DOCKER_FLAGS+=(--mount "type=bind,src=$PCA_INPUT,dst=/in,readonly")
+fi
+
+if [ "${#RW_FLAGS[@]}" -gt 0 ]; then
+  DOCKER_FLAGS+=("${RW_FLAGS[@]}")
+fi
+
+# PCA_DRY_RUN=1: print the docker argv one argument per line and run nothing. It is exactly the
+# argv one of the two `docker run` lines below would execute, so tests compare it without Docker.
+if [ "${PCA_DRY_RUN:-}" = "1" ]; then
+  if [ "$#" -gt 0 ]; then
+    printf '%s\n' docker run "${DOCKER_FLAGS[@]}" "$RUN_IMAGE" "$@"
+  else
+    printf '%s\n' docker run "${DOCKER_FLAGS[@]}" "$IMAGE"
+  fi
+  exit 0
 fi
 
 # With a command, run it and get out of the way.
@@ -92,7 +157,7 @@ fi
 # model's patch outside the container, so its tests decline to pretend. Inside
 # Linux all ten must RUN -- a skip in here means a test this container exists to
 # make possible did not happen.
-EXPECTED_RAN=51
+EXPECTED_RAN=67
 
 # Do NOT let a non-zero exit short-circuit the parse. pytest exits 1 on a test
 # failure, and the old `|| { echo; exit 1; }` threw away every count before

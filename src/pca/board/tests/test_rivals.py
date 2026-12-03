@@ -232,6 +232,31 @@ def test_score_patch_needs_the_tests_to_pass_and_nothing_new_to_fail(tmp_path):
     assert R.score_patch(tmp_path, sel, PATCH, verifier=v)["fixed"] is True
 
 
+TS5033 = "vitest unhandled errors::Typecheck Error"  # the errored entry a read-only vitest install adds
+
+
+def test_score_patch_reads_an_errored_suite_as_the_loop_does(tmp_path):
+    sel = ["t::sel"]
+    v = FakeVerifier(_report("pass"), _report("error", [TS5033]), _report("error", [TS5033]))
+    assert R.score_patch(tmp_path, sel, PATCH, verifier=v) == {
+        "fixed": True, "selected": "pass", "suite": "error", "newly_failing": []}
+    v = FakeVerifier(_report("pass"), _report("error", [TS5033]), _report("error", [TS5033, "t::new"]))
+    assert R.score_patch(tmp_path, sel, PATCH, verifier=v) == {
+        "fixed": False, "selected": "pass", "suite": "error", "newly_failing": ["t::new"]}
+    v = FakeVerifier(_report("pass"), _report("fail", ["old"]), _report("error", ["old"]))
+    assert R.score_patch(tmp_path, sel, PATCH, verifier=v)["fixed"] is True
+    v = FakeVerifier(_report("pass"), _report("error", [TS5033]), _report("crash"))
+    assert R.score_patch(tmp_path, sel, PATCH, verifier=v) == {"fixed": False, "selected": "pass", "suite": "crash"}
+
+
+def test_score_counts_new_failures_with_the_loops_own_identity(monkeypatch, tmp_path):
+    from pca.agent import loop
+    v = FakeVerifier(_report("pass"), _report("error", [TS5033]), _report("error", [TS5033, "t::new"]))
+    monkeypatch.setattr(loop, "_failing", lambda r: [f.test for f in r.failures if f.test != "t::new"])
+    assert R.score_patch(tmp_path, ["t::sel"], PATCH, verifier=v) == {
+        "fixed": True, "selected": "pass", "suite": "error", "newly_failing": []}
+
+
 def test_cmd_rivals_refuses_unknown_and_missing_agents(monkeypatch, tmp_path):
     a = Namespace(agents="goose,aider", model="m", split="dev", items="1", timeout=10)
     out, code = R.cmd_rivals(a, log=lambda m: None)

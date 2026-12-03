@@ -1,0 +1,41 @@
+{
+  "id": "dayjs-b575c81",
+  "repo": "iamkun/dayjs",
+  "url": "https://github.com/iamkun/dayjs",
+  "licence": "MIT",
+  "commit": "b575c81a8c9c85c7a0baf6f608a12f9d3ba95bd1",
+  "parent": "f3ef705613af83333fe132b470896a65e12f31b0",
+  "title": "fix: timezone plugin currect parse UTC tz (#2693)",
+  "src_patch": "diff --git a/src/index.js b/src/index.js\nindex f28d649..061ade1 100644\n--- a/src/index.js\n+++ b/src/index.js\n@@ -50,7 +50,7 @@ const dayjs = function (date, c) {\n const wrapper = (date, instance) =>\n   dayjs(date, {\n     locale: instance.$L,\n-    utc: instance.$offset !== 0 && instance.$u,\n+    utc: instance.$u,\n     x: instance.$x,\n     $offset: instance.$offset // todo: refactor; do not use this.$offset in you code\n   })\ndiff --git a/src/plugin/timezone/index.js b/src/plugin/timezone/index.js\nindex 832fb4a..bcacf9a 100644\n--- a/src/plugin/timezone/index.js\n+++ b/src/plugin/timezone/index.js\n@@ -97,11 +97,18 @@ export default (o, c, d) => {\n     const date = this.toDate()\n     const target = date.toLocaleString('en-US', { timeZone: timezone })\n     const diff = Math.round((date - new Date(target)) / 1000 / 60)\n-    let ins = d(target, { locale: this.$L }).$set(MS, this.$ms)\n-      .utcOffset((-Math.round(date.getTimezoneOffset() / 15) * 15) - diff, true)\n-    if (keepLocalTime) {\n-      const newOffset = ins.utcOffset()\n-      ins = ins.add(oldOffset - newOffset, MIN)\n+    const offset = (-Math.round(date.getTimezoneOffset() / 15) * 15) - diff\n+    const isUTC = !Number(offset)\n+    let ins\n+    if (isUTC) { // if utcOffset is 0, turn it to UTC mode\n+      ins = this.utcOffset(0, keepLocalTime)\n+    } else {\n+      ins = d(target, { locale: this.$L }).$set(MS, this.$ms)\n+        .utcOffset(offset, true)\n+      if (keepLocalTime) {\n+        const newOffset = ins.utcOffset()\n+        ins = ins.add(oldOffset - newOffset, MIN)\n+      }\n     }\n     ins.$x.$timezone = timezone\n     return ins\n",
+  "test_patch": "diff --git a/test/plugin/timezone.test.js b/test/plugin/timezone.test.js\nindex c4529c6..d83a03f 100644\n--- a/test/plugin/timezone.test.js\n+++ b/test/plugin/timezone.test.js\n@@ -330,3 +330,25 @@ describe('startOf and endOf', () => {\n     expect(tzWithLocality.startOf('week').format('YYYY-MM-DD')).toEqual('2023-02-15')\n   })\n })\n+\n+\n+describe('UTC timezone', () => {\n+  it('TZ with UTC with Locale', () => {\n+    const test1 = dayjs('2000-01-01T09:00:00+09:00').tz('Asia/Seoul').locale('en')\n+    expect(test1.hour()).toBe(9)\n+    const test2 = dayjs('2000-01-01T09:00:00+09:00').tz('Asia/Hong_Kong').locale('en')\n+    expect(test2.hour()).toBe(8)\n+    const test3 = dayjs('2000-01-01T09:00:00+09:00').tz('Etc/UTC').locale('en')\n+    expect(test3.hour()).toBe(0)\n+  })\n+\n+  it('TZ with UTC', () => {\n+    const dayjs1 = dayjs('2000-01-01T09:01:00+09:00').tz('Etc/UTC', false)\n+    expect(dayjs1.format()).toBe('2000-01-01T00:01:00Z')\n+    const moment1 = moment('2000-01-01T09:01:00+09:00').tz('Etc/UTC', false)\n+    expect(moment1.format()).toBe('2000-01-01T00:01:00Z')\n+    const dayjs2 = dayjs('2000-01-01T09:01:00+09:00').tz('Etc/UTC', true)\n+    const moment2 = moment('2000-01-01T09:01:00+09:00').tz('Etc/UTC', true)\n+    expect(dayjs2.format()).toBe(moment2.format())\n+  })\n+})\ndiff --git a/test/timezone.test.js b/test/timezone.test.js\nindex 9d61fe0..aea31fd 100644\n--- a/test/timezone.test.js\n+++ b/test/timezone.test.js\n@@ -81,12 +81,3 @@ it('UTC diff in DST', () => {\n   expect(day1.diff(day2, 'd'))\n     .toBe(-3)\n })\n-\n-it('TZ with Locale', () => {\n-  const test1 = dayjs('2000-01-01T09:00:00+09:00').tz('Asia/Seoul').locale('en')\n-  expect(test1.hour()).toBe(9)\n-  const test2 = dayjs('2000-01-01T09:00:00+09:00').tz('Asia/Hong_Kong').locale('en')\n-  expect(test2.hour()).toBe(8)\n-  const test3 = dayjs('2000-01-01T09:00:00+09:00').tz('Etc/UTC').locale('en')\n-  expect(test3.hour()).toBe(0)\n-})\n",
+  "src_files": [
+    "src/index.js",
+    "src/plugin/timezone/index.js"
+  ],
+  "test_files": [
+    "test/plugin/timezone.test.js",
+    "test/timezone.test.js"
+  ],
+  "selector": [
+    "test/plugin/timezone.test.js::UTC timezone > TZ with UTC"
+  ],
+  "fail_to_pass": [
+    "test/plugin/timezone.test.js::UTC timezone > TZ with UTC"
+  ],
+  "baseline_failures": [
+    {
+      "test": "test/plugin/timezone.test.js::UTC timezone > TZ with UTC",
+      "kind": "failure",
+      "message": "Error: expect(received).toBe(expected) // Object.is equality",
+      "text": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected value to be:\n  \"2000-01-01T00:01:00Z\"\nReceived:\n  \"2000-01-01T00:01:00+00:00\"\n    at Object.<anonymous> (/tmp/pca-verify-7m4e9mvs/repo/test/plugin/timezone.test.js:352:29)\n    at Object.asyncFn (/deps/node_modules/jest-jasmine2/build/jasmine_async.js:82:37)\n    at /deps/node_modules/jest-jasmine2/build/queue_runner.js:52:12\n    at new Promise (<anonymous>)\n    at mapper (/deps/node_modules/jest-jasmine2/build/queue_runner.js:39:19)\n    at /deps/node_modules/jest-jasmine2/build/queue_runner.js:73:82"
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-ts",
+  "body": "",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "a6eb97592c2df40b",
+  "infile_tests": []
+}

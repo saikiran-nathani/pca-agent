@@ -1,0 +1,47 @@
+{
+  "id": "yaml-767bc47",
+  "repo": "eemeli/yaml",
+  "url": "https://github.com/eemeli/yaml",
+  "licence": "ISC",
+  "commit": "767bc477e63138cac21cb29664d911b97363e8a2",
+  "parent": "5096f837863a63abda5fb0204e251ba286d11acc",
+  "title": "fix: Require indentation from block scalar header & flow collections in mapping values (#553)",
+  "src_patch": "diff --git a/src/parse/parser.ts b/src/parse/parser.ts\nindex af09b52..3c26577 100644\n--- a/src/parse/parser.ts\n+++ b/src/parse/parser.ts\n@@ -529,9 +529,9 @@ export class Parser {\n     }\n \n     if (this.indent >= map.indent) {\n+      const atMapIndent = !this.onKeyLine && this.indent === map.indent\n       const atNextItem =\n-        !this.onKeyLine &&\n-        this.indent === map.indent &&\n+        atMapIndent &&\n         (it.sep || it.explicitKey) &&\n         this.type !== 'seq-item-ind'\n \n@@ -673,7 +673,7 @@ export class Parser {\n         default: {\n           const bv = this.startBlockValue(map)\n           if (bv) {\n-            if (atNextItem && bv.type !== 'block-seq' && it.explicitKey) {\n+            if (atMapIndent && bv.type !== 'block-seq') {\n               map.items.push({ start })\n             }\n             this.stack.push(bv)\n",
+  "test_patch": "diff --git a/tests/doc/parse.ts b/tests/doc/parse.ts\nindex a6af676..154db79 100644\n--- a/tests/doc/parse.ts\n+++ b/tests/doc/parse.ts\n@@ -422,6 +422,16 @@ describe('odd indentations', () => {\n     const doc = YAML.parseDocument<YAML.YAMLMap, false>('?\\n!!null')\n     expect(doc.errors).not.toHaveLength(0)\n   })\n+\n+  test('unindented block scalar header in mapping value (#553)', () => {\n+    const doc = YAML.parseDocument<YAML.YAMLMap, false>('a:\\n|\\n x')\n+    expect(doc.errors).not.toHaveLength(0)\n+  })\n+\n+  test('unindented flow collection in mapping value', () => {\n+    const doc = YAML.parseDocument<YAML.YAMLMap, false>('a:\\n{x}')\n+    expect(doc.errors).not.toHaveLength(0)\n+  })\n })\n \n describe('Excessive entity expansion attacks', () => {\n",
+  "src_files": [
+    "src/parse/parser.ts"
+  ],
+  "test_files": [
+    "tests/doc/parse.ts"
+  ],
+  "selector": [
+    "tests/doc/parse.ts::odd indentations > unindented block scalar header in mapping value (#553)",
+    "tests/doc/parse.ts::odd indentations > unindented flow collection in mapping value"
+  ],
+  "fail_to_pass": [
+    "tests/doc/parse.ts::odd indentations > unindented block scalar header in mapping value (#553)",
+    "tests/doc/parse.ts::odd indentations > unindented flow collection in mapping value"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/doc/parse.ts::odd indentations > unindented block scalar header in mapping value (#553)",
+      "kind": "failure",
+      "message": "Error: expect(received).not.toHaveLength(expected)",
+      "text": "Error: expect(received).not.toHaveLength(expected)\n\nExpected length: not 0\nReceived array:      []\n    at Object.toHaveLength (/tmp/pca-verify-pmr40qot/repo/tests/doc/parse.ts:428:28)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    },
+    {
+      "test": "tests/doc/parse.ts::odd indentations > unindented flow collection in mapping value",
+      "kind": "failure",
+      "message": "Error: expect(received).not.toHaveLength(expected)",
+      "text": "Error: expect(received).not.toHaveLength(expected)\n\nExpected length: not 0\nReceived array:      []\n    at Object.toHaveLength (/tmp/pca-verify-pmr40qot/repo/tests/doc/parse.ts:433:28)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "a1624f1bb8f518a0",
+  "infile_tests": []
+}

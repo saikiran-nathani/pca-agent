@@ -1,0 +1,57 @@
+{
+  "id": "htmlparser2-1d2f3f1",
+  "repo": "fb55/htmlparser2",
+  "url": "https://github.com/fb55/htmlparser2",
+  "licence": "MIT",
+  "commit": "1d2f3f1c361bc08fce1000f2dfc5305c8a9b3912",
+  "parent": "1765516bdf55f1287c8458ed6dd9c88648d0db73",
+  "title": "fix(stream): preserve byte order when string chunks interrupt decoding (#2542)",
+  "src_patch": "diff --git a/src/WebWritableStream.ts b/src/WebWritableStream.ts\nindex a2313c1..01ce855 100644\n--- a/src/WebWritableStream.ts\n+++ b/src/WebWritableStream.ts\n@@ -23,16 +23,21 @@ import { type Handler, Parser, type ParserOptions } from \"./Parser.js\";\n export class WebWritableStream extends WritableStream<string | Uint8Array> {\n     constructor(cbs: Partial<Handler>, options?: ParserOptions) {\n         const parser = new Parser(cbs, options);\n-        const decoder = new TextDecoder();\n+        let decoder = new TextDecoder();\n         const streamOption: TextDecodeOptions = { stream: true };\n \n         super({\n             write(chunk) {\n-                parser.write(\n-                    typeof chunk === \"string\"\n-                        ? chunk\n-                        : decoder.decode(chunk, streamOption),\n-                );\n+                if (typeof chunk === \"string\") {\n+                    const remaining = chunk ? decoder.decode() : \"\";\n+                    if (chunk && !decoder.ignoreBOM) {\n+                        // A BOM following text is part of the document content.\n+                        decoder = new TextDecoder(\"utf-8\", { ignoreBOM: true });\n+                    }\n+                    parser.write(remaining + chunk);\n+                } else {\n+                    parser.write(decoder.decode(chunk, streamOption));\n+                }\n             },\n             close() {\n                 // Flush any remaining bytes in the decoder\ndiff --git a/src/WritableStream.ts b/src/WritableStream.ts\nindex 1fa5dcf..a9163e4 100644\n--- a/src/WritableStream.ts\n+++ b/src/WritableStream.ts\n@@ -29,9 +29,11 @@ export class WritableStream extends Writable {\n         encoding: string,\n         callback: () => void,\n     ): void {\n-        this._parser.write(\n-            isBuffer(chunk, encoding) ? this._decoder.write(chunk) : chunk,\n-        );\n+        if (isBuffer(chunk, encoding)) {\n+            this._parser.write(this._decoder.write(chunk));\n+        } else {\n+            this._parser.write((chunk ? this._decoder.end() : \"\") + chunk);\n+        }\n         callback();\n     }\n \n",
+  "test_patch": "diff --git a/src/WebWritableStream.spec.ts b/src/WebWritableStream.spec.ts\nindex 9aa5e6d..7378151 100644\n--- a/src/WebWritableStream.spec.ts\n+++ b/src/WebWritableStream.spec.ts\n@@ -5,6 +5,27 @@ import type { Handler, ParserOptions } from \"./Parser.js\";\n import { WebWritableStream } from \"./WebWritableStream.js\";\n \n describe(\"WebWritableStream\", () => {\n+    it(\"should preserve a BOM when strings precede the first bytes\", async () => {\n+        const ontext = vi.fn();\n+        const writer = new WebWritableStream({ ontext }).getWriter();\n+        await writer.write(\"x\");\n+        await writer.write(new Uint8Array([0xef, 0xbb, 0xbf, 0x61]));\n+        await writer.close();\n+        expect(ontext.mock.calls.map(([text]) => text).join(\"\")).toBe(\n+            \"x\\u{FEFF}a\",\n+        );\n+    });\n+\n+    it(\"should flush incomplete bytes before a string chunk\", async () => {\n+        const ontext = vi.fn();\n+        const writer = new WebWritableStream({ ontext }).getWriter();\n+        await writer.write(new Uint8Array([0xe2, 0x82]));\n+        await writer.write(\"text\");\n+        await writer.write(new Uint8Array([0xac]));\n+        await writer.close();\n+        expect(ontext.mock.calls.map(([text]) => text).join(\"\")).toBe(\"\ufffdtext\ufffd\");\n+    });\n+\n     it(\"should decode fragmented unicode characters\", async () => {\n         const ontext = vi.fn();\n         const stream = new WebWritableStream({ ontext });\ndiff --git a/src/WritableStream.spec.ts b/src/WritableStream.spec.ts\nindex 2334816..b461ee4 100644\n--- a/src/WritableStream.spec.ts\n+++ b/src/WritableStream.spec.ts\n@@ -7,6 +7,15 @@ import type { Handler, ParserOptions } from \"./Parser.js\";\n import { WritableStream } from \"./WritableStream.js\";\n \n describe(\"WritableStream\", () => {\n+    it(\"should flush incomplete bytes before a string chunk\", () => {\n+        const ontext = vi.fn();\n+        const stream = new WritableStream({ ontext });\n+        stream.write(Buffer.from([0xe2, 0x82]));\n+        stream.write(\"text\");\n+        stream.end(Buffer.from([0xac]));\n+        expect(ontext.mock.calls.map(([text]) => text).join(\"\")).toBe(\"\ufffdtext\ufffd\");\n+    });\n+\n     it(\"should decode fragmented unicode characters\", () => {\n         const ontext = vi.fn();\n         const stream = new WritableStream({ ontext });\n",
+  "src_files": [
+    "src/WebWritableStream.ts",
+    "src/WritableStream.ts"
+  ],
+  "test_files": [
+    "src/WebWritableStream.spec.ts",
+    "src/WritableStream.spec.ts"
+  ],
+  "selector": [
+    "src/WebWritableStream.spec.ts::WebWritableStream > should flush incomplete bytes before a string chunk",
+    "src/WebWritableStream.spec.ts::WebWritableStream > should preserve a BOM when strings precede the first bytes",
+    "src/WritableStream.spec.ts::WritableStream > should flush incomplete bytes before a string chunk"
+  ],
+  "fail_to_pass": [
+    "src/WebWritableStream.spec.ts::WebWritableStream > should flush incomplete bytes before a string chunk",
+    "src/WebWritableStream.spec.ts::WebWritableStream > should preserve a BOM when strings precede the first bytes",
+    "src/WritableStream.spec.ts::WritableStream > should flush incomplete bytes before a string chunk"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/WebWritableStream.spec.ts::WebWritableStream > should preserve a BOM when strings precede the first bytes",
+      "kind": "failure",
+      "message": "expected 'xa' to be 'x\\ufeffa' // Object.is equality",
+      "text": "\nAssertionError: expected 'xa' to be 'x\\ufeffa' // Object.is equality\n\nExpected: \"x\ufeffa\"\nReceived: \"xa\"\n\n \u276f src/WebWritableStream.spec.ts:14:66\n            "
+    },
+    {
+      "test": "src/WebWritableStream.spec.ts::WebWritableStream > should flush incomplete bytes before a string chunk",
+      "kind": "failure",
+      "message": "expected 'text\u20ac' to be '\\ufffdtext\\ufffd' // Object.is equality",
+      "text": "\nAssertionError: expected 'text\u20ac' to be '\\ufffdtext\\ufffd' // Object.is equality\n\nExpected: \"text\"\nReceived: \"text\u20ac\"\n\n \u276f src/WebWritableStream.spec.ts:26:66\n            "
+    },
+    {
+      "test": "src/WritableStream.spec.ts::WritableStream > should flush incomplete bytes before a string chunk",
+      "kind": "failure",
+      "message": "expected 'text\u20ac' to be '\\ufffdtext\\ufffd' // Object.is equality",
+      "text": "\nAssertionError: expected 'text\u20ac' to be '\\ufffdtext\\ufffd' // Object.is equality\n\nExpected: \"text\"\nReceived: \"text\u20ac\"\n\n \u276f src/WritableStream.spec.ts:16:66\n            "
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "* fix(stream): preserve byte order when string chunks interrupt decoding\n\n* fix(stream): preserve BOM handling across decoder flushes\n\n* fix(stream): preserve a BOM after initial text chunks\n\n* test(stream): drop tests that pass on master\n\nThe midstream-BOM and empty-chunk cases give the same text without the\nfix.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Felix Boehm <188768+fb55@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "abc71673f5b638aa",
+  "infile_tests": []
+}

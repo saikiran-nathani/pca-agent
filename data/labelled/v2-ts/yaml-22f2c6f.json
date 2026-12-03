@@ -1,0 +1,47 @@
+{
+  "id": "yaml-22f2c6f",
+  "repo": "eemeli/yaml",
+  "url": "https://github.com/eemeli/yaml",
+  "licence": "ISC",
+  "commit": "22f2c6faddb6c3bff77ec0a8e42f169d4c0a9e48",
+  "parent": "1d902e974654523f390c2741b116ee8995b3f66a",
+  "title": "fix: In flow collections, allow []{} immediately after : with plain key (fixes #550)",
+  "src_patch": "diff --git a/src/parse/lexer.ts b/src/parse/lexer.ts\nindex bb07089..d4457df 100644\n--- a/src/parse/lexer.ts\n+++ b/src/parse/lexer.ts\n@@ -91,14 +91,13 @@ function isEmpty(ch: string) {\n   }\n }\n \n-const hexDigits = '0123456789ABCDEFabcdef'.split('')\n-const tagChars =\n-  \"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#;/?:@&=+$_.!~*'()\".split(\n-    ''\n-  )\n-const invalidFlowScalarChars = ',[]{}'.split('')\n-const invalidAnchorChars = ' ,[]{}\\n\\r\\t'.split('')\n-const isNotAnchorChar = (ch: string) => !ch || invalidAnchorChars.includes(ch)\n+const hexDigits = new Set('0123456789ABCDEFabcdef')\n+const tagChars = new Set(\n+  \"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-#;/?:@&=+$_.!~*'()\"\n+)\n+const flowIndicatorChars = new Set(',[]{}')\n+const invalidAnchorChars = new Set(' ,[]{}\\n\\r\\t')\n+const isNotAnchorChar = (ch: string) => !ch || invalidAnchorChars.has(ch)\n \n /**\n  * Splits an input string into lexical tokens, i.e. smaller strings that are\n@@ -573,7 +572,7 @@ export class Lexer {\n     while ((ch = this.buffer[++i])) {\n       if (ch === ':') {\n         const next = this.buffer[i + 1]\n-        if (isEmpty(next) || (inFlow && next === ',')) break\n+        if (isEmpty(next) || (inFlow && flowIndicatorChars.has(next))) break\n         end = i\n       } else if (isEmpty(ch)) {\n         let next = this.buffer[i + 1]\n@@ -584,15 +583,14 @@ export class Lexer {\n             next = this.buffer[i + 1]\n           } else end = i\n         }\n-        if (next === '#' || (inFlow && invalidFlowScalarChars.includes(next)))\n-          break\n+        if (next === '#' || (inFlow && flowIndicatorChars.has(next))) break\n         if (ch === '\\n') {\n           const cs = this.continueScalar(i + 1)\n           if (cs === -1) break\n           i = Math.max(i, cs - 2) // to advance, but still account for ' #'\n         }\n       } else {\n-        if (inFlow && invalidFlowScalarChars.includes(ch)) break\n+        if (inFlow && flowIndicatorChars.has(ch)) break\n         end = i\n       }\n     }\n@@ -640,7 +638,7 @@ export class Lexer {\n       case ':': {\n         const inFlow = this.flowLevel > 0\n         const ch1 = this.charAt(1)\n-        if (isEmpty(ch1) || (inFlow && invalidFlowScalarChars.includes(ch1))) {\n+        if (isEmpty(ch1) || (inFlow && flowIndicatorChars.has(ch1))) {\n           if (!inFlow) this.indentNext = this.indentValue + 1\n           else if (this.flowKey) this.flowKey = false\n           return (\n@@ -664,11 +662,11 @@ export class Lexer {\n       let i = this.pos + 1\n       let ch = this.buffer[i]\n       while (ch) {\n-        if (tagChars.includes(ch)) ch = this.buffer[++i]\n+        if (tagChars.has(ch)) ch = this.buffer[++i]\n         else if (\n           ch === '%' &&\n-          hexDigits.includes(this.buffer[i + 1]) &&\n-          hexDigits.includes(this.buffer[i + 2])\n+          hexDigits.has(this.buffer[i + 1]) &&\n+          hexDigits.has(this.buffer[i + 2])\n         ) {\n           ch = this.buffer[(i += 3)]\n         } else break\n",
+  "test_patch": "diff --git a/tests/doc/parse.ts b/tests/doc/parse.ts\nindex 9b62482..1a31932 100644\n--- a/tests/doc/parse.ts\n+++ b/tests/doc/parse.ts\n@@ -259,6 +259,20 @@ describe('flow collection keys', () => {\n       ]\n     })\n   })\n+\n+  test('empty scalar as last flow collection value (#550)', () => {\n+    const doc = YAML.parseDocument<YAML.YAMLMap, false>('{c:}')\n+    expect(doc.contents.items).toMatchObject([\n+      { key: { value: 'c' }, value: { value: null } }\n+    ])\n+  })\n+\n+  test('plain key with no space before flow collection value (#550)', () => {\n+    const doc = YAML.parseDocument<YAML.YAMLMap, false>('{c:[]}')\n+    expect(doc.contents.items).toMatchObject([\n+      { key: { value: 'c' }, value: { items: [] } }\n+    ])\n+  })\n })\n \n test('eemeli/yaml#38', () => {\n",
+  "src_files": [
+    "src/parse/lexer.ts"
+  ],
+  "test_files": [
+    "tests/doc/parse.ts"
+  ],
+  "selector": [
+    "tests/doc/parse.ts::flow collection keys > empty scalar as last flow collection value (#550)",
+    "tests/doc/parse.ts::flow collection keys > plain key with no space before flow collection value (#550)"
+  ],
+  "fail_to_pass": [
+    "tests/doc/parse.ts::flow collection keys > empty scalar as last flow collection value (#550)",
+    "tests/doc/parse.ts::flow collection keys > plain key with no space before flow collection value (#550)"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/doc/parse.ts::flow collection keys > empty scalar as last flow collection value (#550)",
+      "kind": "failure",
+      "message": "Error: expect(received).toMatchObject(expected)",
+      "text": "Error: expect(received).toMatchObject(expected)\n\n- Expected  - 3\n+ Received  + 1\n\n  Array [\n    Object {\n      \"key\": Object {\n-       \"value\": \"c\",\n+       \"value\": \"c:\",\n      },\n-     \"value\": Object {\n      \"value\": null,\n-     },\n    },\n  ]\n    at Object.toMatchObject (/tmp/pca-verify-_vasco4r/repo/tests/doc/parse.ts:265:32)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    },
+    {
+      "test": "tests/doc/parse.ts::flow collection keys > plain key with no space before flow collection value (#550)",
+      "kind": "failure",
+      "message": "Error: expect(received).toMatchObject(expected)",
+      "text": "Error: expect(received).toMatchObject(expected)\n\n- Expected  - 1\n+ Received  + 1\n\n@@ -1,9 +1,9 @@\n  Array [\n    Object {\n      \"key\": Object {\n-       \"value\": \"c\",\n+       \"value\": \"c:\",\n      },\n      \"value\": Object {\n        \"items\": Array [],\n      },\n    },\n    at Object.toMatchObject (/tmp/pca-verify-_vasco4r/repo/tests/doc/parse.ts:272:32)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "a1624f1bb8f518a0",
+  "infile_tests": []
+}

@@ -232,6 +232,8 @@ def cmd_do(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     repo = os.path.abspath(a.repo)
     if bad := _no_repo(repo):
         return bad
+    if err := _python_only(repo, "do (pure refactors)"):
+        return err, 2
     pi = ProjectIndex.open(repo)
     try:
         pi.update()
@@ -296,6 +298,8 @@ def cmd_explain(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     repo = os.path.abspath(a.repo)
     if bad := _no_repo(repo):
         return bad
+    if err := _python_only(repo, "explain"):
+        return err, 2
     pi = ProjectIndex.open(repo)
     try:
         pi.update()
@@ -355,6 +359,8 @@ def cmd_complete(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     from pca.model.client import OLLAMA_URL, ModelError
     if not os.path.isfile(a.file):
         return {"error": f"no such file: {a.file}"}, 2
+    if err := _python_only(_root_of(a.file), "complete (fill-in-the-middle)"):
+        return err, 2
     gw = Gateway(deps.make_client(a.model, os.environ.get("PCA_OLLAMA_URL", OLLAMA_URL)))
     block = bool(getattr(a, "block_mode", False))
     try:
@@ -370,11 +376,13 @@ def cmd_complete(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
 
 def cmd_check(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     from pca.check import run_static
+    from pca.lang import for_repo
     files: dict[str, str] = {}
     skipped = []
+    is_source = for_repo(a.repo).is_source
     for f in a.files:
         p = Path(a.repo, f)
-        if p.suffix != ".py":
+        if not is_source(p.name):
             skipped.append(f"{f}: not a Python file")
         elif not p.is_file():
             return {"error": f"no such file: {p}"}, 2
@@ -390,13 +398,15 @@ def cmd_check(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
 # -- rename ----------------------------------------------------------------------------------------
 
 def _python_files(repo: str) -> dict[str, str]:
+    from pca.lang import for_repo
     from pca.sandbox.verify import IGNORE
     out = {}
+    is_source = for_repo(repo).is_source
     for dirpath, dirnames, filenames in os.walk(repo):
         ignored = IGNORE(dirpath, dirnames + filenames)
         dirnames[:] = sorted(d for d in dirnames if d not in ignored)
         for fn in sorted(filenames):
-            if fn.endswith(".py") and fn not in ignored:
+            if is_source(fn) and fn not in ignored:
                 full = os.path.join(dirpath, fn)
                 if not os.path.islink(full):
                     out[os.path.relpath(full, repo).replace(os.sep, "/")] = Path(full).read_text(
@@ -408,11 +418,37 @@ def _no_repo(repo: str) -> tuple[dict, int] | None:
     return None if os.path.isdir(repo) else ({"error": f"not a directory: {repo}"}, 2)
 
 
+_ROOT_MARKERS = ("pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "package.json", ".git")
+
+
+def _python_only(repo: str, feature: str) -> dict | None:
+    """None for a Python repository; else the error naming the phase-8 boundary (decision D20)."""
+    from pca.lang import UnsupportedLanguage, for_repo
+    try:
+        lang = for_repo(repo).name
+    except UnsupportedLanguage as e:
+        lang = e.name
+    if lang == "python":
+        return None
+    return {"error": f"{feature} is Python-only in phase 8; this repository is {lang}"}
+
+
+def _root_of(path: str) -> str:
+    """The nearest directory at or above `path`'s own that holds a repository marker, else its own."""
+    start = Path(path).resolve().parent
+    for d in (start, *start.parents):
+        if any((d / m).exists() for m in _ROOT_MARKERS):
+            return str(d)
+    return str(start)
+
+
 def cmd_rename(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     from pca.pure import rename_symbol
     repo = os.path.abspath(a.repo)
     if bad := _no_repo(repo):
         return bad
+    if err := _python_only(repo, "rename (a pure refactor)"):
+        return err, 2
     files = _python_files(repo)
     r = rename_symbol(files, a.old, a.new, defined_in=a.defined_in)
     diff = "".join("".join(difflib.unified_diff(files[p].splitlines(keepends=True), t.splitlines(keepends=True),

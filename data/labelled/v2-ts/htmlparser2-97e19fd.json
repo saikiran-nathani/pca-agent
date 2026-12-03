@@ -1,0 +1,39 @@
+{
+  "id": "htmlparser2-97e19fd",
+  "repo": "fb55/htmlparser2",
+  "url": "https://github.com/fb55/htmlparser2",
+  "licence": "MIT",
+  "commit": "97e19fd906bf156a93e2292e3e56225651cc8841",
+  "parent": "5742cc49eb2fda4ed5e8bba4958fc83070da90b7",
+  "title": "fix(parser): count chunks before invoking tokenizer callbacks",
+  "src_patch": "diff --git a/src/Parser.ts b/src/Parser.ts\nindex aefc1f3..c1a7485 100644\n--- a/src/Parser.ts\n+++ b/src/Parser.ts\n@@ -872,8 +872,9 @@ export class Parser implements Callbacks {\n \n         this.buffers.push(chunk);\n         if (this.tokenizer.running) {\n-            this.tokenizer.write(chunk);\n+            // Count the chunk first, as a callback may call `reset()`.\n             this.writeIndex++;\n+            this.tokenizer.write(chunk);\n         }\n     }\n \n",
+  "test_patch": "diff --git a/src/Parser.spec.ts b/src/Parser.spec.ts\nindex 13c7aa2..620a118 100644\n--- a/src/Parser.spec.ts\n+++ b/src/Parser.spec.ts\n@@ -430,6 +430,23 @@ describe(\"API\", () => {\n         expect(events).toStrictEqual([\"\u00d7\", \"bar\", \"end\"]);\n     });\n \n+    it(\"should parse chunks queued after reset in a callback\", () => {\n+        const texts: string[] = [];\n+        const parser = new Parser({\n+            ontext(text) {\n+                texts.push(text);\n+                if (text === \"first\") parser.reset();\n+                else if (text === \"second\") parser.pause();\n+            },\n+        });\n+        parser.write(\"first\");\n+        parser.write(\"second\");\n+        parser.write(\"third\");\n+        parser.resume();\n+        parser.end();\n+        expect(texts).toStrictEqual([\"first\", \"second\", \"third\"]);\n+    });\n+\n     it(\"should support custom tokenizer\", () => {\n         class CustomTokenizer extends Tokenizer {}\n \n",
+  "src_files": [
+    "src/Parser.ts"
+  ],
+  "test_files": [
+    "src/Parser.spec.ts"
+  ],
+  "selector": [
+    "src/Parser.spec.ts::API > should parse chunks queued after reset in a callback"
+  ],
+  "fail_to_pass": [
+    "src/Parser.spec.ts::API > should parse chunks queued after reset in a callback"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/Parser.spec.ts::API > should parse chunks queued after reset in a callback",
+      "kind": "failure",
+      "message": "expected [ 'first', 'second' ] to strictly equal [ 'first', 'second', 'third' ]",
+      "text": "\nAssertionError: expected [ 'first', 'second' ] to strictly equal [ 'first', 'second', 'third' ]\n\n- Expected\n+ Received\n\n  [\n    \"first\",\n    \"second\",\n-   \"third\",\n  ]\n\n \u276f src/Parser.spec.ts:447:23\n            "
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "abc71673f5b638aa",
+  "infile_tests": []
+}

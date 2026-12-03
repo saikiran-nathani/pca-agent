@@ -1,0 +1,47 @@
+{
+  "id": "yaml-1d902e9",
+  "repo": "eemeli/yaml",
+  "url": "https://github.com/eemeli/yaml",
+  "licence": "ISC",
+  "commit": "1d902e974654523f390c2741b116ee8995b3f66a",
+  "parent": "99fc94de9b00937177b5d45e7c4abfa46fcac210",
+  "title": "fix: Do not allow tab before block collection (fixes #549)",
+  "src_patch": "diff --git a/src/compose/resolve-props.ts b/src/compose/resolve-props.ts\nindex b78b33c..9a2d146 100644\n--- a/src/compose/resolve-props.ts\n+++ b/src/compose/resolve-props.ts\n@@ -56,7 +56,7 @@ export function resolveProps(\n         if (\n           !flow &&\n           atNewline &&\n-          indicator !== 'doc-start' &&\n+          (indicator !== 'doc-start' || next?.type !== 'flow-collection') &&\n           token.source[0] === '\\t'\n         ) {\n           tab = token\n",
+  "test_patch": "diff --git a/tests/doc/errors.ts b/tests/doc/errors.ts\nindex e72439e..89d7cd7 100644\n--- a/tests/doc/errors.ts\n+++ b/tests/doc/errors.ts\n@@ -1,13 +1,22 @@\n import * as YAML from 'yaml'\n import { source } from '../_utils'\n \n-test('fail on map value indented with tab', () => {\n-  const src = 'a:\\n\\t1\\nb:\\n\\t2\\n'\n-  const doc = YAML.parseDocument(src)\n-  expect(doc.errors).not.toHaveLength(0)\n-  expect(() => String(doc)).toThrow(\n-    'Document with errors cannot be stringified'\n-  )\n+describe('tabs as indentation', () => {\n+  test('fail on map value indented with tab', () => {\n+    const src = 'a:\\n\\t1\\nb:\\n\\t2\\n'\n+    const doc = YAML.parseDocument(src)\n+    expect(doc.errors[0]).toMatchObject({ code: 'TAB_AS_INDENT' })\n+  })\n+\n+  test('block sequence with leading tab', () => {\n+    const doc = YAML.parseDocument('\\t- x')\n+    expect(doc.errors).toMatchObject([{ code: 'TAB_AS_INDENT' }])\n+  })\n+\n+  test('block map with leading tab', () => {\n+    const doc = YAML.parseDocument('\\tx: y')\n+    expect(doc.errors).toMatchObject([{ code: 'TAB_AS_INDENT' }])\n+  })\n })\n \n test('eemeli/yaml#6', () => {\n",
+  "src_files": [
+    "src/compose/resolve-props.ts"
+  ],
+  "test_files": [
+    "tests/doc/errors.ts"
+  ],
+  "selector": [
+    "tests/doc/errors.ts::tabs as indentation > block map with leading tab",
+    "tests/doc/errors.ts::tabs as indentation > block sequence with leading tab"
+  ],
+  "fail_to_pass": [
+    "tests/doc/errors.ts::tabs as indentation > block map with leading tab",
+    "tests/doc/errors.ts::tabs as indentation > block sequence with leading tab"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/doc/errors.ts::tabs as indentation > block sequence with leading tab",
+      "kind": "failure",
+      "message": "Error: expect(received).toMatchObject(expected)",
+      "text": "Error: expect(received).toMatchObject(expected)\n\n- Expected  - 5\n+ Received  + 1\n\n- Array [\n-   Object {\n-     \"code\": \"TAB_AS_INDENT\",\n-   },\n- ]\n+ Array []\n    at Object.toMatchObject (/tmp/pca-verify-k3fx7d2f/repo/tests/doc/errors.ts:13:24)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    },
+    {
+      "test": "tests/doc/errors.ts::tabs as indentation > block map with leading tab",
+      "kind": "failure",
+      "message": "Error: expect(received).toMatchObject(expected)",
+      "text": "Error: expect(received).toMatchObject(expected)\n\n- Expected  - 5\n+ Received  + 1\n\n- Array [\n-   Object {\n-     \"code\": \"TAB_AS_INDENT\",\n-   },\n- ]\n+ Array []\n    at Object.toMatchObject (/tmp/pca-verify-k3fx7d2f/repo/tests/doc/errors.ts:18:24)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "a1624f1bb8f518a0",
+  "infile_tests": []
+}

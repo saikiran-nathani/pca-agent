@@ -52,8 +52,8 @@ From `docs/design/infrastructure-notes.md` §2. Every layer has a measurement th
 ## Why the order is what it is
 
 ```
- boundary ─► the loop (M0) ─► measure with an oracle ─► build the layers ─► head-to-head (M1) ─► train (optional)
- phase 1     phase 2           phase 3                  phase 4             phase 5             phase 7
+ boundary ─► the loop (M0) ─► measure with an oracle ─► build the layers ─► head-to-head (M1) ─► any language (M5) ─► train (optional)
+ phase 1     phase 2           phase 3                  phase 4             phase 5             phase 8               phase 7
                                                                                  │
                                                   phase 6 (the audit, M2) ───────┘ runs whenever
 ```
@@ -700,6 +700,101 @@ somewhere you do not own · publishing approved by you.
 
 ---
 
+# Phase 8 — M5, any language, any task · 120–170 h · runs next, from 2026-12-01
+
+SK, 2026-12-01: *"the assistant should be able to do any coding task, irrespective of language and
+stack."* Phase 8 runs before phase 6 (which blocks nothing) and phase 7 (optional). Python stops being
+a special case and becomes the first of several language adapters (layer 7).
+
+**Decided 2026-12-01 (SK):**
+- **The verify rule stays, graded by tiers.** Every result names how it was checked: **(1)** the
+  project's existing tests · **(2)** a new test PCA wrote and SK approved, failing before the change
+  and passing after · **(3)** build, type check and lint only · **(4)** SK's review only. A tier-4
+  result is never reported as verified and never counted as a fix.
+- **Languages, by SK's own projects** (stack markers four levels deep: JS/TS in 24 folders, Python 18,
+  Rust 4, Swift/Xcode 3, C/C++ 1): **TypeScript/JavaScript first, Rust second.**
+- **Downloads allowed:** the Node and Rust base images; the tree-sitter grammars for TypeScript,
+  JavaScript and Rust; shallow clones of public TS/JS and Rust repositories for the labelled sets; each
+  set project's own npm or cargo dependencies, installed once into its image.
+- **Out of scope:** Xcode, iOS and macOS apps. They build only on macOS, and the sandbox's memory
+  containment is Linux-only (`RLIMIT_AS` is unsupported on Darwin). Swift packages that build on Linux
+  could follow.
+- **Overnight authority (2026-12-01):** Claude approves the plan if the Codex design review finds
+  nothing blocking, and the phase-end review falls back to Codex if Antigravity is not running.
+
+**Decided 2026-12-02 (SK, about 09:00),** answering the three questions the overnight run left open:
+- **Clippy is allowed:** `rustup component add clippy` into the Rust image, once. Rust's tier-3 check
+  runs `cargo check` and clippy.
+- **Corepack is allowed:** pnpm and Yarn Berry projects become usable. Each project's package manager,
+  at the version its `packageManager` field pins, is fetched once into its image from the npm
+  registry. npm workspaces, Bun and projects with no lockfile stay refused.
+- **Vitest keeps the container-only memory limit:** no per-process address-space cap. The container's
+  2 GiB memory limit holds it, and the JavaScript memory-bomb tests prove that. Python and Jest keep
+  verify's 2 GiB per-process cap.
+- **Downloads allowed** are the list above plus these two: the clippy component, and each pnpm or Yarn
+  Berry project's pinned package manager. Any other download needs SK.
+
+How they land: T22 adds clippy to `docker/rust.Dockerfile` before its end-to-end run; T33 installs pnpm
+and Yarn Berry projects through corepack; T34 turns T15's hand-run memory-bomb measurements into an
+executed test on the TypeScript set's own Vitest and Jest images.
+
+**Decided 2026-12-03 (SK):**
+- **Fix and rerun.** Vitest 5's type check writes `tsconfig.tmp.tsbuildinfo` into its own install, which
+  the read-only `/deps` refuses (TS5033), so every cheerio suite ended `error` and the board, which refused
+  `error` where PCA's own check does not, could score no cheerio fix for any agent. Both are fixed (the
+  board uses the loop's rule; Vitest images link that file into `/tmp`), and the cheerio half of the
+  TypeScript board is rerun.
+- **TypeScript's two oracle losses are accepted at the gate, as explained exceptions.** The TS dev oracle
+  delivers 8/10. `cheerio-815ba8a` loses its 702-token fix site to a 4,096-token budget already full of
+  relevant code; `dayjs-b575c81`'s fix is three calls away through an alias, with a function between them cut
+  for budget. Reaching them means changing how the budget is shared, which touches Python's 22/22, so that
+  work moves to a later context task. Any other lost dev fix still fails the gate.
+
+**What carries over, measured 2026-12-01:** the model backends, the gateway, the intent resolver and
+the plan runner name no Python tool. Parsing is tree-sitter throughout (`pca.index.project`,
+`pca.context.spans`, `pca.agent.edits`, `pca.pure.rename`, `pca.explain.dataflow`, `pca.check.chain`),
+wired to `tree_sitter_python` only. The verifier reads a JUnit XML report (`_parse_junit`), never the
+exit code. The sandbox is a Linux container, and the board harness drives any stack.
+
+**What is Python-only, and moves behind an adapter:** the grammar and its node names · the environment
+image (`docker/Dockerfile` from `python:3.12-slim`; `pca.agent.env` reads uv.lock, requirements and
+pyproject) · the runner (pytest, its node ids, `--junitxml`) · static checks (compile, ruff, mypy) ·
+coverage (coverage.py) · the pure refactors · the labelled sets.
+
+#### 8.1 · The adapter interface — 20–30 h
+One interface per language: the grammar and the node types for definitions, calls, imports and
+identifiers; the environment image recipe from lockfiles; the test command, its selector syntax and
+its JUnit XML path; the static checks; optional coverage; optional pure refactors. **Python moves
+behind it first, with no change in behaviour.**
+
+#### 8.2 · TypeScript and JavaScript — 25–35 h
+tree-sitter TypeScript, TSX and JavaScript; a Node image; npm, pnpm and yarn lockfiles; vitest and jest
+with a JUnit reporter; `tsc --noEmit` and eslint where the project configures them.
+
+#### 8.3 · Test-first, in every language — 20–30 h
+A task with no failing test: PCA writes one, SK approves it, it must fail before the change and pass
+after, and then the normal fix path runs. A test that passes before the change refuses the task.
+
+#### 8.4 · Check tiers on every result — 8–12 h
+The tier in every record, report and leaderboard row; `pca status` shows it; tier 4 never counts.
+
+#### 8.5 · Rust — 20–30 h
+tree-sitter Rust; a Rust image; Cargo.lock; cargo nextest's JUnit output, or `cargo test` through a
+converter; `cargo check` and clippy.
+
+#### 8.6 · Measured per language — 25–35 h
+A labelled set per new language (about 20 real fix commits each, split dev/held-out by repository as in
+phase 3), the oracle over each dev half, then PCA and the rivals at `qwen3-coder:30b` on each dev half,
+on the lean board's terms (B2: one seed, temperature 0, a 300 s cap).
+
+> **Phase 8 gate.** Python unchanged: the suite passes and PCA's dev number at 30B (10/22) reproduces
+> after 8.1 · for each new language, under the oracle, no dev fix is lost, the exploit corpus is refused
+> inside its image, and no test is wrongly skipped · test-first: every written test fails before the
+> change and passes after, or the task is refused · every result names its check tier, and tier 4 is
+> never counted · PCA and the rivals on each new language's dev half at 30B.
+
+---
+
 # When to stop
 
 Written before starting, because that is the only kind that works.
@@ -746,6 +841,7 @@ A risk with no stop trigger is a paragraph.
 | 5 — M1, head-to-head | 40–55 |
 | 6 — M2, the audit | 25–40 |
 | 7 — M3/M4, train and release (**optional**) | 120–160 |
+| 8 — M5, any language, any task (added 2026-12-01, runs next) | 120–170 |
 | **Remaining, without phase 7** | **211–291 h** |
 | **Remaining, with phase 7** | **331–451 h** |
 
@@ -766,3 +862,6 @@ slipping — recompute and write the new date down.
 > five of six gate checks met — but not the full layers its 103–142 hours describe: the gaps are listed
 > under each item and in results/13 §3. The dates above stay as planned until the remaining work is
 > re-estimated from those gaps.
+
+> **Actual, 2026-12-01.** Phases 3–5 are done (M1 published, results/17). Phase 8 is added and runs
+> next: 120–170 h, so **2027-01-13 → 01-30** at 20 h/week from 2026-12-02. Phase 6 follows it.

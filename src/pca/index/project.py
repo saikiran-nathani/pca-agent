@@ -21,12 +21,11 @@ import subprocess
 import tempfile
 import time
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 
-import tree_sitter_python as tsp
-from tree_sitter import Language, Parser
-
 from pca.context.spans import Index, index_source
+from pca.lang import Adapter, for_repo
 from pca.sandbox.verify import IGNORE
 
 MAX_FILE_BYTES = 1_000_000
@@ -34,7 +33,6 @@ SCHEMA_VERSION = 3
 MAX_JSON_BYTES = 200_000
 HISTORY_COMMITS = 2000
 HISTORY_WORDS_COMMITS = 20
-_PARSER = Parser(Language(tsp.language()))
 _TABLES = ("files", "symbols", "calls", "fts", "imports", "refs", "commits", "commit_files", "meta")
 _NOT_INDEXED_IN_FTS = ("imports", "module")
 
@@ -120,7 +118,7 @@ def _path_words(path: str) -> str:
     return split_words(re.sub(r"[/_.\-]", " ", path))
 
 
-def _walk(root: str):
+def _walk(root: str, is_source: Callable[[str], bool]):
     for dirpath, dirnames, filenames in os.walk(root):
         ignored = IGNORE(dirpath, dirnames + filenames)
         dirnames[:] = sorted(d for d in dirnames if d not in ignored)
@@ -129,7 +127,7 @@ def _walk(root: str):
                 continue
             full = os.path.join(dirpath, fn)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
-            if fn.endswith(".py") or _config_kind(rel):
+            if is_source(rel) or _config_kind(rel):
                 yield full, rel
 
 
@@ -159,97 +157,6 @@ def _is_ignored(rel: str, rules: tuple[list[str], list[str]]) -> bool:
     if any(fnmatch.fnmatch(d, pat) for d in parts[:-1] for pat in dirs):
         return True
     return any(fnmatch.fnmatch(parts[-1], p) or fnmatch.fnmatch(rel, p) for p in pats)
-
-
-def _module_name(path: str) -> tuple[str, bool]:
-    mod = path[:-3] if path.endswith(".py") else path
-    if mod.startswith("src/"):
-        mod = mod[4:]
-    mod = mod.replace("/", ".")
-    is_init = mod == "__init__" or mod.endswith(".__init__")
-    if is_init:
-        mod = mod[: -len("__init__")].rstrip(".")
-    return mod, is_init
-
-
-def _resolve_relative(path: str, dots: int, rest: str) -> str:
-    mod, is_init = _module_name(path)
-    parts = mod.split(".") if mod else []
-    if not is_init:
-        parts = parts[:-1]
-    drop = dots - 1
-    if drop > len(parts):
-        return "." * dots + rest
-    base = parts[: len(parts) - drop]
-    return ".".join(base + ([rest] if rest else []))
-
-
-def _import_rows(node, path: str) -> list[tuple]:
-    line = node.start_point[0] + 1
-
-    def one(n) -> tuple[str, str]:
-        if n.type == "aliased_import":
-            nm, al = n.child_by_field_name("name"), n.child_by_field_name("alias")
-            return (nm.text.decode() if nm else "", al.text.decode() if al else "")
-        return (n.text.decode(), "")
-
-    rows = []
-    if node.type == "import_statement":
-        for ch in node.named_children:
-            if ch.type in ("dotted_name", "aliased_import"):
-                m, a = one(ch)
-                rows.append((path, m, "", a, line))
-        return rows
-    mod_node = node.child_by_field_name("module_name")
-    if mod_node is None:
-        return rows
-    if mod_node.type == "relative_import":
-        dots = 0
-        rest = ""
-        for ch in mod_node.children:
-            if ch.type == "import_prefix":
-                dots = ch.text.decode().count(".")
-            elif ch.type == "dotted_name":
-                rest = ch.text.decode()
-        module = _resolve_relative(path, dots, rest)
-    else:
-        module = mod_node.text.decode()
-    if any(ch.type == "wildcard_import" for ch in node.children):
-        rows.append((path, module, "*", "", line))
-    for ch in node.children_by_field_name("name"):
-        n, a = one(ch)
-        rows.append((path, module, n, a, line))
-    return rows
-
-
-def _analyse(data: bytes, path: str):
-    """(imports, refs, raise-message words by line) from one tree-sitter pass."""
-    imports: list[tuple] = []
-    refs: set[tuple] = set()
-    messages: list[tuple[int, str]] = []
-    stack = [(_PARSER.parse(data).root_node, False)]
-    while stack:
-        node, in_raise = stack.pop()
-        t = node.type
-        if t in ("import_statement", "import_from_statement"):
-            imports.extend(_import_rows(node, path))
-        elif t == "identifier":
-            par = node.parent
-            is_def_name = (
-                par is not None
-                and par.type in ("function_definition", "class_definition")
-                and (nm := par.child_by_field_name("name")) is not None
-                and nm.start_byte == node.start_byte
-            )
-            if not is_def_name:
-                refs.add((node.text.decode("utf-8", "replace"), path, node.start_point[0] + 1))
-        elif t == "string_content" and in_raise:
-            messages.append((node.start_point[0] + 1, split_words(node.text.decode("utf-8", "replace"))))
-        if t == "raise_statement":
-            in_raise = True
-        for ch in node.children:
-            stack.append((ch, in_raise))
-    return imports, sorted(refs), messages
 
 
 _CONFIG_EXT = {
@@ -362,13 +269,17 @@ _COLS = "s.path, s.kind, s.name, s.short, s.start, s.end, s.doc"
 
 
 class ProjectIndex:
-    def __init__(self, repo: str, db_path: str, conn: sqlite3.Connection):
+    def __init__(
+        self, repo: str, db_path: str, conn: sqlite3.Connection, adapter: Adapter | None = None
+    ):
         self.repo = repo
         self.db_path = db_path
         self._conn = conn
+        self.adapter = adapter if adapter is not None else for_repo(repo)
 
     @classmethod
     def open(cls, repo: str, db_path: str | None = None) -> ProjectIndex:
+        adapter = for_repo(repo)
         db_path = str(db_path) if db_path is not None else default_db_path(repo)
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         conn = sqlite3.connect(db_path)
@@ -380,12 +291,21 @@ class ProjectIndex:
             version = 1 if conn.execute(
                 "SELECT 1 FROM sqlite_master WHERE name = 'files'"
             ).fetchone() else 0
-        if 0 < version < SCHEMA_VERSION:
+        stale = 0 < version < SCHEMA_VERSION
+        if version == SCHEMA_VERSION:
+            row = conn.execute("SELECT value FROM meta WHERE key = 'lang'").fetchone()
+            # D17: a version-3 index built before phase 8 has no 'lang' row; it is Python.
+            stale = (row[0] if row is not None else "python") != adapter.name
+        if stale:
             for t in _TABLES:
                 conn.execute(f"DROP TABLE IF EXISTS {t}")
         conn.executescript(_SCHEMA)
         conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
-        return cls(repo, db_path, conn)
+        row = conn.execute("SELECT value FROM meta WHERE key = 'lang'").fetchone()
+        if row is None or row[0] != adapter.name:
+            conn.execute("INSERT OR REPLACE INTO meta VALUES ('lang', ?)", (adapter.name,))
+            conn.commit()
+        return cls(repo, db_path, conn, adapter)
 
     def close(self) -> None:
         self._conn.close()
@@ -407,10 +327,11 @@ class ProjectIndex:
         known = dict(c.execute("SELECT path, sha FROM files"))
         seen: set[str] = set()
         rules = _load_gitignore(self.repo)
+        analyse = self.adapter.syntax().analyse
         with c:
             self._update_history()
             hist = self._history_words()
-            for full, rel in _walk(self.repo):
+            for full, rel in _walk(self.repo, self.adapter.is_source):
                 st.files_seen += 1
                 if _is_ignored(rel, rules):
                     st.files_skipped += 1
@@ -418,8 +339,8 @@ class ProjectIndex:
                 if os.path.islink(full) or os.path.getsize(full) > MAX_FILE_BYTES:
                     st.files_skipped += 1
                     continue
-                is_py = rel.endswith(".py")
-                if not is_py and _config_kind(rel) == "json" and os.path.getsize(full) > MAX_JSON_BYTES:
+                is_src = self.adapter.is_source(rel)
+                if not is_src and _config_kind(rel) == "json" and os.path.getsize(full) > MAX_JSON_BYTES:
                     st.files_skipped += 1
                     continue
                 with open(full, "rb") as fh:
@@ -429,7 +350,7 @@ class ProjectIndex:
                     seen.add(rel)
                     continue
                 keys = None
-                if not is_py:
+                if not is_src:
                     keys = _config_symbols(rel, data)
                     if keys is None:
                         st.files_skipped += 1
@@ -456,7 +377,7 @@ class ProjectIndex:
                     continue
                 idx = Index(self.repo)
                 index_source(rel, data, idx)
-                imports, refs, messages = _analyse(data, rel)
+                imports, refs, messages = analyse(data, rel)
                 c.executemany("INSERT INTO imports VALUES (?,?,?,?,?)", imports)
                 c.executemany("INSERT INTO refs VALUES (?,?,?)", refs)
                 for sp in idx.by_path.get(rel, []):
@@ -564,8 +485,9 @@ class ProjectIndex:
             head = out.strip() if out and out.strip() else None
         if head is None:
             if stored is not None:
-                for t in ("commits", "commit_files", "meta"):
+                for t in ("commits", "commit_files"):
                     c.execute(f"DELETE FROM {t}")
+                c.execute("DELETE FROM meta WHERE key = 'head'")
                 self._refresh_hist({})
             return
         if stored is not None and stored[0] == head:

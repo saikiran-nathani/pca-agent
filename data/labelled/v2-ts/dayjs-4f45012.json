@@ -1,0 +1,39 @@
+{
+  "id": "dayjs-4f45012",
+  "repo": "iamkun/dayjs",
+  "url": "https://github.com/iamkun/dayjs",
+  "licence": "MIT",
+  "commit": "4f4501256fa1bc72128aae1d841bbd782df86aed",
+  "parent": "0a910564d76dc7c128da8e0d85d8e11ebdb5660b",
+  "title": "fix: fix timezone plugin to get correct locale setting (#2420)",
+  "src_patch": "diff --git a/src/plugin/timezone/index.js b/src/plugin/timezone/index.js\nindex c8f8a46..832fb4a 100644\n--- a/src/plugin/timezone/index.js\n+++ b/src/plugin/timezone/index.js\n@@ -97,7 +97,7 @@ export default (o, c, d) => {\n     const date = this.toDate()\n     const target = date.toLocaleString('en-US', { timeZone: timezone })\n     const diff = Math.round((date - new Date(target)) / 1000 / 60)\n-    let ins = d(target).$set(MS, this.$ms)\n+    let ins = d(target, { locale: this.$L }).$set(MS, this.$ms)\n       .utcOffset((-Math.round(date.getTimezoneOffset() / 15) * 15) - diff, true)\n     if (keepLocalTime) {\n       const newOffset = ins.utcOffset()\n@@ -120,7 +120,7 @@ export default (o, c, d) => {\n       return oldStartOf.call(this, units, startOf)\n     }\n \n-    const withoutTz = d(this.format('YYYY-MM-DD HH:mm:ss:SSS'))\n+    const withoutTz = d(this.format('YYYY-MM-DD HH:mm:ss:SSS'), { locale: this.$L })\n     const startOfWithoutTz = oldStartOf.call(withoutTz, units, startOf)\n     return startOfWithoutTz.tz(this.$x.$timezone, true)\n   }\n",
+  "test_patch": "diff --git a/test/plugin/timezone.test.js b/test/plugin/timezone.test.js\nindex 2b28cc3..c4529c6 100644\n--- a/test/plugin/timezone.test.js\n+++ b/test/plugin/timezone.test.js\n@@ -318,4 +318,15 @@ describe('startOf and endOf', () => {\n     const endOfDay = originalDay.endOf('day')\n     expect(endOfDay.valueOf()).toEqual(originalDay.valueOf())\n   })\n+\n+  it('preserves locality when tz is called', () => {\n+    const tzWithoutLocality = dayjs.tz('2023-02-17 00:00:00', NY)\n+    const tzWithLocality = dayjs.tz('2023-02-17 00:00:00', NY).locale({\n+      name: 'locale_test',\n+      weekStart: 3\n+    })\n+\n+    expect(tzWithoutLocality.startOf('week').format('YYYY-MM-DD')).toEqual('2023-02-12')\n+    expect(tzWithLocality.startOf('week').format('YYYY-MM-DD')).toEqual('2023-02-15')\n+  })\n })\n",
+  "src_files": [
+    "src/plugin/timezone/index.js"
+  ],
+  "test_files": [
+    "test/plugin/timezone.test.js"
+  ],
+  "selector": [
+    "test/plugin/timezone.test.js::startOf and endOf > preserves locality when tz is called"
+  ],
+  "fail_to_pass": [
+    "test/plugin/timezone.test.js::startOf and endOf > preserves locality when tz is called"
+  ],
+  "baseline_failures": [
+    {
+      "test": "test/plugin/timezone.test.js::startOf and endOf > preserves locality when tz is called",
+      "kind": "failure",
+      "message": "Error: expect(received).toEqual(expected)",
+      "text": "Error: expect(received).toEqual(expected)\n\nExpected value to equal:\n  \"2023-02-15\"\nReceived:\n  \"2023-02-12\"\n    at Object.<anonymous> (/tmp/pca-verify-uln5ktel/repo/test/plugin/timezone.test.js:330:65)\n    at Object.asyncFn (/deps/node_modules/jest-jasmine2/build/jasmine_async.js:82:37)\n    at /deps/node_modules/jest-jasmine2/build/queue_runner.js:52:12\n    at new Promise (<anonymous>)\n    at mapper (/deps/node_modules/jest-jasmine2/build/queue_runner.js:39:19)\n    at /deps/node_modules/jest-jasmine2/build/queue_runner.js:73:82"
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-ts",
+  "body": "Signed-off-by: Tim Sanderson <tim.sanderson@grow.com>\nCo-authored-by: Tim Sanderson <tim.sanderson@grow.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "a6eb97592c2df40b",
+  "infile_tests": []
+}

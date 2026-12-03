@@ -1,0 +1,127 @@
+{
+  "id": "cheerio-815ba8a",
+  "repo": "cheeriojs/cheerio",
+  "url": "https://github.com/cheeriojs/cheerio",
+  "licence": "MIT",
+  "commit": "815ba8a01d0975e62f0ba8effdd18034f437c933",
+  "parent": "3c9db60229eb73192ce084305f13ef71530aa762",
+  "title": "fix: preserve sibling links when inserting existing nodes",
+  "src_patch": "diff --git a/src/api/manipulation.ts b/src/api/manipulation.ts\nindex 2c8c8e1..41250b0 100644\n--- a/src/api/manipulation.ts\n+++ b/src/api/manipulation.ts\n@@ -134,51 +134,37 @@ function uniqueSplice(\n     spliceCount,\n     ...newElems,\n   ];\n-  const prev = spliceIdx === 0 ? null : array[spliceIdx - 1];\n-  const next =\n-    spliceIdx + spliceCount >= array.length\n-      ? null\n-      : array[spliceIdx + spliceCount];\n-\n   /*\n    * Before splicing in new elements, ensure they do not already appear in the\n    * current array.\n    */\n-  for (let idx = 0; idx < newElems.length; ++idx) {\n-    const node = newElems[idx];\n-    const oldParent = node.parent;\n-\n-    if (oldParent) {\n-      const oldSiblings: AnyNode[] = oldParent.children;\n-      const prevIdx = oldSiblings.indexOf(node);\n-\n-      if (prevIdx !== -1) {\n-        oldParent.children.splice(prevIdx, 1);\n-        if (parent === oldParent && spliceIdx > prevIdx) {\n-          spliceArgs[0]--;\n-        }\n+  for (const node of newElems) {\n+    if (node.parent === parent) {\n+      const prevIdx = array.indexOf(node);\n+      if (prevIdx !== -1 && spliceArgs[0] > prevIdx) {\n+        spliceArgs[0]--;\n       }\n     }\n+    removeElement(node);\n+  }\n \n-    node.parent = parent;\n-\n-    if (node.prev) {\n-      node.prev.next = node.next ?? null;\n-    }\n-\n-    if (node.next) {\n-      node.next.prev = node.prev ?? null;\n-    }\n+  const start = spliceArgs[0];\n+  const prev = start === 0 ? null : array[start - 1];\n+  const next =\n+    start + spliceCount >= array.length ? null : array[start + spliceCount];\n \n+  for (let idx = 0; idx < newElems.length; ++idx) {\n+    const node = newElems[idx];\n+    node.parent = parent;\n     node.prev = idx === 0 ? prev : newElems[idx - 1];\n     node.next = idx === newElems.length - 1 ? next : newElems[idx + 1];\n   }\n \n   if (prev) {\n-    prev.next = newElems[0];\n+    prev.next = newElems[0] ?? next;\n   }\n   if (next) {\n-    next.prev = newElems[newElems.length - 1];\n+    next.prev = newElems[newElems.length - 1] ?? prev;\n   }\n   return array.splice(...spliceArgs);\n }\n",
+  "test_patch": "diff --git a/src/api/manipulation.spec.ts b/src/api/manipulation.spec.ts\nindex 3f17ab1..cb3c267 100644\n--- a/src/api/manipulation.spec.ts\n+++ b/src/api/manipulation.spec.ts\n@@ -17,6 +17,134 @@ describe('$(...)', () => {\n     $fruits = $('#fruits');\n   });\n \n+  describe('insertion sibling links', () => {\n+    it.each([\n+      {\n+        name: 'append the last child again',\n+        move: (doc: CheerioAPI) => doc('main').append(doc('#e')),\n+        order: 'abcde',\n+      },\n+      {\n+        name: 'prepend the first child again',\n+        move: (doc: CheerioAPI) => doc('main').prepend(doc('#a')),\n+        order: 'abcde',\n+      },\n+      {\n+        name: 'insert an existing next sibling after the target',\n+        move: (doc: CheerioAPI) => doc('#b').after(doc('#c')),\n+        order: 'abcde',\n+      },\n+      {\n+        name: 'insert an existing previous sibling before the target',\n+        move: (doc: CheerioAPI) => doc('#c').before(doc('#b')),\n+        order: 'abcde',\n+      },\n+      {\n+        name: 'move the last child to the beginning',\n+        move: (doc: CheerioAPI) => doc('main').prepend(doc('#e')),\n+        order: 'eabcd',\n+      },\n+      {\n+        name: 'move the first child to the end',\n+        move: (doc: CheerioAPI) => doc('main').append(doc('#a')),\n+        order: 'bcdea',\n+      },\n+      {\n+        name: 'move children from both sides of the insertion point',\n+        move: (doc: CheerioAPI) => doc('#d').before(doc('#a, #b, #e')),\n+        order: 'cabed',\n+      },\n+      {\n+        name: 'move children in reverse selection order',\n+        move: (doc: CheerioAPI) =>\n+          doc('#d').before([doc('#e')[0], doc('#b')[0], doc('#a')[0]]),\n+        order: 'cebad',\n+      },\n+      {\n+        name: 'append empty content',\n+        move: (doc: CheerioAPI) => doc('main').append(''),\n+        order: 'abcde',\n+      },\n+      {\n+        name: 'prepend empty content',\n+        move: (doc: CheerioAPI) => doc('main').prepend(''),\n+        order: 'abcde',\n+      },\n+      {\n+        name: 'insert empty content after a child',\n+        move: (doc: CheerioAPI) => doc('#c').after(''),\n+        order: 'abcde',\n+      },\n+      {\n+        name: 'insert empty content before a child',\n+        move: (doc: CheerioAPI) => doc('#c').before(''),\n+        order: 'abcde',\n+      },\n+      {\n+        name: 'replace a child with empty content',\n+        move: (doc: CheerioAPI) => doc('#c').replaceWith(''),\n+        order: 'abde',\n+      },\n+    ])('should preserve links when we $name', ({ move, order }) => {\n+      const doc = load(\n+        '<main><i id=\"a\"></i><i id=\"b\"></i><i id=\"c\"></i><i id=\"d\"></i><i id=\"e\"></i></main>',\n+      );\n+      const parent = doc('main')[0];\n+      const original = new Map(\n+        doc('main')\n+          .children()\n+          .get()\n+          .map((node) => [doc(node).attr('id'), node]),\n+      );\n+\n+      move(doc);\n+\n+      const children = doc('main').contents().get();\n+      expect(children.map((node) => doc(node).attr('id')).join('')).toBe(order);\n+      for (const [index, node] of children.entries()) {\n+        expect(node).toBe(original.get(order[index]));\n+        expect(node.parent).toBe(parent);\n+        expect(node.prev).toBe(children[index - 1] ?? null);\n+        expect(node.next).toBe(children[index + 1] ?? null);\n+      }\n+    });\n+\n+    it.each([\n+      '<section id=\"wrapper\"></section><i id=\"target\"></i>',\n+      '<i id=\"target\"></i><section id=\"wrapper\"></section>',\n+    ])('should preserve links around an existing wrapper: %s', (content) => {\n+      const doc = load(`<main>${content}<i id=\"tail\"></i></main>`);\n+      const wrapper = doc('#wrapper');\n+      const target = doc('#target');\n+      const tail = doc('#tail');\n+\n+      target.wrap(wrapper);\n+\n+      expect(doc('main').children().get()).toEqual([wrapper[0], tail[0]]);\n+      expect(wrapper.children()[0]).toBe(target[0]);\n+      expect(wrapper[0].prev).toBeNull();\n+      expect(wrapper[0].next).toBe(tail[0]);\n+      expect(tail[0].prev).toBe(wrapper[0]);\n+      expect(tail[0].next).toBeNull();\n+    });\n+\n+    it('should retain text and comment links when moving an element', () => {\n+      const doc = load(\n+        '<main>lead<i id=\"a\"></i><!--middle--><i id=\"b\"></i>tail</main>',\n+      );\n+      doc('#b').before(doc('#a'));\n+\n+      expect(doc('main').html()).toBe(\n+        'lead<!--middle--><i id=\"a\"></i><i id=\"b\"></i>tail',\n+      );\n+      const children = doc('main').contents().get();\n+      for (const [index, node] of children.entries()) {\n+        expect(node.prev).toBe(children[index - 1] ?? null);\n+        expect(node.next).toBe(children[index + 1] ?? null);\n+      }\n+    });\n+  });\n+\n   describe('.wrap', () => {\n     it('(Cheerio object) : should insert the element and add selected element(s) as its child', () => {\n       const $redFruits = $('<div class=\"red-fruits\"></div>');\n",
+  "src_files": [
+    "src/api/manipulation.ts"
+  ],
+  "test_files": [
+    "src/api/manipulation.spec.ts"
+  ],
+  "selector": [
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links around an existing wrapper: <i id=\"target\"></i><section id=\"wrapper\"></section>",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links around an existing wrapper: <section id=\"wrapper\"></section><i id=\"target\"></i>",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we append empty content",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we append the last child again",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert an existing next sibling after t\u2026",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert an existing previous sibling bef\u2026",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert empty content after a child",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert empty content before a child",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we move children from both sides of the in\u2026",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we prepend empty content",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we prepend the first child again",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we replace a child with empty content"
+  ],
+  "fail_to_pass": [
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links around an existing wrapper: <i id=\"target\"></i><section id=\"wrapper\"></section>",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links around an existing wrapper: <section id=\"wrapper\"></section><i id=\"target\"></i>",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we append empty content",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we append the last child again",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert an existing next sibling after t\u2026",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert an existing previous sibling bef\u2026",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert empty content after a child",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert empty content before a child",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we move children from both sides of the in\u2026",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we prepend empty content",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we prepend the first child again",
+    "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we replace a child with empty content"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we append the last child again",
+      "kind": "failure",
+      "message": "expected null to be Element{ \u2026(12) } // Object.is equality",
+      "text": "\nAssertionError: expected null to be Element{ \u2026(12) } // Object.is equality\n\n- Expected:\n<i\n  id=\"e\"\n/>\n\n+ Received:\nnull\n\n \u276f src/api/manipulation.spec.ts:108:27\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we prepend the first child again",
+      "kind": "failure",
+      "message": "expected Element{ \u2026(12) } to be null // Object.is equality",
+      "text": "\nAssertionError: expected Element{ \u2026(12) } to be null // Object.is equality\n\n- Expected:\nnull\n\n+ Received:\n<i\n  id=\"a\"\n/>\n\n \u276f src/api/manipulation.spec.ts:107:27\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert an existing next sibling after t\u2026",
+      "kind": "failure",
+      "message": "expected Element{ \u2026(12) } to be Element{ \u2026(12) } // Object.is equality",
+      "text": "\nAssertionError: expected Element{ \u2026(12) } to be Element{ \u2026(12) } // Object.is equality\n\n- Expected\n+ Received\n\n  <i\n-   id=\"b\"\n+   id=\"c\"\n  />\n\n \u276f src/api/manipulation.spec.ts:107:27\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert an existing previous sibling bef\u2026",
+      "kind": "failure",
+      "message": "expected Element{ \u2026(12) } to be Element{ \u2026(12) } // Object.is equality",
+      "text": "\nAssertionError: expected Element{ \u2026(12) } to be Element{ \u2026(12) } // Object.is equality\n\n- Expected\n+ Received\n\n  <i\n-   id=\"b\"\n+   id=\"c\"\n  />\n\n \u276f src/api/manipulation.spec.ts:108:27\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we move children from both sides of the in\u2026",
+      "kind": "failure",
+      "message": "expected 'abecd' to be 'cabed' // Object.is equality",
+      "text": "\nAssertionError: expected 'abecd' to be 'cabed' // Object.is equality\n\nExpected: \"cabed\"\nReceived: \"abecd\"\n\n \u276f src/api/manipulation.spec.ts:103:69\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we append empty content",
+      "kind": "failure",
+      "message": "expected undefined to be null // Object.is equality",
+      "text": "\nAssertionError: expected undefined to be null // Object.is equality\n\n- Expected:\nnull\n\n+ Received:\nundefined\n\n \u276f src/api/manipulation.spec.ts:108:27\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we prepend empty content",
+      "kind": "failure",
+      "message": "expected undefined to be null // Object.is equality",
+      "text": "\nAssertionError: expected undefined to be null // Object.is equality\n\n- Expected:\nnull\n\n+ Received:\nundefined\n\n \u276f src/api/manipulation.spec.ts:107:27\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert empty content after a child",
+      "kind": "failure",
+      "message": "expected undefined to be Element{ \u2026(12) } // Object.is equality",
+      "text": "\nAssertionError: expected undefined to be Element{ \u2026(12) } // Object.is equality\n\n- Expected:\n<i\n  id=\"d\"\n/>\n\n+ Received:\nundefined\n\n \u276f src/api/manipulation.spec.ts:108:27\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we insert empty content before a child",
+      "kind": "failure",
+      "message": "expected undefined to be Element{ \u2026(12) } // Object.is equality",
+      "text": "\nAssertionError: expected undefined to be Element{ \u2026(12) } // Object.is equality\n\n- Expected:\n<i\n  id=\"c\"\n/>\n\n+ Received:\nundefined\n\n \u276f src/api/manipulation.spec.ts:108:27\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links when we replace a child with empty content",
+      "kind": "failure",
+      "message": "expected undefined to be Element{ \u2026(12) } // Object.is equality",
+      "text": "\nAssertionError: expected undefined to be Element{ \u2026(12) } // Object.is equality\n\n- Expected:\n<i\n  id=\"d\"\n/>\n\n+ Received:\nundefined\n\n \u276f src/api/manipulation.spec.ts:108:27\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links around an existing wrapper: <section id=\"wrapper\"></section><i id=\"target\"></i>",
+      "kind": "failure",
+      "message": "expected Element{ \u2026(12) } to be null",
+      "text": "\nAssertionError: expected Element{ \u2026(12) } to be null\n\n- Expected:\nnull\n\n+ Received:\n<section\n  id=\"wrapper\"\n>\n  <i\n    id=\"target\"\n  />\n</section>\n\n \u276f src/api/manipulation.spec.ts:125:31\n            "
+    },
+    {
+      "test": "src/api/manipulation.spec.ts::$(...) > insertion sibling links > should preserve links around an existing wrapper: <i id=\"target\"></i><section id=\"wrapper\"></section>",
+      "kind": "failure",
+      "message": "expected Element{ \u2026(12) } to be null",
+      "text": "\nAssertionError: expected Element{ \u2026(12) } to be null\n\n- Expected:\nnull\n\n+ Received:\n<section\n  id=\"wrapper\"\n>\n  <i\n    id=\"target\"\n  />\n</section>\n\n \u276f src/api/manipulation.spec.ts:125:31\n            "
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-ts",
+  "body": "Detach incoming nodes before selecting their new neighbors, adjusting the\ninsertion index against the current child array. Reconnect adjacent nodes\nwhen the inserted content is empty.\n\nCover adjacent moves, reordered groups, existing wrappers, empty content,\nand text/comment siblings while preserving node identity.",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "3b6ca117510c7697",
+  "infile_tests": []
+}

@@ -1,0 +1,39 @@
+{
+  "id": "dayjs-361be5c",
+  "repo": "iamkun/dayjs",
+  "url": "https://github.com/iamkun/dayjs",
+  "licence": "MIT",
+  "commit": "361be5c7c628614ee833d710acbe154a598b904d",
+  "parent": "a9d7d0398d22ebd4bfc3812ca0134a97606d54d9",
+  "title": "fix(locale): add meridiem in `ar` locale (#2418)",
+  "src_patch": "diff --git a/src/locale/ar.js b/src/locale/ar.js\nindex a7025c4..f418379 100644\n--- a/src/locale/ar.js\n+++ b/src/locale/ar.js\n@@ -2,6 +2,7 @@\n import dayjs from 'dayjs'\n \n const months = '\u064a\u0646\u0627\u064a\u0631_\u0641\u0628\u0631\u0627\u064a\u0631_\u0645\u0627\u0631\u0633_\u0623\u0628\u0631\u064a\u0644_\u0645\u0627\u064a\u0648_\u064a\u0648\u0646\u064a\u0648_\u064a\u0648\u0644\u064a\u0648_\u0623\u063a\u0633\u0637\u0633_\u0633\u0628\u062a\u0645\u0628\u0631_\u0623\u0643\u062a\u0648\u0628\u0631_\u0646\u0648\u0641\u0645\u0628\u0631_\u062f\u064a\u0633\u0645\u0628\u0631'.split('_')\n+\n const symbolMap = {\n   1: '\u0661',\n   2: '\u0662',\n@@ -36,6 +37,7 @@ const locale = {\n   months,\n   monthsShort: months,\n   weekStart: 6,\n+  meridiem: hour => (hour > 12 ? '\u0645' : '\u0635'),\n   relativeTime: {\n     future: '\u0628\u0639\u062f %s',\n     past: '\u0645\u0646\u0630 %s',\n",
+  "test_patch": "diff --git a/test/locale/ar.test.js b/test/locale/ar.test.js\nindex 3f9f60f..2b5a57d 100644\n--- a/test/locale/ar.test.js\n+++ b/test/locale/ar.test.js\n@@ -50,3 +50,13 @@ it('RelativeTime: Time from X gets formatted', () => {\n       .toBe(t[2])\n   })\n })\n+\n+it('Format meridiem with locale function', () => {\n+  for (let i = 0; i <= 23; i += 1) {\n+    const hour = dayjs()\n+      .startOf('day')\n+      .add(i, 'hour')\n+    const meridiem = i > 12 ? '\u0645' : '\u0635'\n+    expect(hour.locale('ar').format('A')).toBe(`${meridiem}`)\n+  }\n+})\n",
+  "src_files": [
+    "src/locale/ar.js"
+  ],
+  "test_files": [
+    "test/locale/ar.test.js"
+  ],
+  "selector": [
+    "test/locale/ar.test.js::Format meridiem with locale function"
+  ],
+  "fail_to_pass": [
+    "test/locale/ar.test.js::Format meridiem with locale function"
+  ],
+  "baseline_failures": [
+    {
+      "test": "test/locale/ar.test.js::Format meridiem with locale function",
+      "kind": "failure",
+      "message": "Error: expect(received).toBe(expected) // Object.is equality",
+      "text": "Error: expect(received).toBe(expected) // Object.is equality\n\nExpected value to be:\n  \"\u0635\"\nReceived:\n  \"AM\"\n    at Object.<anonymous> (/tmp/pca-verify-6pj4_z2b/repo/test/locale/ar.test.js:60:43)\n    at Object.asyncFn (/deps/node_modules/jest-jasmine2/build/jasmine_async.js:82:37)\n    at /deps/node_modules/jest-jasmine2/build/queue_runner.js:52:12\n    at new Promise (<anonymous>)\n    at mapper (/deps/node_modules/jest-jasmine2/build/queue_runner.js:39:19)\n    at /deps/node_modules/jest-jasmine2/build/queue_runner.js:73:82"
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-ts",
+  "body": "",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "a6eb97592c2df40b",
+  "infile_tests": []
+}

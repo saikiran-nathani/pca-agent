@@ -19,6 +19,7 @@ from pca.agent.edits import _diff, build_patch, parse_creates, parse_edits
 from pca.agent.loop import (
     Attempt,
     FixResult,
+    _evidence,
     _failure_text,
     _write_json,
     build_prompt,
@@ -26,6 +27,8 @@ from pca.agent.loop import (
     nodeid_from_junit,
 )
 from pca.context.spans import build_context, index
+from pca.lang import for_repo
+from pca.lang.tiers import checked_by_of, tier_for_state, tier_of
 from pca.model.client import ModelError, PromptTooLong
 from pca.plan.fixplan import plan_fix
 from pca.plan.journal import Journal
@@ -83,10 +86,12 @@ class CallBudget:
 
 
 def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None, attempts_per_node=2,
-              calls: CallBudget | None = None, log=lambda m: None) -> Callable[[StepInput], StepResult]:
+              calls: CallBudget | None = None, reports: dict | None = None,
+              log=lambda m: None) -> Callable[[StepInput], StepResult]:
     """`calls`: a budget shared by every node. Once it is spent, a node is left as it was without asking the model,
     and the check node decides -- a budget, not an error."""
     cache: dict[str, object] = {}
+    lang = for_repo(repo)  # the prompt's wording: the repository's language, as in the plain loop
 
     def verify(patch, sel):
         key = f"{json.dumps(list(sel))}\n{patch or ''}"
@@ -106,6 +111,8 @@ def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None,
                 return StepResult(False, detail=f"the whole suite did not complete ({full.status})")
             if broke:
                 return StepResult(False, detail=f"breaks {len(broke)} test(s) that passed before: {', '.join(broke[:6])}")
+        if reports is not None:
+            reports["check"] = rep  # the selected-test report of the patch that passed the check
         return StepResult(True, {}, 0, "the selected tests pass and the suite does not regress")
 
     def budget_spent(node_id: str, tried: int) -> str:
@@ -136,7 +143,7 @@ def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None,
                     + ". Change the code there if the failure needs it; if it does not, answer with that span unchanged.\n\n")
             if feedback:
                 note += f"ABOUT YOUR LAST ANSWER: {feedback}\n\n"
-            prompt = build_prompt(ctx.text, _failure_text(base), [], note)
+            prompt = build_prompt(ctx.text, _failure_text(base), [], note, lang=lang)
             try:
                 got = propose(prompt, n)
             except PromptTooLong as e:  # this node's context is too big: a failure of the step, not an outage
@@ -212,20 +219,23 @@ def usable_suite_base(report) -> bool:
 
 
 def snapshot_preimages(repo: str, run_dir: str) -> dict[str, str]:
-    """sha256 of every non-ignored .py file as the run starts; written once, read back on a resume."""
+    """sha256 of every non-ignored source file as the run starts; written once, read back on a resume."""
     from pca.sandbox.verify import IGNORE
     path = os.path.join(run_dir, "preimages-start.json")
     if os.path.exists(path):
         with open(path, encoding="utf-8") as fh:
             return json.load(fh)
+    is_source = for_repo(repo).is_source
     out: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(repo):
         ignored = IGNORE(dirpath, dirnames + filenames)
         dirnames[:] = sorted(d for d in dirnames if d not in ignored)
         for f in filenames:
-            if f.endswith(".py") and f not in ignored:
-                p = os.path.join(dirpath, f)
-                rel = os.path.relpath(p, repo).replace(os.sep, "/")
+            if f in ignored:
+                continue
+            p = os.path.join(dirpath, f)
+            rel = os.path.relpath(p, repo).replace(os.sep, "/")
+            if is_source(rel):
                 out[rel] = hashlib.sha256(Path(p).read_bytes()).hexdigest()
     _write(path, json.dumps(out, indent=2, sort_keys=True))
     return out
@@ -254,6 +264,23 @@ def finish_run(run_dir: str, repo: str, selector, summary, start: dict[str, str]
          "preimages": pre}, indent=2))
     _write(os.path.join(run_dir, "state.json"), json.dumps({"status": "fixed", **state}, indent=2))
     return "fixed", f"{len(summary.done)} node(s) done"
+
+
+def _stamp(run_dir: str, fields: dict) -> None:
+    """Add the tier, checked_by, evidence and regression to the state.json finish_run wrote."""
+    path = os.path.join(run_dir, "state.json")
+    with open(path, encoding="utf-8") as fh:
+        state = json.load(fh)
+    state.update(fields)
+    _write(path, json.dumps(state, indent=2))
+
+
+def _read_state(run_dir: str) -> dict:
+    path = os.path.join(run_dir, "state.json")
+    if not os.path.exists(path):
+        return {}
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
 
 
 def _plan_attempts(jpath: str) -> list[Attempt]:
@@ -295,8 +322,10 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
         return FixResult("unseeded", run_dir, [], detail="; ".join(plan.questions) or "no code site found")
     jpath = os.path.join(run_dir, "plan-journal.jsonl")
     calls = CallBudget(os.path.join(run_dir, "plan-calls.json"), max_calls) if max_calls is not None else None
+    reports: dict = {}
     summary = run_plan(plan, make_step(repo, selector, propose, verifier, suite=suite, suite_base=suite_base,
-                                       attempts_per_node=attempts_per_node, calls=calls, log=log),
+                                       attempts_per_node=attempts_per_node, calls=calls, reports=reports,
+                                       log=log),
                        jpath, workers=1, max_failures=2, max_size=1,
                        # An outage stops the run (and an eval batch) instead of being scored as a failure,
                        # exactly as the plain loop does: "the model could not" and "the server was off"
@@ -307,10 +336,16 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
     if calls is not None:
         extra["model_calls"] = {"limit": calls.limit, "spent": calls.spent}
     status, detail = finish_run(run_dir, repo, selector, summary, start, extra=extra or None)
-    patch = Path(run_dir, "final.diff").read_text() if status == "fixed" else None
-    if patch is not None:
-        return FixResult(status, run_dir, attempts, final_patch=patch, detail=detail)
-    return FixResult(status, run_dir, attempts, detail=detail)
+    patch = Path(run_dir, "final.diff").read_text() if status == "fixed" else ""
+    after = reports.get("check")
+    if patch and after is None:  # a plan resumed past its check node: verify the final patch once
+        after = verifier(patch, selector)
+    evidence = _evidence(status, selector, baseline, after, patch)
+    tier, checked_by = tier_of(evidence), checked_by_of(evidence)
+    regression = {"checked": suite_base is not None, "regressed_attempts": []}
+    _stamp(run_dir, {"tier": tier, "checked_by": checked_by, "evidence": evidence, "regression": regression})
+    return FixResult(status, run_dir, attempts, final_patch=patch, detail=detail, tier=tier,
+                     checked_by=checked_by, evidence=evidence, regression=regression)
 
 
 # How many edit nodes a plan holds, measured on dev with qwen3-coder:30b.
@@ -364,6 +399,7 @@ def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4,
         st["fallback"] = {"run_dir": sub, "status": status, "detail": detail, "max_calls": left}
         _write_json(state_path, st)
 
+    p: FixResult | None = None
     t1 = time.monotonic()
     if fb.get("status") not in (None, "running"):
         status, detail = fb["status"], fb.get("detail", "")  # finished before: nothing runs again
@@ -393,5 +429,12 @@ def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4,
              "plan_steps": len(steps), "plan_seconds": round(time.monotonic() - t1, 1)}
     fixed = status == "fixed"
     patch = Path(sub, "final.diff").read_text() if fixed else ""
+    if p is not None:
+        tier, checked_by, evidence, regression = p.tier, p.checked_by, p.evidence, p.regression
+    else:  # finished before: the plan folder's state.json holds what fix_with_plan stamped
+        ps = _read_state(sub)
+        tier, checked_by = tier_for_state(ps), ps.get("checked_by", "")
+        evidence, regression = ps.get("evidence") or {}, ps.get("regression")
     return FixResult(status, sub if fixed else run_dir, r.attempts + steps, final_patch=patch,
-                     detail=f"the loop: {r.detail}; the plan: {detail}", best=best, fallback=info)
+                     detail=f"the loop: {r.detail}; the plan: {detail}", best=best, fallback=info,
+                     tier=tier, checked_by=checked_by, evidence=evidence, regression=regression)

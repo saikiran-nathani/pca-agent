@@ -1,0 +1,39 @@
+{
+  "id": "htmlparser2-8cfe1b8",
+  "repo": "fb55/htmlparser2",
+  "url": "https://github.com/fb55/htmlparser2",
+  "licence": "MIT",
+  "commit": "8cfe1b888a7cdb4c151ce222ba7785a0ab69d9c4",
+  "parent": "dcafeac3dab88e90fd9cf92913692af088a699a1",
+  "title": "fix(parser): preserve prototype-named attributes (#2541)",
+  "src_patch": "diff --git a/src/Parser.ts b/src/Parser.ts\nindex 8b83d26..f01a148 100644\n--- a/src/Parser.ts\n+++ b/src/Parser.ts\n@@ -649,7 +649,16 @@ export class Parser implements Callbacks {\n         );\n \n         if (this.attribs && !Object.hasOwn(this.attribs, this.attribname)) {\n-            this.attribs[this.attribname] = this.attribvalue;\n+            if (this.attribname === \"__proto__\") {\n+                Object.defineProperty(this.attribs, this.attribname, {\n+                    value: this.attribvalue,\n+                    writable: true,\n+                    enumerable: true,\n+                    configurable: true,\n+                });\n+            } else {\n+                this.attribs[this.attribname] = this.attribvalue;\n+            }\n         }\n         this.attribvalue = \"\";\n     }\n",
+  "test_patch": "diff --git a/src/Parser.spec.ts b/src/Parser.spec.ts\nindex 0ba1e2a..1c4d7fc 100644\n--- a/src/Parser.spec.ts\n+++ b/src/Parser.spec.ts\n@@ -21,6 +21,25 @@ function countArrayReads(parser: Parser, key: string, run: () => void): number {\n }\n \n describe(\"API\", () => {\n+    it(\"should preserve prototype-named attributes\", () => {\n+        const onopentag = vi.fn<Handler[\"onopentag\"]>();\n+        new Parser({ onopentag }).end(\n+            '<div __proto__=\"first\" __proto__=\"second\" constructor=\"third\"></div>',\n+        );\n+\n+        const expected = {\n+            [\"__proto__\"]: \"first\",\n+            constructor: \"third\",\n+        };\n+        expect(onopentag).toHaveBeenCalledWith(\"div\", expected, false);\n+        const attributes = onopentag.mock.calls[0][1];\n+        expect(Object.keys(attributes)).toStrictEqual([\n+            \"__proto__\",\n+            \"constructor\",\n+        ]);\n+        expect(Object.getPrototypeOf(attributes)).toBe(Object.prototype);\n+    });\n+\n     it(\"should work without callbacks\", () => {\n         const cbs: Partial<Handler> = { onerror: vi.fn() };\n         const p = new Parser(cbs, {\n",
+  "src_files": [
+    "src/Parser.ts"
+  ],
+  "test_files": [
+    "src/Parser.spec.ts"
+  ],
+  "selector": [
+    "src/Parser.spec.ts::API > should preserve prototype-named attributes"
+  ],
+  "fail_to_pass": [
+    "src/Parser.spec.ts::API > should preserve prototype-named attributes"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/Parser.spec.ts::API > should preserve prototype-named attributes",
+      "kind": "failure",
+      "message": "expected \"vi.fn()\" to be called with arguments: [ 'div', \u2026(2) ]  Received:    1st vi.fn() call:    [     \"div\",     { -     \"__proto__\": \"first\",       \"constructor\": \"third\",     },     false,   ]   Number of calls: 1 ",
+      "text": "\nAssertionError: expected \"vi.fn()\" to be called with arguments: [ 'div', \u2026(2) ]\n\nReceived:\n\n  1st vi.fn() call:\n\n  [\n    \"div\",\n    {\n-     \"__proto__\": \"first\",\n      \"constructor\": \"third\",\n    },\n    false,\n  ]\n\n\nNumber of calls: 1\n\n \u276f src/Parser.spec.ts:34:27\n            "
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "* fix(parser): preserve prototype-named attributes\n\n* test(parser): test __proto__ attributes once\n\nBoth xmlMode rows, the per-character writes and the parseDocument test\nall reach the same attribute handling in onattribend.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Felix Boehm <188768+fb55@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "abc71673f5b638aa",
+  "infile_tests": []
+}

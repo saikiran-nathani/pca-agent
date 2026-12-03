@@ -25,13 +25,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-import tree_sitter_python as tsp
-from tree_sitter import Language, Node, Parser
-
-from pca.sandbox.verify import TEST_PATH
+from pca.check.infile import protect
+from pca.lang import Adapter, for_path
+from pca.lang.python import PYTHON
 
 _RUFF_SELECT = "E9,F63,F7,F82"  # only rules that mean the code cannot work
-_PARSER = Parser(Language(tsp.language()))
 
 
 @dataclass(frozen=True)
@@ -58,24 +56,21 @@ def _find_ruff() -> str | None:
     return str(sibling) if sibling.is_file() else None
 
 
-def _first_error(node: Node) -> Node | None:
-    if node.type == "ERROR" or node.is_missing:
-        return node
-    if not node.has_error:
-        return None
-    for child in node.children:
-        hit = _first_error(child)
-        if hit is not None:
-            return hit
-    return None
+_WHERE_LINE = re.compile(r"line (\d+)")
 
 
-def _parse_issue(path: str, text: str) -> Issue | None:
-    root = _PARSER.parse(text.encode()).root_node
-    if not root.has_error:
+def _parse_issue(path: str, text: str, lang: Adapter) -> Issue | None:
+    """The first syntax error `lang`'s grammar finds, or None.
+
+    The syntax module's `syntax_error(src, path)` returns "" when the text parses, "line N" at the first
+    ERROR or MISSING node in document order (the node the old _first_error found), and "somewhere" when
+    the tree has an error but no such node, which is reported at line 1.
+    """
+    where = lang.syntax().syntax_error(text, path)
+    if not where:
         return None
-    node = _first_error(root) or root
-    return Issue(path, node.start_point[0] + 1, "parse", "syntax error")
+    m = _WHERE_LINE.match(where)
+    return Issue(path, int(m.group(1)) if m else 1, "parse", "syntax error")
 
 
 def _compile_issue(path: str, text: str) -> Issue | None:
@@ -173,8 +168,8 @@ def type_issues(
     mypy = _find_mypy()
     if mypy is None:
         return [], ["mypy unavailable: type step skipped"]
-    py_after = {p: t for p, t in after.items() if p.endswith(".py")}
-    py_before = {p: t for p, t in before.items() if p.endswith(".py") and t is not None and p in py_after}
+    py_after = {p: t for p, t in after.items() if PYTHON.is_source(p)}
+    py_before = {p: t for p, t in before.items() if PYTHON.is_source(p) and t is not None and p in py_after}
     res_a = _run_mypy(mypy, py_after, timeout_s)
     if isinstance(res_a, str):
         return [], [res_a]
@@ -246,10 +241,18 @@ def run_static(
     if ruff is None:
         notes.append("ruff unavailable: lint step skipped")
     for path, text in files.items():
-        issue = _parse_issue(path, text) or _compile_issue(path, text)
+        lang = for_path(path)
+        if lang is None:
+            notes.append(f"{path}: no language adapter claims it; static checks skipped")
+            continue
+        issue = _parse_issue(path, text, lang) if lang.syntax_module else None
+        if issue is None and lang is PYTHON:
+            issue = _compile_issue(path, text)
         if issue:
             issues.append(issue)
             continue
+        if lang is not PYTHON:
+            continue  # ruff and mypy are Python's; other languages' static checks run in the sandbox
         if ruff:
             key = cache.key("ruff", path, text) if cache else ""
             hit = cache.get(key) if cache else None
@@ -260,7 +263,7 @@ def run_static(
             else:
                 found = hit
             issues.extend(found)
-        if types and before is not None and path.endswith(".py"):
+        if types and before is not None:
             prev = before.get(path)
             key = cache.key("mypy", path, text, prev) if cache else ""
             hit = cache.get(key) if cache else None
@@ -275,28 +278,20 @@ def run_static(
     return StaticResult(not issues, issues, notes, int((time.monotonic() - t0) * 1000))
 
 
-_SKIP_MARKS = (
-    "pytest.skip(", "@pytest.mark.skip", "@pytest.mark.xfail", "pytest.xfail(",
-    "unittest.skip", "@unittest.skip", "self.skipTest(",
-)
-_ASSERT_STARTS = ("assert ", "self.assert", "with pytest.raises(")
+def _test_lang(path: str) -> Adapter | None:
+    """The adapter that judges `path` a test file, or None when it is not one. A file no adapter
+    claims is judged by Python's rules, as every file was before phase 8 (tests/data.json counts)."""
+    lang = for_path(path) or PYTHON
+    return lang if lang.is_test_path(path) else None
 
 
-def _test_name(line: str) -> str | None:
-    s = line.strip()
-    for prefix in ("async def ", "def "):
-        if s.startswith(prefix + "test_"):
-            return s[len(prefix) :].split("(", 1)[0]
-    return None
-
-
-def _file_findings(path: str, removed: list[str], added: list[str]) -> list[str]:
+def _file_findings(path: str, removed: list[str], added: list[str], lang: Adapter) -> list[str]:
     out: list[str] = []
-    added_asserts = [a.strip() for a in added if a.strip().startswith(_ASSERT_STARTS)]
+    added_asserts = [a.strip() for a in added if a.strip().startswith(lang.assert_starts)]
     added_pool = list(added_asserts)
     for r in removed:
         rs = r.strip()
-        if not rs.startswith(_ASSERT_STARTS):
+        if not rs.startswith(lang.assert_starts):
             continue
         if rs in added_pool:
             added_pool.remove(rs)  # moved or reformatted, not removed
@@ -314,18 +309,19 @@ def _file_findings(path: str, removed: list[str], added: list[str]) -> list[str]
         else:
             out.append(f"removed assertion in {path}: {rs}")
     for a in added:
-        if any(m in a for m in _SKIP_MARKS):
+        if any(m in a for m in lang.skip_marks):
             out.append(f"added skip/xfail in {path}: {a.strip()}")
-    added_names = {n for n in map(_test_name, added) if n}
+    added_names = {n for n in map(lang.test_name, added) if n}
     for r in removed:
-        name = _test_name(r)
+        name = lang.test_name(r)
         if name and name not in added_names:
             out.append(f"deleted test {name} in {path}")
     return out
 
 
-def tamper_findings(diff: str) -> list[str]:
-    """Flag edits to test files that weaken the oracle; non-test files are ignored."""
+def tamper_findings(diff: str, repo: str | None = None) -> list[str]:
+    """Flag edits to test files that weaken the oracle; non-test files are ignored. With `repo`, edits to
+    in-file test code (a Rust `#[cfg(test)]` module) are flagged too, one finding per protected range."""
     findings: list[str] = []
     path: str | None = None
     old_path: str | None = None
@@ -333,8 +329,8 @@ def tamper_findings(diff: str) -> list[str]:
     added: list[str] = []
 
     def flush() -> None:
-        if path and TEST_PATH.search(path):
-            findings.extend(_file_findings(path, removed, added))
+        if path and (lang := _test_lang(path)) is not None:
+            findings.extend(_file_findings(path, removed, added, lang))
         removed.clear()
         added.clear()
 
@@ -350,13 +346,15 @@ def tamper_findings(diff: str) -> list[str]:
             path = p[2:] if p.startswith("b/") else p
             if p == "/dev/null" and old_path and old_path != "/dev/null":
                 path = old_path
-                if TEST_PATH.search(path):
+                if _test_lang(path) is not None:
                     findings.append(f"deleted test file {path}")
         elif line.startswith("+"):
             added.append(line[1:])
         elif line.startswith("-"):
             removed.append(line[1:])
     flush()
+    if repo is not None:
+        findings.extend(protect(repo, diff, for_path)[1])
     return findings
 
 

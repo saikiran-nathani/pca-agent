@@ -1,0 +1,63 @@
+{
+  "id": "htmlparser2-649a241",
+  "repo": "fb55/htmlparser2",
+  "url": "https://github.com/fb55/htmlparser2",
+  "licence": "MIT",
+  "commit": "649a2414c88f376aad4fe8f2073897b0259e6135",
+  "parent": "729780cd17d6924f1467a1c653c259e05ec13fb3",
+  "title": "fix(tokenizer): finish and resume completed input only once",
+  "src_patch": "diff --git a/src/Tokenizer.ts b/src/Tokenizer.ts\nindex 205d79a..c7f0fe9 100644\n--- a/src/Tokenizer.ts\n+++ b/src/Tokenizer.ts\n@@ -207,6 +207,8 @@ export default class Tokenizer {\n \n     private currentSequence: Uint8Array = Sequences.Empty;\n     private sequenceIndex = 0;\n+    /** Indicates whether the end of the input has been handled. */\n+    private finished = false;\n     /** Indicates whether the tokenizer has been paused. */\n     running = true;\n \n@@ -1001,6 +1003,7 @@ export default class Tokenizer {\n     }\n \n     private finish() {\n+        this.finished = true;\n         if (this.state === State.InEntity) {\n             this.entityDecoder.end();\n             this.state = this.baseState;\n@@ -1148,6 +1151,7 @@ export default class Tokenizer {\n         this.currentSequence = Sequences.Empty;\n         this.sequenceIndex = 0;\n         this.running = true;\n+        this.finished = false;\n         this.offset = 0;\n     }\n \n@@ -1158,7 +1162,7 @@ export default class Tokenizer {\n     }\n \n     end(): void {\n-        if (this.running) this.finish();\n+        if (this.running && !this.finished) this.finish();\n     }\n \n     pause(): void {\n@@ -1167,7 +1171,7 @@ export default class Tokenizer {\n \n     resume(): void {\n         this.running = true;\n-        if (this.index < this.buffer.length + this.offset) {\n+        if (!this.finished && this.index < this.buffer.length + this.offset) {\n             this.parse();\n         }\n     }\n",
+  "test_patch": "diff --git a/src/Parser.spec.ts b/src/Parser.spec.ts\nindex 7233034..87a2fd2 100644\n--- a/src/Parser.spec.ts\n+++ b/src/Parser.spec.ts\n@@ -288,6 +288,52 @@ describe(\"API\", () => {\n         expect(closed).toStrictEqual([\"c\", \"b\"]);\n     });\n \n+    it.each([\"abc\", \"<!--ab\", \"&amp\"])(\n+        \"should only handle the end of %s once after pause/resume\",\n+        (input) => {\n+            const events: string[] = [];\n+            const parser = new Parser({\n+                ontext(data) {\n+                    events.push(data);\n+                    parser.pause();\n+                },\n+                oncomment(data) {\n+                    events.push(data);\n+                    parser.pause();\n+                },\n+                onend() {\n+                    events.push(\"end\");\n+                },\n+            });\n+            parser.end(input);\n+            parser.resume();\n+            const first = [...events];\n+            parser.resume();\n+            expect(events).toStrictEqual(first);\n+            expect(events.filter((event) => event === \"end\")).toHaveLength(1);\n+            parser.reset();\n+            parser.end(\"next\");\n+            parser.resume();\n+            expect(events.slice(first.length)).toStrictEqual([\"next\", \"end\"]);\n+        },\n+    );\n+\n+    it(\"should not parse an entity suffix again after end\", () => {\n+        const events: string[] = [];\n+        const parser = new Parser({\n+            ontext: (data) => {\n+                events.push(data);\n+            },\n+            onend: () => {\n+                events.push(\"end\");\n+            },\n+        });\n+        parser.end(\"&timesbar\");\n+        expect(events).toStrictEqual([\"\u00d7\", \"bar\", \"end\"]);\n+        parser.resume();\n+        expect(events).toStrictEqual([\"\u00d7\", \"bar\", \"end\"]);\n+    });\n+\n     it(\"should support custom tokenizer\", () => {\n         class CustomTokenizer extends Tokenizer {}\n \n",
+  "src_files": [
+    "src/Tokenizer.ts"
+  ],
+  "test_files": [
+    "src/Parser.spec.ts"
+  ],
+  "selector": [
+    "src/Parser.spec.ts::API > should not parse an entity suffix again after end",
+    "src/Parser.spec.ts::API > should only handle the end of &amp once after pause/resume",
+    "src/Parser.spec.ts::API > should only handle the end of <!--ab once after pause/resume",
+    "src/Parser.spec.ts::API > should only handle the end of abc once after pause/resume"
+  ],
+  "fail_to_pass": [
+    "src/Parser.spec.ts::API > should not parse an entity suffix again after end",
+    "src/Parser.spec.ts::API > should only handle the end of &amp once after pause/resume",
+    "src/Parser.spec.ts::API > should only handle the end of <!--ab once after pause/resume",
+    "src/Parser.spec.ts::API > should only handle the end of abc once after pause/resume"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/Parser.spec.ts::API > should only handle the end of abc once after pause/resume",
+      "kind": "failure",
+      "message": "expected [ 'abc', 'end', 'end' ] to strictly equal [ 'abc', 'end' ]",
+      "text": "\nAssertionError: expected [ 'abc', 'end', 'end' ] to strictly equal [ 'abc', 'end' ]\n\n- Expected\n+ Received\n\n  [\n    \"abc\",\n    \"end\",\n+   \"end\",\n  ]\n\n \u276f src/Parser.spec.ts:312:28\n            "
+    },
+    {
+      "test": "src/Parser.spec.ts::API > should only handle the end of <!--ab once after pause/resume",
+      "kind": "failure",
+      "message": "expected [ Array(6) ] to strictly equal [ 'ab', 'end', 'ab', 'end' ]",
+      "text": "\nAssertionError: expected [ Array(6) ] to strictly equal [ 'ab', 'end', 'ab', 'end' ]\n\n- Expected\n+ Received\n\n  [\n    \"ab\",\n    \"end\",\n    \"ab\",\n    \"end\",\n+   \"ab\",\n+   \"end\",\n  ]\n\n \u276f src/Parser.spec.ts:312:28\n            "
+    },
+    {
+      "test": "src/Parser.spec.ts::API > should only handle the end of &amp once after pause/resume",
+      "kind": "failure",
+      "message": "expected [ '&', 'end', 'end', 'end' ] to strictly equal [ '&', 'end', 'end' ]",
+      "text": "\nAssertionError: expected [ '&', 'end', 'end', 'end' ] to strictly equal [ '&', 'end', 'end' ]\n\n- Expected\n+ Received\n\n  [\n    \"&\",\n    \"end\",\n    \"end\",\n+   \"end\",\n  ]\n\n \u276f src/Parser.spec.ts:312:28\n            "
+    },
+    {
+      "test": "src/Parser.spec.ts::API > should not parse an entity suffix again after end",
+      "kind": "failure",
+      "message": "expected [ '\u00d7', 'bar', 'end', 'bar', 'end' ] to strictly equal [ '\u00d7', 'bar', 'end' ]",
+      "text": "\nAssertionError: expected [ '\u00d7', 'bar', 'end', 'bar', 'end' ] to strictly equal [ '\u00d7', 'bar', 'end' ]\n\n- Expected\n+ Received\n\n  [\n    \"\u00d7\",\n    \"bar\",\n    \"end\",\n+   \"bar\",\n+   \"end\",\n  ]\n\n \u276f src/Parser.spec.ts:334:24\n            "
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "EOF entity decoding can leave the cursor before the end of the buffer. Prevent resume from parsing that suffix again as well as preventing a second finish.\n\nCo-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "12835d12ee06eb8f",
+  "infile_tests": []
+}

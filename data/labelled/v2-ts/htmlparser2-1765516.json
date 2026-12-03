@@ -1,0 +1,39 @@
+{
+  "id": "htmlparser2-1765516",
+  "repo": "fb55/htmlparser2",
+  "url": "https://github.com/fb55/htmlparser2",
+  "licence": "MIT",
+  "commit": "1765516bdf55f1287c8458ed6dd9c88648d0db73",
+  "parent": "97e19fd906bf156a93e2292e3e56225651cc8841",
+  "title": "fix(parser): stop closing a stack reset by a callback",
+  "src_patch": "diff --git a/src/Parser.ts b/src/Parser.ts\nindex c1a7485..0d6557b 100644\n--- a/src/Parser.ts\n+++ b/src/Parser.ts\n@@ -625,10 +625,11 @@ export class Parser implements Callbacks {\n                     ? -1\n                     : this.stack.lastIndexOf(name);\n             if (pos !== -1) {\n-                for (let index = this.stack.length - 1; index > pos; index--) {\n+                // A callback may have reset the stack.\n+                while (this.stack.length > pos + 1) {\n                     this.popElement(true);\n                 }\n-                this.popElement(false);\n+                if (this.stack.length === pos + 1) this.popElement(false);\n             } else if (this.htmlMode && name === \"p\") {\n                 // Implicit open before close\n                 this.emitOpenTag(\"p\");\n",
+  "test_patch": "diff --git a/src/Parser.spec.ts b/src/Parser.spec.ts\nindex 620a118..f187521 100644\n--- a/src/Parser.spec.ts\n+++ b/src/Parser.spec.ts\n@@ -447,6 +447,18 @@ describe(\"API\", () => {\n         expect(texts).toStrictEqual([\"first\", \"second\", \"third\"]);\n     });\n \n+    it(\"should stop closing elements after reset in onclosetag\", () => {\n+        const closed: string[] = [];\n+        const parser = new Parser({\n+            onclosetag(name) {\n+                closed.push(name);\n+                if (name === \"c\") parser.reset();\n+            },\n+        });\n+        parser.write(\"<a><b><c></a>\");\n+        expect(closed).toStrictEqual([\"c\"]);\n+    });\n+\n     it(\"should support custom tokenizer\", () => {\n         class CustomTokenizer extends Tokenizer {}\n \n",
+  "src_files": [
+    "src/Parser.ts"
+  ],
+  "test_files": [
+    "src/Parser.spec.ts"
+  ],
+  "selector": [
+    "src/Parser.spec.ts::API > should stop closing elements after reset in onclosetag"
+  ],
+  "fail_to_pass": [
+    "src/Parser.spec.ts::API > should stop closing elements after reset in onclosetag"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/Parser.spec.ts::API > should stop closing elements after reset in onclosetag",
+      "kind": "failure",
+      "message": "expected [ 'c', undefined, undefined ] to strictly equal [ 'c' ]",
+      "text": "\nAssertionError: expected [ 'c', undefined, undefined ] to strictly equal [ 'c' ]\n\n- Expected\n+ Received\n\n  [\n    \"c\",\n+   undefined,\n+   undefined,\n  ]\n\n \u276f src/Parser.spec.ts:459:24\n            "
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "Use the matched element's position as the loop bound, so a reset inside\na close callback ends the loop without an extra condition per implied close.\n\nCo-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "abc71673f5b638aa",
+  "infile_tests": []
+}

@@ -72,7 +72,7 @@ def parse_spans(prompt: str) -> list[Shown]:
     out, i = [], 0
     while i < len(lines):
         m = _HDR.match(lines[i])
-        f = re.match(r"^(`{3,})python\s*$", lines[i + 1]) if m and i + 1 < len(lines) else None
+        f = re.match(r"^(`{3,})(?:python|ts|rust)\s*$", lines[i + 1]) if m and i + 1 < len(lines) else None
         if m and f:
             close = re.compile(rf"^ {{0,3}}`{{{len(f.group(1))},}}\s*$")
             j, body = i + 2, []
@@ -296,17 +296,26 @@ def layer(oracle: Oracle, result) -> tuple[str, str]:
 
 
 def cmd_oracle(a: argparse.Namespace, log) -> tuple[dict, int]:
+    """`pca eval oracle`: the loop with the oracle on every item of a split, of v1 or of `--set NAME`
+    (D6). Each record carries the set, split, language and image key, and the run's evidence (D3)."""
     from pca.agent.bridge import ContainerVerifier, VerifierUnavailable
     from pca.agent.env import suite_args
     from pca.agent.loop import fix
     from pca.cli import RUNS_ROOT
     from pca.eval import store
-    items = L.load_all(split=a.split)
+    set_name = getattr(a, "set", None)
+    if set_name is not None:
+        try:
+            L.set_dir(set_name)
+        except ValueError as e:
+            return {"error": str(e)}, 2
+    items = L.load_all(split=a.split, set=set_name)
     if getattr(a, "items", ""):
         wanted = set(a.items.split(","))
         items = [i for i in items if i.id in wanted]
     if not items:
-        return {"error": f"no {a.split} items in {L.DATA_DIR}; run `pca eval harvest` first"}, 2
+        return {"error": f"no {a.split} items in {L.set_dir(set_name or L.DATASET)}; "
+                         "run `pca eval harvest` first"}, 2
     rows = []
     for item in items:
         checkout = L.checkout_path(item, L.default_root())
@@ -318,6 +327,7 @@ def cmd_oracle(a: argparse.Namespace, log) -> tuple[dict, int]:
         except VerifierUnavailable as e:
             rows.append({"item": item.id, "status": "no verifier", "layer": "harness: env", "detail": str(e)[:200]})
             continue
+        tags = store.run_tags(item, set_name, a.split, getattr(verifier, "image", None))
         oracle = Oracle(item, checkout)
         run_dir = RUNS_ROOT / f"oracle-{item.id}-{time.strftime('%Y%m%d-%H%M%S')}"
         try:
@@ -327,15 +337,17 @@ def cmd_oracle(a: argparse.Namespace, log) -> tuple[dict, int]:
             row = {"item": item.id, "status": "crash", "attempts": 0, "layer": "harness: crash",
                    "detail": f"{type(e).__name__}: {e}"[:300], "budget": a.budget, "run_dir": str(run_dir)}
             rows.append(row)
-            store.record("oracle", item.id, {k: v for k, v in row.items() if k != "item"})
+            store.record("oracle", item.id, {**{k: v for k, v in row.items() if k != "item"},
+                                             "evidence": {}, **tags})
             continue
         where, detail = layer(oracle, r)
         row = {"item": item.id, "status": r.status, "attempts": len(r.attempts), "layer": where,
                "detail": detail[:300], "budget": a.budget, "run_dir": str(run_dir)}
         rows.append(row)
-        store.record("oracle", item.id, {k: v for k, v in row.items() if k != "item"})
+        store.record("oracle", item.id, {**{k: v for k, v in row.items() if k != "item"},
+                                         "evidence": r.evidence, **tags})
     lost: dict[str, int] = {}
     for r in rows:
         lost[r["layer"]] = lost.get(r["layer"], 0) + 1
-    return {"split": a.split, "items": len(items), "delivered": lost.get("delivered", 0), "by_layer": lost,
-            "rows": rows}, 0
+    return {"split": a.split, "set": set_name or L.DATASET, "items": len(items),
+            "delivered": lost.get("delivered", 0), "by_layer": lost, "rows": rows}, 0

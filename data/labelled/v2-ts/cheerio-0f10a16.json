@@ -1,0 +1,39 @@
+{
+  "id": "cheerio-0f10a16",
+  "repo": "cheeriojs/cheerio",
+  "url": "https://github.com/cheeriojs/cheerio",
+  "licence": "MIT",
+  "commit": "0f10a16b83815267c5a8f71fa897bb08e24bfadf",
+  "parent": "0aecc7cb10d014b76692ec461b91aaa32c31f25b",
+  "title": "fix(attributes): coerce `.val()` values to strings before matching options",
+  "src_patch": "diff --git a/src/api/attributes.ts b/src/api/attributes.ts\nindex 4378730..2e44188 100644\n--- a/src/api/attributes.ts\n+++ b/src/api/attributes.ts\n@@ -802,7 +802,9 @@ export function val<T extends AnyNode>(\n         const options = this.find('option');\n         options.removeAttr('selected');\n \n-        const values = typeof value === 'object' ? value : [value];\n+        // Coerce to strings, so numbers passed from JavaScript still match.\n+        const values =\n+          typeof value === 'object' ? value.map(String) : [String(value)];\n         for (const el of options) {\n           /*\n            * Resolve an option's value the same way the getter does: the\n",
+  "test_patch": "diff --git a/src/api/attributes.spec.ts b/src/api/attributes.spec.ts\nindex f81774e..aae6ba6 100644\n--- a/src/api/attributes.spec.ts\n+++ b/src/api/attributes.spec.ts\n@@ -769,6 +769,17 @@ describe('$(...)', () => {\n       const element = $('select#multi').val(['1', '3', '4']);\n       expect(element.val()).toHaveLength(3);\n     });\n+    it('(value): on select should match numbers against option values', () => {\n+      const $select = load(\n+        '<select><option value=\"1\">a</option><option value=\"2\">b</option></select>',\n+      )('select');\n+      expect($select.val(2 as never).val()).toBe('2');\n+      expect(\n+        $('select#multi')\n+          .val([2, 4] as never)\n+          .val(),\n+      ).toStrictEqual(['2', '4']);\n+    });\n   });\n \n   describe('.removeAttr', () => {\n",
+  "src_files": [
+    "src/api/attributes.ts"
+  ],
+  "test_files": [
+    "src/api/attributes.spec.ts"
+  ],
+  "selector": [
+    "src/api/attributes.spec.ts::$(...) > .val > (value): on select should match numbers against option values"
+  ],
+  "fail_to_pass": [
+    "src/api/attributes.spec.ts::$(...) > .val > (value): on select should match numbers against option values"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/api/attributes.spec.ts::$(...) > .val > (value): on select should match numbers against option values",
+      "kind": "failure",
+      "message": "expected '1' to be '2' // Object.is equality",
+      "text": "\nAssertionError: expected '1' to be '2' // Object.is equality\n\nExpected: \"2\"\nReceived: \"1\"\n\n \u276f src/api/attributes.spec.ts:776:45\n            "
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-ts",
+  "body": "jQuery coerces numbers, and the selector that `.val(value)` built until\n#5325 did too; the direct comparison does not, so `val(2)` from\nJavaScript selected nothing.\n\nCo-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "3b6ca117510c7697",
+  "infile_tests": []
+}

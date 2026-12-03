@@ -27,18 +27,18 @@ builder can use them without the model having to reproduce them.
 
 from __future__ import annotations
 
+import inspect
 import math
 import os
+import posixpath
 import re
+import shutil
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
-import tree_sitter_python as tsp
-from tree_sitter import Language, Node, Parser
-
+from pca.lang import Adapter, for_name, for_repo, to_repo
 from pca.sandbox.verify import IGNORE, TEST_PATH
 
-_PY = Language(tsp.language())
 MAX_FILE_BYTES = 1_000_000  # generated or vendored; not worth parsing, never worth showing
 # A name defined in more places than this is too ambiguous to follow by name alone (`run`,
 # `main`, `__init__`). Following it would spend the budget on the wrong definitions.
@@ -105,12 +105,23 @@ class Index:
     by_path: dict[str, list[Span]] = field(default_factory=dict)
     parse_errors: list[str] = field(default_factory=list)  # files tree-sitter recovered from
     skipped: list[str] = field(default_factory=list)  # too large, unreadable
+    lang: str = "python"  # the language adapter whose syntax module parses this index's files
+    # path -> the relative specifiers the file imports ('../src/a'). Filled only for a language whose
+    # syntax module has `relative_imports` (TypeScript/JavaScript); always empty for Python.
+    imports: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def add(self, s: Span) -> None:
         self.spans.append(s)
         self.by_path.setdefault(s.path, []).append(s)
         if s.kind not in ("imports", "module"):
             self.by_name.setdefault(s.short, []).append(s)
+
+    def alias(self, name: str, s: Span) -> None:
+        """Make `s` findable under `name` too: `Utils.w = wrapper` puts wrapper's span in by_name['w'].
+        TS/JS only (index_source); the span keeps its own name, and is listed under `name` once."""
+        found = self.by_name.setdefault(name, [])
+        if all(d.key != s.key for d in found):
+            found.append(s)
 
     def enclosing(self, path: str, line: int) -> Span | None:
         """The innermost function/method span covering `line`, else the class, else None."""
@@ -121,116 +132,31 @@ class Index:
         return best
 
 
-def _calls(node: Node) -> frozenset[str]:
-    """Names called anywhere under `node`: `f(...)` → f, `obj.m(...)` → m."""
-    out: set[str] = set()
-    stack = [node]
-    while stack:
-        n = stack.pop()
-        if n.type == "call":
-            fn = n.child_by_field_name("function")
-            if fn is not None:
-                if fn.type == "identifier":
-                    out.add(fn.text.decode())
-                elif fn.type == "attribute":
-                    attr = fn.child_by_field_name("attribute")
-                    if attr is not None:
-                        out.add(attr.text.decode())
-        stack.extend(n.children)
-    return frozenset(out)
-
-
-def _text(src: bytes, start_byte: int, end_byte: int) -> str:
-    return src[start_byte:end_byte].decode(errors="replace")
-
-
-def _unwrap(node: Node) -> Node:
-    """A decorated definition's span starts at its first decorator; the def is inside."""
-    if node.type == "decorated_definition":
-        d = node.child_by_field_name("definition")
-        return d if d is not None else node
-    return node
-
-
-def _line_start(src: bytes, byte: int) -> int:
-    return src.rfind(b"\n", 0, byte) + 1
-
-
-def _doc_range(fn: Node, src: bytes, span_start_byte: int) -> tuple[int, int] | None:
-    """Character offsets, within the span's text, of a function's docstring literal."""
-    body = fn.child_by_field_name("body")
-    first = body.named_children[0] if body is not None and body.named_children else None
-    if first is None or first.type != "expression_statement" or not first.named_children:
-        return None
-    lit = first.named_children[0]
-    if lit.type != "string":
-        return None
-    a = len(src[span_start_byte:lit.start_byte].decode(errors="replace"))
-    b = a + len(src[lit.start_byte:lit.end_byte].decode(errors="replace"))
-    return a, b
-
-
 def index_source(path: str, src: bytes, idx: Index) -> None:
-    tree = Parser(_PY).parse(src)
-    root = tree.root_node
-    if root.has_error:
+    """Add one file's spans to `idx`, parsed by the syntax module of the index's language."""
+    syntax = for_name(idx.lang).syntax()
+    found, had_error = syntax.spans(path, src)
+    if had_error:
         idx.parse_errors.append(path)
-
-    imports = [c for c in root.children if c.type in ("import_statement", "import_from_statement", "future_import_statement")]
-    if imports:
-        a, b = imports[0], imports[-1]
-        idx.add(Span(path, "imports", "<imports>", a.start_point[0] + 1, b.end_point[0] + 1,
-                     _text(src, a.start_byte, b.end_byte)))
-
-    # Module-level code that is neither a def, a class nor the import block -- `if TYPE_CHECKING:`
-    # import blocks, `__all__`, constants -- as "<module>" spans, one per contiguous run. Before
-    # these existed, a fix touching such code was "outside any span" and could not be made at all:
-    # humanize's natural_list fixes needed a TYPE_CHECKING import and an `__all__` entry (results/12).
-    lo, hi = (imports[0].start_byte, imports[-1].end_byte) if imports else (-1, -2)
-    run: list[Node] = []
-
-    def flush() -> None:
-        if run and any(n.type != "comment" for n in run):
-            first, last = run[0], run[-1]
-            idx.add(Span(path, "module", "<module>", first.start_point[0] + 1, last.end_point[0] + 1,
-                         _text(src, first.start_byte, last.end_byte)))
-        run.clear()
-
-    for c in root.children:
-        if c.type in ("function_definition", "class_definition", "decorated_definition") or lo <= c.start_byte <= hi:
-            flush()
-            continue
-        run.append(c)
-    flush()
-
-    for outer in root.children:
-        node = _unwrap(outer)
-        if node.type == "function_definition":
-            name = node.child_by_field_name("name").text.decode()
-            idx.add(Span(path, "function", name, outer.start_point[0] + 1, outer.end_point[0] + 1,
-                         _text(src, outer.start_byte, outer.end_byte), _calls(node),
-                         _doc_range(node, src, outer.start_byte)))
-        elif node.type == "class_definition":
-            cname = node.child_by_field_name("name").text.decode()
-            body = node.child_by_field_name("body")
-            members = [m for m in (body.children if body else []) if _unwrap(m).type == "function_definition"]
-            # The class header runs to just before its first method: the bases, the docstring,
-            # class attributes. Methods are spans of their own so they can be chosen singly.
-            head_end_byte = members[0].start_byte if members else outer.end_byte
-            head = _text(src, outer.start_byte, head_end_byte).rstrip()
-            idx.add(Span(path, "class", cname, outer.start_point[0] + 1,
-                         outer.start_point[0] + 1 + head.count("\n"), head))
-            for m in members:
-                fn = _unwrap(m)
-                mname = fn.child_by_field_name("name").text.decode()
-                # Methods are indented; start from the line's first byte so the text keeps it.
-                sb = _line_start(src, m.start_byte)
-                idx.add(Span(path, "method", f"{cname}.{mname}", m.start_point[0] + 1, m.end_point[0] + 1,
-                             _text(src, sb, m.end_byte), _calls(fn), _doc_range(fn, src, sb)))
+    for s in found:
+        idx.add(s)
+    relative = getattr(syntax, "relative_imports", None) if idx.lang != "python" else None
+    if relative is not None and (specs := relative(path, src)):
+        idx.imports[path] = specs
+    alias = getattr(syntax, "aliases", None) if idx.lang != "python" else None
+    if alias is not None:
+        functions = {s.name: s for s in found if s.kind == "function"}
+        for prop, ident in alias(path, src):
+            if ident in functions:
+                idx.alias(prop, functions[ident])
 
 
 def index(repo: str, overlay: dict[str, str] | None = None) -> Index:
-    """Parse every Python file under `repo`, skipping what verify() would not copy either.
+    """Parse every source file of the repository's language, skipping what verify() would not copy.
+
+    The language is the adapter `for_repo` detects; only files its `is_source` accepts are read.
+    A non-Python adapter's `ignore` directories (node_modules, target) are pruned as well; Python's
+    are already in IGNORE, so a Python repository indexes exactly the files it always did.
 
     `overlay` maps repo-relative paths to replacement text: the loop's best patch so far. Those
     files are indexed as they would read with the patch applied, so the next attempt sees -- and
@@ -238,15 +164,21 @@ def index(repo: str, overlay: dict[str, str] | None = None) -> Index:
     """
     overlay = overlay or {}
     root = os.path.abspath(repo)
-    idx = Index(root)
+    adapter = for_repo(root)
+    idx = Index(root, lang=adapter.name)
+    extra = shutil.ignore_patterns(*adapter.ignore) if adapter.name != "python" else None
     for dirpath, dirnames, filenames in os.walk(root):
         ignored = IGNORE(dirpath, dirnames + filenames)
+        if extra is not None:
+            ignored |= extra(dirpath, dirnames)
         dirnames[:] = sorted(d for d in dirnames if d not in ignored)
         for fn in sorted(filenames):
-            if not fn.endswith(".py") or fn in ignored:
+            if fn in ignored:
                 continue
             full = os.path.join(dirpath, fn)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if not adapter.is_source(rel):
+                continue
             try:
                 if os.path.islink(full) or os.path.getsize(full) > MAX_FILE_BYTES:
                     idx.skipped.append(rel)
@@ -264,7 +196,7 @@ def index(repo: str, overlay: dict[str, str] | None = None) -> Index:
     # so the next attempt can see and edit what the last one created.
     seen = set(idx.by_path) | set(idx.skipped) | set(idx.parse_errors)
     for rel in sorted(overlay):
-        if rel.endswith(".py") and rel not in seen and not os.path.exists(os.path.join(root, rel)):
+        if adapter.is_source(rel) and rel not in seen and not os.path.exists(os.path.join(root, rel)):
             index_source(rel, overlay[rel].encode(), idx)
     return idx
 
@@ -273,58 +205,38 @@ def index(repo: str, overlay: dict[str, str] | None = None) -> Index:
 # Seeds: evidence from the failure.
 # ---------------------------------------------------------------------------------------------
 
-# CPython:  File "/abs/or/rel/path.py", line 42, in func
-_FRAME_PY = re.compile(r'File "([^"]+\.py)", line (\d+)')
-# pytest --tb=short/long:  path/to/file.py:42: in func   |   path/to/file.py:42: AssertionError
-_FRAME_PYTEST = re.compile(r"^([^\s:]+\.py):(\d+):", re.MULTILINE)
-
-
 def frames(traceback: str, repo: str) -> list[tuple[str, int]]:
     """Traceback frames inside `repo`, outermost first, as (repo-relative path, line).
 
     Frames in the stdlib, site-packages or a scratch copy's absolute path are mapped back where
     they can be (verify() runs in a copy, so its paths are not the repo's) and dropped otherwise.
+    Reading the traceback is the repository's language adapter's job (`Adapter.frames`).
     """
-    root = os.path.abspath(repo)
-    seen: list[tuple[str, int]] = []
-    hits = [(m.start(), m.group(1), int(m.group(2))) for m in _FRAME_PY.finditer(traceback)]
-    hits += [(m.start(), m.group(1), int(m.group(2))) for m in _FRAME_PYTEST.finditer(traceback)]
-    for _, p, line in sorted(hits):
-        rel = _to_repo(p, root)
-        if rel is not None and (rel, line) not in seen:
-            seen.append((rel, line))
-    return seen
-
-
-def _to_repo(p: str, root: str) -> str | None:
-    if "site-packages" in p or "dist-packages" in p:
-        return None
-    if not os.path.isabs(p):
-        rel = os.path.normpath(p).replace(os.sep, "/")
-        return None if rel.startswith("..") else rel
-    ap = os.path.normpath(p)
-    if ap.startswith(root + os.sep):
-        return os.path.relpath(ap, root).replace(os.sep, "/")
-    # A scratch copy: match the longest repo-relative suffix that exists in the repo.
-    parts = ap.split(os.sep)
-    for i in range(1, len(parts)):
-        cand = os.path.join(root, *parts[i:])
-        if os.path.isfile(cand):
-            return "/".join(parts[i:])
-    return None
+    return for_repo(repo).frames(traceback, repo)
 
 
 def span_for_nodeid(idx: Index, nodeid: str) -> Span | None:
-    """The span a pytest node id names: `path::Class::test[param]` → `Class.test` in `path`."""
-    parts = nodeid.split("::")
-    if len(parts) < 2:
+    """The span a test node id names, e.g. pytest's `path::Class::test[param]` → `Class.test` in `path`."""
+    adapter = for_name(idx.lang)
+    span_ref: Callable[..., tuple[str, str] | None] = adapter.span_ref
+    if "repo" in inspect.signature(span_ref).parameters:
+        ref = span_ref(nodeid, repo=idx.root)  # an adapter that maps module paths through the disk
+    else:
+        ref = span_ref(nodeid)
+    if ref is None:
         return None
-    path = parts[0]
-    name = ".".join(re.sub(r"\[.*\]$", "", p) for p in parts[1:])
-    for s in idx.by_path.get(path, []):
+    path, name = ref
+    candidates = idx.by_path.get(path, [])
+    for s in candidates:
         if s.name == name:
             return s
-    return None
+    # A table test (`it.each`) is indexed under its template title ("emits %s") while the runner
+    # reports the expanded one ("emits a</b "). Only an adapter that can match the two has
+    # `title_matches`; Python and Rust do not, so their lookups end here as before.
+    matches: Callable[[str, str], bool] | None = getattr(adapter, "title_matches", None)
+    if matches is None:
+        return None
+    return next((s for s in candidates if s.kind == "test" and matches(s.name, name)), None)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -397,7 +309,19 @@ def _header(path: str, start: int, end: int, name: str, why: str, n: int = 0) ->
     return f"[{n:02d}] {path}:{start}-{end} {name}  ({why})\n"
 
 
-def _chunk(path: str, start: int, end: int, name: str, why: str, text: str, n: int = 0) -> str:
+# The info string of each shown span's code fence, by the index's language: the model answers in the
+# fence it is shown. A language not listed keeps "python", the only fence before phase 8.
+FENCE_TAGS = {"python": "python", "typescript": "ts", "rust": "rust"}
+
+
+def fence_for(lang: str | Adapter) -> str:
+    """The fence tag for a language name or an adapter: "ts", "rust", else "python". pca.agent.edits and
+    pca.agent.loop ask the model to answer in it, so the one table here serves the prompt and the context."""
+    return FENCE_TAGS.get(lang if isinstance(lang, str) else lang.name, "python")
+
+
+def _chunk(path: str, start: int, end: int, name: str, why: str, text: str, n: int = 0,
+           lang: str = "python") -> str:
     """Exactly what one span renders as. Budgeting counts this string and nothing else, so the
     cost charged and the text sent cannot drift apart. Fenced, because the model is asked to
     answer in fences and imitates what it is shown."""
@@ -405,7 +329,7 @@ def _chunk(path: str, start: int, end: int, name: str, why: str, text: str, n: i
     # block it sits in stays unambiguous to the model and to parse_edits (CommonMark rule).
     longest = max((len(m) for m in re.findall(r"`{3,}", text)), default=2)
     fence = "`" * max(3, longest + 1)
-    return _header(path, start, end, name, why, n) + f"{fence}python\n" + text.rstrip("\n") + f"\n{fence}\n\n"
+    return _header(path, start, end, name, why, n) + f"{fence}{fence_for(lang)}\n" + text.rstrip("\n") + f"\n{fence}\n\n"
 
 
 # Long docstrings are folded to one line in what the model sees, and restored by the patch builder.
@@ -426,34 +350,43 @@ def elide(span: Span) -> str | None:
     return span.text[:a] + ELIDED + span.text[b:]
 
 
-_CANNOT_IMPORT = re.compile(r"cannot import name '(\w+)' from '([\w.]+)' \(([^)\s]+\.py)\)")
-_NO_MODULE = re.compile(r"No module named '([\w.]+)'")
-_NO_ATTR = re.compile(r"module '([\w.]+)' has no attribute '\w+'")
-
-
 def _module_files(dotted: str, idx: Index) -> list[str]:
-    """Repo files a dotted module name can be: pkg/mod.py or pkg/mod/__init__.py, with or without src/."""
-    base = dotted.replace(".", "/")
-    cands = [f"{pre}{base}{suf}" for pre in ("", "src/") for suf in ("/__init__.py", ".py")]
-    return [c for c in cands if c in idx.by_path]
+    """Indexed files a dotted module name can be, in the language adapter's candidate order."""
+    return [c for c in for_name(idx.lang).module_files(dotted) if c in idx.by_path]
+
+
+def _imported_files(idx: Index, path: str) -> list[str]:
+    """Indexed files `path` imports by a relative specifier: each specifier joined to `path`'s directory
+    and resolved by the adapter's `module_files` to its first indexed candidate. One that leaves the
+    repository resolves to nothing."""
+    out: list[str] = []
+    for spec in idx.imports.get(path, ()):
+        rel = posixpath.normpath(posixpath.join(posixpath.dirname(path), spec))
+        if rel in (".", "..") or rel.startswith("../"):
+            continue
+        for c in _module_files("./" + rel, idx)[:1]:
+            if c != path and c not in out:
+                out.append(c)
+    return out
 
 
 def _import_error_targets(traceback: str, idx: Index) -> list[str]:
     """Repo files an import error points at: the module a name was missing from, or the package a
-    missing module would live in (feature `import-seeds`)."""
+    missing module would live in (feature `import-seeds`).
+
+    The adapter extracts the names, in order: a name its `is_source` accepts is a file path the
+    error printed (mapped into the repository); any other is a dotted module name, resolved
+    through `_module_files`. Duplicates are dropped, first occurrence kept.
+    """
+    adapter = for_name(idx.lang)
     out: list[str] = []
-    for m in _CANNOT_IMPORT.finditer(traceback):
-        rel = _to_repo(m.group(3), idx.root)
-        if rel and rel not in out:
-            out.append(rel)
-    for m in _NO_MODULE.finditer(traceback):
-        parts = m.group(1).split(".")
-        if len(parts) > 1:  # the package a missing module would live in
-            out += [f for f in _module_files(".".join(parts[:-1]), idx) if f not in out]
-    for m in _NO_ATTR.finditer(traceback):
-        # `module 'humanize' has no attribute 'natural_list'`: the test reaches the name through the
-        # package, so the package's imports and __all__ are where it must appear (humanize d7f5dc5).
-        out += [f for f in _module_files(m.group(1), idx) if f not in out]
+    for name in adapter.import_error_modules(traceback):
+        if adapter.is_source(name):
+            rel = to_repo(name, idx.root)
+            cands = [rel] if rel else []
+        else:
+            cands = _module_files(name, idx)
+        out += [c for c in cands if c not in out]
     return out
 
 
@@ -551,11 +484,23 @@ def build_context(
         return Context("", [], [], budget, 0, False, "; ".join(notes) or "no node id and no traceback given")
 
     # Expand: callees one and two hops out, plus the import block of each seed's file.
+    not_python = idx.lang != "python"
+    imported: dict[str, set[str]] = {}  # path -> the files it imports (TS/JS), computed once per path
+
     def callees(spans: list[Span]) -> list[tuple[Span, str]]:
         out = []
         for s in spans:
             for name in sorted(s.calls):
                 defs = idx.by_name.get(name, [])
+                if not_python:
+                    # A test's title is not a name code calls ("... in proto.tz" has short "tz"). And a
+                    # name defined too often (`startOf` in five dayjs plugins) is narrowed to the files
+                    # the caller's file imports: the test that imports the timezone plugin means its one.
+                    defs = [d for d in defs if d.kind != "test"]
+                    if len(defs) > MAX_DEFS_PER_NAME:
+                        if s.path not in imported:
+                            imported[s.path] = set(_imported_files(idx, s.path))
+                        defs = [d for d in defs if d.path in imported[s.path]]
                 if 0 < len(defs) <= MAX_DEFS_PER_NAME:
                     out += [(d, s.short) for d in defs if d.key != s.key]
         return out
@@ -565,17 +510,33 @@ def build_context(
         offer(d, S_CALLEE, f"called by {by}")
     for d, by in callees([d for d, _ in hop1]):
         offer(d, S_CALLEE2, f"called by {by}, two hops")
+    # TS/JS: a file whose functions a seed calls shows those functions, so its module code ranks below
+    # every two-hop callee (cheerio d44af0f: attributes.ts's <module> runs at 35 pushed out `setProp`).
+    # A file imported for its data (a dayjs locale table) has no such function and keeps S_HEADER - 5.
+    called_in = {d.path for d, _ in hop1 if d.kind in ("function", "method")} if not_python else set()
+
+    def module_score(path: str) -> int:
+        return S_CALLEE2 - 5 if path in called_in else S_HEADER - 5
+
     for s in seeds:
         for h in idx.by_path.get(s.path, []):
             if h.kind == "imports":
                 offer(h, S_HEADER, "imports of a seed file")
             elif h.kind == "module":
-                offer(h, S_HEADER - 5, "module code of a seed file")
+                offer(h, module_score(h.path), "module code of a seed file")
         # A method's class header carries the bases and attributes the method relies on.
         if s.kind == "method":
             for c in idx.by_name.get(s.name.split(".")[0], []):
                 if c.kind == "class" and c.path == s.path:
                     offer(c, S_HEADER, f"class of {s.short}")
+    # TS/JS only: a test reaches a locale table or a plugin by importing it (`import '../src/locale/ar'`),
+    # not by calling a name, so the module code of every file a seed's file imports is offered too.
+    if not_python:
+        for path in sorted({s.path for s in seeds}):
+            for target in _imported_files(idx, path):
+                for h in idx.by_path.get(target, []):
+                    if h.kind == "module":
+                        offer(h, module_score(h.path), "module code of a file a seed imports")
 
     # Pack greedily, best first; ties broken by position so the result is deterministic.
     order = sorted(scored.values(), key=lambda v: (-v[0], v[2].path, v[2].start))
@@ -590,10 +551,22 @@ def build_context(
     full_budget = budget
     if zoom:  # the spans pack into the rest; the signatures get the reserve plus whatever the spans left
         budget = full_budget - int(full_budget * ZOOM_RESERVE)
+    # TS/JS spans nest (`proto.tz = function` inside its plugin's <module> span); two overlapping
+    # editable spans would make the patch builder refuse the pair ("EDIT a and EDIT b overlap").
     for score, why, s, focus in order:
+        inside: list[Chosen] = []  # whole chosen spans `s` contains: it replaces them if it fits
+        if not_python:
+            over = [c for c in chosen if c.span.path == s.path and not c.truncated
+                    and c.span.start <= s.end and s.start <= c.span.end]
+            outer = [c for c in over if not (s.start <= c.span.start and c.span.end <= s.end)]
+            if outer:
+                inner = all(c.span.start <= s.start and s.end <= c.span.end for c in outer)
+                dropped.append((_label(s), "inside a chosen span" if inner else "overlaps a chosen span"))
+                continue
+            inside = over
         folded = elide(s)
         shown, swhy = (folded, why + ", docstring folded") if folded is not None else (s.text, why)
-        cost = count(_chunk(s.path, s.start, s.end, s.name, swhy, shown))
+        cost = count(_chunk(s.path, s.start, s.end, s.name, swhy, shown, lang=idx.lang))
         # The share is for ALL read-only spans together, not per test: three failing tests at a
         # quarter each took three quarters of 4,096 tokens on humanize 0f5d294 and pushed out the
         # helpers the fix edits (results/12).
@@ -605,11 +578,11 @@ def build_context(
             # Read-only and large: go straight to the window, sized to the cap rather than to
             # whatever budget is left -- the room it leaves is for the code under test.
             wwhy = why + ", windowed"
-            frame = count(_chunk(s.path, s.start, s.end, s.name, wwhy, "")) + 1
+            frame = count(_chunk(s.path, s.start, s.end, s.name, wwhy, "", lang=idx.lang)) + 1
             w = _window(s, focus, cap - frame, count)
             if w is not None:
                 text, a, b = w
-                tok = count(_chunk(s.path, a, b, s.name, wwhy, text))
+                tok = count(_chunk(s.path, a, b, s.name, wwhy, text, lang=idx.lang))
                 chosen.append(Chosen(s, score, wwhy, text, a, b, tok, truncated=True))
                 used += tok
                 readonly_used += tok
@@ -620,7 +593,14 @@ def build_context(
             # how the code under test is called.
             dropped.append((_label(s), "read-only share spent"))
             continue
-        if used + cost <= budget:
+        freed = sum(c.tokens for c in inside)
+        if used - freed + cost <= budget:
+            if inside:
+                gone = {id(c) for c in inside}
+                chosen = [c for c in chosen if id(c) not in gone]
+                used -= freed
+                readonly_used -= sum(c.tokens for c in inside if TEST_PATH.search(c.span.path))
+                dropped += [(_label(c.span), "inside a chosen span") for c in inside]
             chosen.append(Chosen(s, score, swhy, shown, s.start, s.end, cost, elided=folded is not None))
             used += cost
             readonly_used += cost if is_test else 0
@@ -628,11 +608,11 @@ def build_context(
         if score >= S_FRAME and focus is not None:
             wwhy = why + ", windowed"
             # Header and separator cost, charged before the window is sized.
-            frame = count(_chunk(s.path, s.start, s.end, s.name, wwhy, "")) + 1
+            frame = count(_chunk(s.path, s.start, s.end, s.name, wwhy, "", lang=idx.lang)) + 1
             w = _window(s, focus, budget - used - frame, count)
             if w is not None:
                 text, a, b = w
-                tok = count(_chunk(s.path, a, b, s.name, wwhy, text))
+                tok = count(_chunk(s.path, a, b, s.name, wwhy, text, lang=idx.lang))
                 if used + tok <= budget:
                     chosen.append(Chosen(s, score, wwhy, text, a, b, tok, truncated=True))
                     used += tok
@@ -642,7 +622,7 @@ def build_context(
 
     chosen.sort(key=lambda c: (c.span.path, c.start))
     # Ids are 1-based in render order; the loop's edit format refers to spans by them.
-    text = "".join(_chunk(c.span.path, c.start, c.end, c.span.name, c.why, c.text, i)
+    text = "".join(_chunk(c.span.path, c.start, c.end, c.span.name, c.why, c.text, i, lang=idx.lang)
                    for i, c in enumerate(chosen, 1))
     signatures: list[str] = []
     budget = full_budget

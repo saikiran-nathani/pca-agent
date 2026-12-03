@@ -1,0 +1,1408 @@
+{
+ "captured": "2026-12-02 04:31-04:34, before any phase-8 consumer change (wave 1 adds only new files under src/pca/lang)",
+ "git_head": "026216b",
+ "working_tree": "HEAD plus PLAN.md edits (no code changes)",
+ "commands": [
+  "env -u PCA_FEATURES PCA_STORE=SCRATCH scripts/pca eval recall --split dev --json",
+  "env -u PCA_FEATURES PCA_STORE=SCRATCH scripts/pca eval oracle --split dev --json"
+ ],
+ "recall": {
+  "command": "eval",
+  "eval_command": "recall",
+  "split": "dev",
+  "summary": [
+   {
+    "budget": 512,
+    "items": 22,
+    "full_recall": 9,
+    "hunk_recall": "17/40",
+    "mean_tokens": 466
+   },
+   {
+    "budget": 1024,
+    "items": 22,
+    "full_recall": 17,
+    "hunk_recall": "28/40",
+    "mean_tokens": 911
+   },
+   {
+    "budget": 2048,
+    "items": 22,
+    "full_recall": 21,
+    "hunk_recall": "37/40",
+    "mean_tokens": 1547
+   },
+   {
+    "budget": 4096,
+    "items": 22,
+    "full_recall": 22,
+    "hunk_recall": "40/40",
+    "mean_tokens": 2282
+   }
+  ],
+  "missed_at_largest_budget": {},
+  "rows": [
+   {
+    "item": "humanize-08cf2c3",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 446,
+    "seeded": true,
+    "ms": 17,
+    "missed": [
+     "src/humanize/number.py:361 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-08cf2c3",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 990,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-08cf2c3",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1742,
+    "seeded": true,
+    "ms": 15,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-08cf2c3",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1742,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-0a06a3d",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 432,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-0a06a3d",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 530,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-0a06a3d",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 585,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-0a06a3d",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 585,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-0f5d294",
+    "budget": 512,
+    "hunks": 8,
+    "covered": 0,
+    "tokens": 506,
+    "seeded": true,
+    "ms": 18,
+    "missed": [
+     "src/humanize/time.py:65 \u2014 dropped for budget",
+     "src/humanize/time.py:82 \u2014 dropped for budget",
+     "src/humanize/time.py:345 \u2014 dropped for budget",
+     "src/humanize/time.py:464 \u2014 dropped for budget",
+     "src/humanize/time.py:535 \u2014 dropped for budget",
+     "src/humanize/time.py:572 \u2014 dropped for budget",
+     "src/humanize/time.py:616 \u2014 dropped for budget",
+     "src/humanize/time.py:632 \u2014 outside any span"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-0f5d294",
+    "budget": 1024,
+    "hunks": 8,
+    "covered": 2,
+    "tokens": 1013,
+    "seeded": true,
+    "ms": 12,
+    "missed": [
+     "src/humanize/time.py:345 \u2014 dropped for budget",
+     "src/humanize/time.py:464 \u2014 dropped for budget",
+     "src/humanize/time.py:535 \u2014 dropped for budget",
+     "src/humanize/time.py:572 \u2014 dropped for budget",
+     "src/humanize/time.py:616 \u2014 dropped for budget",
+     "src/humanize/time.py:632 \u2014 outside any span"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-0f5d294",
+    "budget": 2048,
+    "hunks": 8,
+    "covered": 5,
+    "tokens": 2043,
+    "seeded": true,
+    "ms": 15,
+    "missed": [
+     "src/humanize/time.py:65 \u2014 dropped for budget",
+     "src/humanize/time.py:82 \u2014 dropped for budget",
+     "src/humanize/time.py:345 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-0f5d294",
+    "budget": 4096,
+    "hunks": 8,
+    "covered": 8,
+    "tokens": 4080,
+    "seeded": true,
+    "ms": 25,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-11e62ee",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 512,
+    "seeded": true,
+    "ms": 13,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-11e62ee",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 871,
+    "seeded": true,
+    "ms": 8,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-11e62ee",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1123,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-11e62ee",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1639,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-318888d",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 511,
+    "seeded": true,
+    "ms": 19,
+    "missed": [
+     "src/humanize/time.py:61 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-318888d",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 1023,
+    "seeded": true,
+    "ms": 14,
+    "missed": [
+     "src/humanize/time.py:61 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-318888d",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 2044,
+    "seeded": true,
+    "ms": 21,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-318888d",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 4078,
+    "seeded": true,
+    "ms": 25,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-38c9968",
+    "budget": 512,
+    "hunks": 2,
+    "covered": 1,
+    "tokens": 477,
+    "seeded": true,
+    "ms": 15,
+    "missed": [
+     "src/humanize/number.py:241 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 1,
+    "full": false
+   },
+   {
+    "item": "humanize-38c9968",
+    "budget": 1024,
+    "hunks": 2,
+    "covered": 2,
+    "tokens": 1001,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 1,
+    "full": true
+   },
+   {
+    "item": "humanize-38c9968",
+    "budget": 2048,
+    "hunks": 2,
+    "covered": 2,
+    "tokens": 1893,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 1,
+    "full": true
+   },
+   {
+    "item": "humanize-38c9968",
+    "budget": 4096,
+    "hunks": 2,
+    "covered": 2,
+    "tokens": 2305,
+    "seeded": true,
+    "ms": 16,
+    "missed": [],
+    "doc_hunks": 1,
+    "full": true
+   },
+   {
+    "item": "humanize-392aef7",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 480,
+    "seeded": true,
+    "ms": 18,
+    "missed": [
+     "src/humanize/time.py:256 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-392aef7",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 968,
+    "seeded": true,
+    "ms": 14,
+    "missed": [
+     "src/humanize/time.py:256 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-392aef7",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 2018,
+    "seeded": true,
+    "ms": 17,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-392aef7",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 3865,
+    "seeded": true,
+    "ms": 18,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-6d89dfa",
+    "budget": 512,
+    "hunks": 3,
+    "covered": 0,
+    "tokens": 458,
+    "seeded": true,
+    "ms": 21,
+    "missed": [
+     "src/humanize/time.py:155 \u2014 dropped for budget",
+     "src/humanize/time.py:181 \u2014 dropped for budget",
+     "src/humanize/time.py:202 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 2,
+    "full": false
+   },
+   {
+    "item": "humanize-6d89dfa",
+    "budget": 1024,
+    "hunks": 3,
+    "covered": 0,
+    "tokens": 1006,
+    "seeded": true,
+    "ms": 17,
+    "missed": [
+     "src/humanize/time.py:155 \u2014 dropped for budget",
+     "src/humanize/time.py:181 \u2014 dropped for budget",
+     "src/humanize/time.py:202 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 2,
+    "full": false
+   },
+   {
+    "item": "humanize-6d89dfa",
+    "budget": 2048,
+    "hunks": 3,
+    "covered": 3,
+    "tokens": 1990,
+    "seeded": true,
+    "ms": 16,
+    "missed": [],
+    "doc_hunks": 2,
+    "full": true
+   },
+   {
+    "item": "humanize-6d89dfa",
+    "budget": 4096,
+    "hunks": 3,
+    "covered": 3,
+    "tokens": 4064,
+    "seeded": true,
+    "ms": 20,
+    "missed": [],
+    "doc_hunks": 2,
+    "full": true
+   },
+   {
+    "item": "humanize-7574e0c",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 470,
+    "seeded": true,
+    "ms": 18,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-7574e0c",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1006,
+    "seeded": true,
+    "ms": 17,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-7574e0c",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1939,
+    "seeded": true,
+    "ms": 22,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-7574e0c",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 2398,
+    "seeded": true,
+    "ms": 17,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-823ad60",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 499,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-823ad60",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 860,
+    "seeded": true,
+    "ms": 12,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-823ad60",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1114,
+    "seeded": true,
+    "ms": 10,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-823ad60",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1630,
+    "seeded": true,
+    "ms": 10,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-906a38c",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 465,
+    "seeded": true,
+    "ms": 20,
+    "missed": [
+     "src/humanize/time.py:84 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-906a38c",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 959,
+    "seeded": true,
+    "ms": 15,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-906a38c",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1891,
+    "seeded": true,
+    "ms": 19,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-906a38c",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 4065,
+    "seeded": true,
+    "ms": 19,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-9627694",
+    "budget": 512,
+    "hunks": 3,
+    "covered": 2,
+    "tokens": 364,
+    "seeded": true,
+    "ms": 12,
+    "missed": [
+     "src/humanize/i18n.py:48 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-9627694",
+    "budget": 1024,
+    "hunks": 3,
+    "covered": 3,
+    "tokens": 988,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-9627694",
+    "budget": 2048,
+    "hunks": 3,
+    "covered": 3,
+    "tokens": 1246,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-9627694",
+    "budget": 4096,
+    "hunks": 3,
+    "covered": 3,
+    "tokens": 1639,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-984526c",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 491,
+    "seeded": true,
+    "ms": 19,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-984526c",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1005,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-984526c",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1730,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-984526c",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1730,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-a47a89e",
+    "budget": 512,
+    "hunks": 4,
+    "covered": 2,
+    "tokens": 473,
+    "seeded": true,
+    "ms": 22,
+    "missed": [
+     "src/humanize/time.py:319 \u2014 dropped for budget",
+     "src/humanize/time.py:326 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-a47a89e",
+    "budget": 1024,
+    "hunks": 4,
+    "covered": 4,
+    "tokens": 978,
+    "seeded": true,
+    "ms": 19,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-a47a89e",
+    "budget": 2048,
+    "hunks": 4,
+    "covered": 4,
+    "tokens": 1502,
+    "seeded": true,
+    "ms": 19,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-a47a89e",
+    "budget": 4096,
+    "hunks": 4,
+    "covered": 4,
+    "tokens": 1918,
+    "seeded": true,
+    "ms": 19,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-a79fb3a",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 471,
+    "seeded": true,
+    "ms": 13,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-a79fb3a",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 875,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-a79fb3a",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1122,
+    "seeded": true,
+    "ms": 8,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-a79fb3a",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1632,
+    "seeded": true,
+    "ms": 9,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-b48b37b",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 500,
+    "seeded": true,
+    "ms": 17,
+    "missed": [
+     "src/humanize/time.py:153 \u2014 windowed"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-b48b37b",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 1022,
+    "seeded": true,
+    "ms": 13,
+    "missed": [
+     "src/humanize/time.py:153 \u2014 windowed"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-b48b37b",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 2036,
+    "seeded": true,
+    "ms": 16,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-b48b37b",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 3312,
+    "seeded": true,
+    "ms": 16,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-ba532d9",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 504,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 1,
+    "full": true
+   },
+   {
+    "item": "humanize-ba532d9",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 827,
+    "seeded": true,
+    "ms": 10,
+    "missed": [],
+    "doc_hunks": 1,
+    "full": true
+   },
+   {
+    "item": "humanize-ba532d9",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1330,
+    "seeded": true,
+    "ms": 12,
+    "missed": [],
+    "doc_hunks": 1,
+    "full": true
+   },
+   {
+    "item": "humanize-ba532d9",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1459,
+    "seeded": true,
+    "ms": 10,
+    "missed": [],
+    "doc_hunks": 1,
+    "full": true
+   },
+   {
+    "item": "humanize-c2c410c",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 476,
+    "seeded": true,
+    "ms": 18,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-c2c410c",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 907,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-c2c410c",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1577,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-c2c410c",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1577,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-ca892b3",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 479,
+    "seeded": true,
+    "ms": 16,
+    "missed": [
+     "src/humanize/number.py:282 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-ca892b3",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1001,
+    "seeded": true,
+    "ms": 16,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-ca892b3",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1867,
+    "seeded": true,
+    "ms": 16,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-ca892b3",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 2536,
+    "seeded": true,
+    "ms": 15,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-d7f5dc5",
+    "budget": 512,
+    "hunks": 3,
+    "covered": 2,
+    "tokens": 369,
+    "seeded": true,
+    "ms": 11,
+    "missed": [
+     "src/humanize/__init__.py:38 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-d7f5dc5",
+    "budget": 1024,
+    "hunks": 3,
+    "covered": 3,
+    "tokens": 625,
+    "seeded": true,
+    "ms": 8,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-d7f5dc5",
+    "budget": 2048,
+    "hunks": 3,
+    "covered": 3,
+    "tokens": 680,
+    "seeded": true,
+    "ms": 8,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-d7f5dc5",
+    "budget": 4096,
+    "hunks": 3,
+    "covered": 3,
+    "tokens": 680,
+    "seeded": true,
+    "ms": 8,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-e46732e",
+    "budget": 512,
+    "hunks": 1,
+    "covered": 0,
+    "tokens": 439,
+    "seeded": true,
+    "ms": 16,
+    "missed": [
+     "src/humanize/number.py:550 \u2014 dropped for budget"
+    ],
+    "doc_hunks": 0,
+    "full": false
+   },
+   {
+    "item": "humanize-e46732e",
+    "budget": 1024,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1022,
+    "seeded": true,
+    "ms": 16,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-e46732e",
+    "budget": 2048,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 1835,
+    "seeded": true,
+    "ms": 17,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-e46732e",
+    "budget": 4096,
+    "hunks": 1,
+    "covered": 1,
+    "tokens": 2542,
+    "seeded": true,
+    "ms": 17,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-ffdf407",
+    "budget": 512,
+    "hunks": 2,
+    "covered": 2,
+    "tokens": 434,
+    "seeded": true,
+    "ms": 14,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-ffdf407",
+    "budget": 1024,
+    "hunks": 2,
+    "covered": 2,
+    "tokens": 573,
+    "seeded": true,
+    "ms": 10,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-ffdf407",
+    "budget": 2048,
+    "hunks": 2,
+    "covered": 2,
+    "tokens": 720,
+    "seeded": true,
+    "ms": 10,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   },
+   {
+    "item": "humanize-ffdf407",
+    "budget": 4096,
+    "hunks": 2,
+    "covered": 2,
+    "tokens": 720,
+    "seeded": true,
+    "ms": 10,
+    "missed": [],
+    "doc_hunks": 0,
+    "full": true
+   }
+  ],
+  "missing_checkouts": []
+ },
+ "oracle": {
+  "command": "eval",
+  "eval_command": "oracle",
+  "split": "dev",
+  "items": 22,
+  "delivered": 22,
+  "by_layer": {
+   "delivered": 22
+  },
+  "rows": [
+   {
+    "item": "humanize-08cf2c3",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-08cf2c3-20261202-043127"
+   },
+   {
+    "item": "humanize-0a06a3d",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-0a06a3d-20261202-043141"
+   },
+   {
+    "item": "humanize-0f5d294",
+    "status": "fixed",
+    "attempts": 2,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-0f5d294-20261202-043154"
+   },
+   {
+    "item": "humanize-11e62ee",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-11e62ee-20261202-043157"
+   },
+   {
+    "item": "humanize-318888d",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-318888d-20261202-043200"
+   },
+   {
+    "item": "humanize-38c9968",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-38c9968-20261202-043213"
+   },
+   {
+    "item": "humanize-392aef7",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-392aef7-20261202-043216"
+   },
+   {
+    "item": "humanize-6d89dfa",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-6d89dfa-20261202-043231"
+   },
+   {
+    "item": "humanize-7574e0c",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-7574e0c-20261202-043234"
+   },
+   {
+    "item": "humanize-823ad60",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-823ad60-20261202-043247"
+   },
+   {
+    "item": "humanize-906a38c",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-906a38c-20261202-043300"
+   },
+   {
+    "item": "humanize-9627694",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-9627694-20261202-043303"
+   },
+   {
+    "item": "humanize-984526c",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-984526c-20261202-043306"
+   },
+   {
+    "item": "humanize-a47a89e",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-a47a89e-20261202-043318"
+   },
+   {
+    "item": "humanize-a79fb3a",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-a79fb3a-20261202-043321"
+   },
+   {
+    "item": "humanize-b48b37b",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-b48b37b-20261202-043323"
+   },
+   {
+    "item": "humanize-ba532d9",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-ba532d9-20261202-043337"
+   },
+   {
+    "item": "humanize-c2c410c",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-c2c410c-20261202-043339"
+   },
+   {
+    "item": "humanize-ca892b3",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-ca892b3-20261202-043354"
+   },
+   {
+    "item": "humanize-d7f5dc5",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-d7f5dc5-20261202-043408"
+   },
+   {
+    "item": "humanize-e46732e",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-e46732e-20261202-043411"
+   },
+   {
+    "item": "humanize-ffdf407",
+    "status": "fixed",
+    "attempts": 1,
+    "layer": "delivered",
+    "detail": "",
+    "budget": 2048,
+    "run_dir": "/Users/sai_kiran/.local/state/pca/runs/oracle-humanize-ffdf407-20261202-043425"
+   }
+  ]
+ },
+ "board_source": "results/store/records.jsonl, kind=model, model=qwen3-coder:30b, code=5c64703101ec, procedure=loop+plan-3, dev split",
+ "board_fixed_items": [
+  "humanize-08cf2c3",
+  "humanize-0a06a3d",
+  "humanize-38c9968",
+  "humanize-392aef7",
+  "humanize-906a38c",
+  "humanize-984526c",
+  "humanize-a79fb3a",
+  "humanize-b48b37b",
+  "humanize-c2c410c",
+  "humanize-ffdf407"
+ ],
+ "board_statuses": {
+  "humanize-08cf2c3": "fixed",
+  "humanize-0a06a3d": "fixed",
+  "humanize-0f5d294": "exhausted",
+  "humanize-11e62ee": "exhausted",
+  "humanize-318888d": "exhausted",
+  "humanize-38c9968": "fixed",
+  "humanize-392aef7": "fixed",
+  "humanize-6d89dfa": "exhausted",
+  "humanize-7574e0c": "exhausted",
+  "humanize-823ad60": "exhausted",
+  "humanize-906a38c": "fixed",
+  "humanize-9627694": "exhausted",
+  "humanize-984526c": "fixed",
+  "humanize-a47a89e": "exhausted",
+  "humanize-a79fb3a": "fixed",
+  "humanize-b48b37b": "fixed",
+  "humanize-ba532d9": "exhausted",
+  "humanize-c2c410c": "fixed",
+  "humanize-ca892b3": "exhausted",
+  "humanize-d7f5dc5": "exhausted",
+  "humanize-e46732e": "exhausted",
+  "humanize-ffdf407": "fixed"
+ }
+}

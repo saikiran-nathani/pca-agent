@@ -60,10 +60,13 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
-from pca.agent.bridge import report_from_dict
-from pca.agent.edits import build_patch, parse_creates, parse_edits
+from pca.agent.bridge import protect_patch, report_from_dict
+from pca.agent.edits import build_patch, fence_for, parse_creates, parse_edits
 from pca.agent.features import enabled
 from pca.context.spans import build_context, index
+from pca.lang import Adapter, for_repo
+from pca.lang.python import PYTHON
+from pca.lang.tiers import checked_by_of, tier_for_state, tier_of
 from pca.model.client import PromptTooLong
 from pca.sandbox.verify import Report
 
@@ -74,23 +77,50 @@ Verifier = Callable[[str | None, list[str] | None], Report]
 
 TERMINAL = {"fixed", "exhausted", "already_passing", "no_tests", "no_progress", "unseeded", "out_of_time", "baseline_error"}
 
-INSTRUCTIONS = """\
-You are fixing a failing test in a Python repository. The numbered code spans below were chosen
+_INSTRUCTIONS = """\
+You are fixing a failing test in {repo}. The numbered code spans below were chosen
 from the repository because they appear in the failure.
 
 Reply with one or more edits. Each edit is the word EDIT and a span number on its own line,
-followed by the COMPLETE new code for that span in a ```python block. Rewrite only the spans you
+followed by the COMPLETE new code for that span in a ```{fence} block. Rewrite only the spans you
 need to change. Spans marked "windowed" are partial and cannot be edited. Do not edit tests.
-A long docstring is shown as \"\"\"[docstring unchanged; PCA keeps it]\"\"\" to save space: keep that
-line exactly as it is in your rewrite, and PCA puts the docstring back.
+{extra}A long {doc} is shown as \"\"\"[docstring unchanged; PCA keeps it]\"\"\" to save space: keep that
+line exactly as it is in your rewrite, and PCA puts the {doc} back.
 
 Example:
 EDIT 2
-```python
-def area(w, h):
-    return w * h
+```{fence}
+{example}
 ```
 """
+
+
+@dataclass(frozen=True)
+class _Wording:
+    """What the instructions say about one language. The fence tag comes from edits.fence_for."""
+    repo: str  # "a Python repository"
+    example: str  # the example edit's code, without its fence
+    doc: str = "docstring"  # what the elided-doc marker stands for
+    extra: str = ""  # one more line after "Do not edit tests.", ending in a newline, or ""
+
+
+# By adapter name. Any other adapter gets Python's, which is what every repository got before phase 8.
+_WORDING = {
+    "python": _Wording("a Python repository", "def area(w, h):\n    return w * h"),
+    "typescript": _Wording("a TypeScript or JavaScript repository", "function area(w, h) {\n  return w * h\n}",
+                           doc="doc comment",
+                           extra="Keep each file's language: no type annotations in a .js file.\n"),
+    "rust": _Wording("a Rust repository", "fn area(w: u32, h: u32) -> u32 {\n    w * h\n}", doc="doc comment"),
+}
+
+
+def instructions_for(lang: Adapter = PYTHON) -> str:
+    """The repair instructions in `lang`'s words; Python's for any adapter without wording of its own."""
+    w = _WORDING.get(lang.name, _WORDING["python"])
+    return _INSTRUCTIONS.format(repo=w.repo, fence=fence_for(lang), extra=w.extra, doc=w.doc, example=w.example)
+
+
+INSTRUCTIONS = instructions_for(PYTHON)  # Python's, byte for byte the text before phase 8
 
 
 @dataclass
@@ -105,6 +135,7 @@ class Attempt:
     failed: int = 0
     seconds: float = 0.0
     kept: bool = False  # beat the best so far and became the base for the next attempt
+    protected: list[str] = field(default_factory=list)  # in-file test ranges kept as in the repository
 
 
 @dataclass
@@ -116,6 +147,10 @@ class FixResult:
     detail: str = ""
     best: dict | None = None  # {"attempt", "passed", "total"} of the best partial patch, if any beat the baseline
     fallback: dict | None = None  # multi-node-fallback: how the loop ended and what the plan after it did
+    tier: int = 4  # pca.lang.tiers.TIERS, computed from `evidence` by tier_of, never declared
+    checked_by: str = ""  # one line naming what ran
+    evidence: dict = field(default_factory=dict)  # tiers.tier_of's input (D3)
+    regression: dict | None = None  # the whole-suite check, apart from the tier: {"checked", "regressed_attempts"}
 
     @property
     def ok(self) -> bool:
@@ -153,15 +188,7 @@ def _read_report(path: str) -> Report:
 
 def nodeid_from_junit(name: str, repo: str) -> str:
     """`tests.test_parser.TestX::test_y` (JUnit) → `tests/test_parser.py::TestX::test_y` (pytest)."""
-    if "::" not in name:
-        return ""
-    classname, test = name.rsplit("::", 1)
-    parts = classname.split(".")
-    for i in range(len(parts), 0, -1):
-        path = "/".join(parts[:i]) + ".py"
-        if os.path.isfile(os.path.join(repo, path)):
-            return "::".join([path, *parts[i:], test])
-    return ""
+    return for_repo(repo).nodeid(name, repo)
 
 
 def _failing(r: Report) -> list[str]:
@@ -170,6 +197,23 @@ def _failing(r: Report) -> list[str]:
 
 def _counted(r: Report) -> int:
     return max(r.total - r.skipped, 0)
+
+
+def _evidence(status: str, selector: list[str], baseline: Report, after: Report | None, patch: str) -> dict:
+    """What tiers.tier_of reads (D3): the target tests, their origin, how each ended before and after,
+    and the patch. Report.failures lists failed and errored tests alike, so each is 'fail' before."""
+    target = list(dict.fromkeys(f.test for f in baseline.failures)) or list(selector)
+    before = dict.fromkeys(target, "fail" if baseline.status in ("fail", "error") else "absent")
+    if after is None:
+        after_map = dict.fromkeys(target, "absent")
+    elif after.ok:
+        after_map = dict.fromkeys(target, "pass")
+    else:
+        failing = {f.test for f in after.failures}
+        after_map = {t: "fail" if t in failing else "absent" for t in target}
+    return {"status": status, "target": target, "target_origin": "existing", "before": before,
+            "after": after_map, "static": None,
+            "patch_sha256": hashlib.sha256(patch.encode()).hexdigest() if patch else ""}
 
 
 # verify() checks each patch in a fresh `pca-verify-<random>` scratch copy. A failure message quoting a path
@@ -211,14 +255,18 @@ def _history(attempts: list[Attempt]) -> str:
     return "PREVIOUS ATTEMPTS:\n" + "\n".join(lines) + "\n\n"
 
 
-CREATE_NOTE = """\
+_CREATE_NOTE = """\
 If the fix needs a module that does not exist yet, add a block: the word CREATE and the new file's
-path on its own line, then the complete file in a ```python block.
+path on its own line, then the complete file in a ```{fence} block.
 """
+CREATE_NOTE = _CREATE_NOTE.format(fence="python")  # Python's, byte for byte the text before phase 8
 
 
-def build_prompt(context_text: str, failure: str, attempts: list[Attempt], note: str = "") -> str:
-    instructions = INSTRUCTIONS + (CREATE_NOTE if enabled("advertise-create") else "")
+def build_prompt(context_text: str, failure: str, attempts: list[Attempt], note: str = "", *,
+                 lang: Adapter = PYTHON) -> str:
+    """`lang`: the repository's adapter; it picks the wording (pca.lang.for_repo(repo) in the loop)."""
+    create = _CREATE_NOTE.format(fence=fence_for(lang)) if enabled("advertise-create") else ""
+    instructions = instructions_for(lang) + create
     # Everything that is the same across attempts first, everything that changes last, so a retry's
     # prompt starts with the tokens the model server already has cached: prompt processing 201 -> 109 s
     # per 22-item run (stable-prefix, promoted 2026-11-29, results/13).
@@ -226,6 +274,22 @@ def build_prompt(context_text: str, failure: str, attempts: list[Attempt], note:
 
 
 # ---------------------------------------------------------------------------------- the loop
+
+
+def _extra_frames(trace: str, paths) -> list[tuple[str, int]]:
+    """(path, line) for each frame of a file that exists only in `extra_files` (the approved test).
+
+    The adapter's `frames` drops them: a scratch copy's absolute path is mapped back only to a file that
+    exists in the repository. Matches `PATH:LINE` (pytest, vitest, cargo) and `PATH", line LINE` (Python).
+    """
+    out: list[tuple[str, int]] = []
+    for p in sorted(paths):
+        pat = re.compile(rf'(?:^|[\s"/]){re.escape(p)}(?::|", line )(\d+)', re.MULTILINE)
+        for m in pat.finditer(trace):
+            hit = (p, int(m.group(1)))
+            if hit not in out:
+                out.append(hit)
+    return out
 
 
 def fix(
@@ -240,9 +304,13 @@ def fix(
     budget: int = 1024,
     suite: list[str] | None = None,
     resume: bool = False,
+    extra_files: dict[str, str] | None = None,
     log: Callable[[str], None] = lambda _m: None,
 ) -> FixResult:
     repo = os.path.abspath(repo)
+    extra = dict(extra_files or {})
+    adapter = for_repo(repo)
+    is_source = adapter.is_source
     os.makedirs(run_dir, exist_ok=True)
     state_path = os.path.join(run_dir, "state.json")
 
@@ -254,8 +322,9 @@ def fix(
         attempts = [Attempt(**a) for a in st["attempts"]]
         if st["status"] in TERMINAL:
             final = os.path.join(run_dir, "final.diff")
-            return FixResult(st["status"], run_dir, attempts,
-                             _read_text(final), st.get("detail", ""))
+            return FixResult(st["status"], run_dir, attempts, _read_text(final), st.get("detail", ""),
+                             tier=tier_for_state(st), checked_by=st.get("checked_by", ""),
+                             evidence=st.get("evidence") or {}, regression=st.get("regression"))
         log(f"resume    {len(attempts)} attempt(s) on disk")
     else:
         attempts = []
@@ -267,16 +336,21 @@ def fix(
         st["attempts"] = [asdict(a) for a in attempts]
         _write_json(state_path, st)
 
-    def finish(status: str, detail: str = "", patch: str = "", preimages: dict | None = None) -> FixResult:
+    def finish(status: str, detail: str = "", patch: str = "", preimages: dict | None = None,
+               after: Report | None = None, regression: dict | None = None) -> FixResult:
         if patch:
             _write(os.path.join(run_dir, "final.diff"), patch)
             # What promotion (2.4) checks against: the exact bytes the winning diff was built on.
             _write_json(os.path.join(run_dir, "final.json"), {
                 "patch_sha256": hashlib.sha256(patch.encode()).hexdigest(),
                 "preimages": preimages or {}, "selector": selector})
+        evidence = _evidence(status, selector, baseline, after, patch)
+        tier, checked_by = tier_of(evidence), checked_by_of(evidence)
+        st.update(tier=tier, checked_by=checked_by, evidence=evidence, regression=regression)
         save(status, detail)
         log(f"{status:9} {detail}")
-        return FixResult(status, run_dir, attempts, patch, detail)
+        return FixResult(status, run_dir, attempts, patch, detail, tier=tier, checked_by=checked_by,
+                         evidence=evidence, regression=regression)
 
     # -- baseline: the test has to fail before anything tries to fix it ------------------------
     base_path = os.path.join(run_dir, "baseline.json")
@@ -329,8 +403,11 @@ def fix(
             return None
         return {"attempt": best_n, "passed": best_report.passed, "total": _counted(best_report)}
 
-    def end(status: str, detail: str, patch: str = "", preimages: dict | None = None) -> FixResult:
-        r = finish(status, detail, patch, preimages)
+    def end(status: str, detail: str, patch: str = "", preimages: dict | None = None,
+            after: Report | None = None) -> FixResult:
+        regression = {"checked": suite_base is not None,
+                      "regressed_attempts": [a.n for a in attempts if a.status == "regressed"]}
+        r = finish(status, detail, patch, preimages, after=after, regression=regression)
         r.best = best_info()
         return r
 
@@ -348,7 +425,8 @@ def fix(
         # A retry sees more of the code before anything else is tried (widen-retry, promoted
         # 2026-11-29: humanize 0f5d294 is complete at 4,096 tokens and not at 2,048, results/13).
         b = budget if n == 1 else min(budget * 2, max(budget, 4096))
-        ctx = build_context(index(repo, overlay), nodeid=nodeid, traceback=trace, budget=b)
+        ctx = build_context(index(repo, {**extra, **overlay}), nodeid=nodeid, traceback=trace, budget=b,
+                            extra_seeds=_extra_frames(trace, extra))
         _write_json(os.path.join(adir, "context.json"), ctx.to_dict())
         if not ctx.seeded:
             return end("unseeded", f"could not locate the failure in the code: {ctx.detail}")
@@ -364,7 +442,7 @@ def fix(
         # with only the text feedback, qwen2.5-coder:32b's attempt 2 was a new patch that reached
         # 22/25; with the failed diff added to the prompt, attempt 2 was a byte-identical copy of
         # it -- at the same temperature and seed. Models copy what they are shown.
-        prompt = build_prompt(ctx.text, failure, attempts, note)
+        prompt = build_prompt(ctx.text, failure, attempts, note, lang=adapter)
         _write(os.path.join(adir, "prompt.txt"), prompt)
         log(f"read      {len(ctx.chosen)} spans, {ctx.tokens} tokens  (attempt {n})")
 
@@ -373,9 +451,10 @@ def fix(
         except PromptTooLong:
             # Too long for the model's window: once more with half the context, then a refusal --
             # never the end of the run. widen-retry plus a long failure list can get here.
-            ctx = build_context(index(repo, overlay), nodeid=nodeid, traceback=trace, budget=max(256, b // 2))
+            ctx = build_context(index(repo, {**extra, **overlay}), nodeid=nodeid, traceback=trace,
+                                budget=max(256, b // 2), extra_seeds=_extra_frames(trace, extra))
             _write_json(os.path.join(adir, "context.json"), ctx.to_dict())
-            prompt = build_prompt(ctx.text, failure, attempts, note)
+            prompt = build_prompt(ctx.text, failure, attempts, note, lang=adapter)
             _write(os.path.join(adir, "prompt.txt"), prompt)
             log(f"read      {len(ctx.chosen)} spans, {ctx.tokens} tokens  (attempt {n}, halved: prompt too long)")
             try:
@@ -405,16 +484,42 @@ def fix(
             save("running")
             log(f"propose   refused: {pr.detail}")
             continue
+        # In-file tests are the oracle too (D8): the patch loses every in-file test edit before anything
+        # measures it, and the protected bytes are what is verified, stored, built on and promoted.
+        guarded = protect_patch(repo, pr.patch)
+        protected = guarded.findings
+        if protected:
+            pr.patch = guarded.patch
+            for p, text in guarded.texts.items():
+                orig = os.path.join(repo, p)
+                if os.path.exists(orig) and _read_text(orig) == text:
+                    pr.after.pop(p, None)
+                else:
+                    pr.after[p] = text
+            log(f"protect   {len(protected)} in-file test range(s) kept as in the repository")
+            if not pr.patch.strip():
+                detail = ("the patch changed only test code, which is kept as in the repository: "
+                          + "; ".join(protected))
+                attempts.append(Attempt(n, "refused", detail, pr.spans, pr.files, seconds=round(time.monotonic() - t0, 2),
+                                        protected=protected))
+                feedback = f"it was refused: {detail}. Fix the code under test; the tests stay as they are."
+                st["feedback"] = feedback
+                save("running")
+                log("protect   refused: only test code changed")
+                continue
         _write(os.path.join(adir, "patch.diff"), pr.patch)
         sha = hashlib.sha256(pr.patch.encode()).hexdigest()[:16]
         moved = f" (retargeted: {'; '.join(pr.retargeted)})" if pr.retargeted else ""
+        if protected:
+            moved += f" (in-file tests kept as in the repository: {'; '.join(protected)})"
 
         if sha in seen:
             # Detected and never re-verified, but no longer a reason to stop: the temperature rises
             # with each attempt, so the last attempts are the likeliest to differ, and an early
             # "no_progress" stop threw exactly those away (3 of 8 gate runs, results/10-11).
             detail = f"the same patch as attempt {seen[sha]}, which did not pass"
-            attempts.append(Attempt(n, "repeat", detail, pr.spans, pr.files, sha, seconds=round(time.monotonic() - t0, 2)))
+            attempts.append(Attempt(n, "repeat", detail, pr.spans, pr.files, sha, seconds=round(time.monotonic() - t0, 2),
+                                    protected=protected))
             feedback = f"{detail}. Propose a different change."
             st["feedback"] = feedback
             save("running")
@@ -427,7 +532,7 @@ def fix(
             # Milliseconds on the host instead of seconds in the container (PLAN 4.3): a patch that
             # names an undefined variable is refused before anything runs.
             from pca.check import run_static
-            now = {p: pr.after[p] for p in pr.files if p.endswith(".py") and p in pr.after}
+            now = {p: pr.after[p] for p in pr.files if is_source(p) and p in pr.after}
             # Each file as it was before this attempt -- the best patch so far, else the repository -- so the
             # type stage reports only errors this attempt INTRODUCED, never the project's existing ones.
             was = {p: overlay[p] if p in overlay
@@ -440,7 +545,7 @@ def fix(
                 i = sres.issues[0]
                 where = f"{i.path}:{i.line}: {i.code} {i.message}"
                 attempts.append(Attempt(n, "refused", f"static check: {where}", pr.spans, pr.files, sha,
-                                        seconds=round(time.monotonic() - t0, 2)))
+                                        seconds=round(time.monotonic() - t0, 2), protected=protected))
                 feedback = f"it was refused before the tests ran: {where}. Fix that and keep the rest of the change."
                 st["feedback"] = feedback
                 save("running")
@@ -468,9 +573,9 @@ def fix(
             log(f"suite     {full.passed} passed, {len(broke)} newly failing" + ("" if status != "regressed" else "  ← regressed, discarded"))
 
         attempts.append(Attempt(n, status, detail + moved, pr.spans, pr.files, sha, report.passed, report.failed,
-                                round(time.monotonic() - t0, 2), kept=better))
+                                round(time.monotonic() - t0, 2), kept=better, protected=protected))
         if status == "pass":
-            return end("fixed", f"{len(attempts)} attempt(s)", pr.patch, pr.preimages)
+            return end("fixed", f"{len(attempts)} attempt(s)", pr.patch, pr.preimages, after=report)
         if status == "regressed":
             if broke:
                 feedback = (f"your patch made the selected tests pass, but it broke {len(broke)} test(s) that passed "

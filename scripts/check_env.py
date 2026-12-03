@@ -62,10 +62,10 @@ ROOT = Path(__file__).resolve().parent.parent
 # gate's EXPECTED_RAN. This one catches a suite that shrank. That one catches a
 # suite that shrank, went red, or skipped -- it can be exact because it runs one
 # known platform, where this script also runs on a Mac whose collection differs.
-MIN_COLLECTED_TESTS = 679
+MIN_COLLECTED_TESTS = 921  # 897 passed + 24 skipped after phase 8's wave 2 (2026-12-02)
 
 # How many checks each machine must actually run. Raise these when you add one.
-DECLARED_CHECKS = {"Darwin": 7, "Linux": 10}
+DECLARED_CHECKS = {"Darwin": 8, "Linux": 11}
 
 MIN_PYTHON = (3, 12)
 
@@ -119,6 +119,40 @@ def check_package_imports() -> Result:
     except Exception as exc:  # pragma: no cover - the failure is the message
         return Result("pca package imports", False, f"{type(exc).__name__}: {exc}")
     return Result("pca package imports", True, "pca.sandbox.executor.run resolved")
+
+
+# The host grammars phase 8 measured (facts.md, 2026-12-01). pyproject.toml declares no runtime
+# dependencies, so this gate is the project's environment contract: a fresh host that imports the
+# registry but lacks a grammar fails here, by name, instead of on the first TypeScript or Rust parse.
+GRAMMARS = (
+    ("tree_sitter_typescript", "language_typescript", b"const x: number = 1;"),
+    ("tree_sitter_typescript", "language_tsx", b"const el = <div />;"),
+    ("tree_sitter_javascript", "language", b"const x = 1;"),
+    ("tree_sitter_rust", "language", b"fn f() {}"),
+)
+GRAMMAR_INSTALL = ("uv pip install --python .venv/bin/python tree-sitter-typescript==0.23.2 "
+                   "tree-sitter-javascript==0.25.0 tree-sitter-rust==0.24.2")
+
+
+def check_grammars_parse() -> Result:
+    """Each language adapter's grammar imports and parses a one-line sample without an error node."""
+    import importlib
+
+    try:
+        from tree_sitter import Language, Parser
+    except Exception as exc:  # pragma: no cover - the failure is the message
+        return Result("language grammars parse", False, f"tree_sitter: {type(exc).__name__}: {exc}")
+    bad = []
+    for module, fn, sample in GRAMMARS:
+        try:
+            lang = Language(getattr(importlib.import_module(module), fn)())
+            if Parser(lang).parse(sample).root_node.has_error:
+                bad.append(f"{module}.{fn}: error node in {sample!r}")
+        except Exception as exc:
+            bad.append(f"{module}.{fn}: {type(exc).__name__}: {exc}")
+    if bad:
+        return Result("language grammars parse", False, "; ".join(bad) + f" -- install with: {GRAMMAR_INSTALL}")
+    return Result("language grammars parse", True, "typescript, tsx, javascript and rust parse a sample")
 
 
 def check_pytest_timeout_is_active() -> Result:
@@ -303,6 +337,7 @@ COMMON = [
     check_python_version,
     check_venv_is_this_repos,
     check_package_imports,
+    check_grammars_parse,
     check_pytest_timeout_is_active,
     check_collected_test_count,
     check_sandbox_invariants_are_present,

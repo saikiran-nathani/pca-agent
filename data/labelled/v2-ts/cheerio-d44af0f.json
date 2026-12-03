@@ -1,0 +1,39 @@
+{
+  "id": "cheerio-d44af0f",
+  "repo": "cheeriojs/cheerio",
+  "url": "https://github.com/cheeriojs/cheerio",
+  "licence": "MIT",
+  "commit": "d44af0fb3b305e8cef1a466507d32873290e37d6",
+  "parent": "338ce4b3e68b5e9a27ac5289bbed371058ca6e91",
+  "title": "fix(attributes): ignore writes to the nodeName alias as well",
+  "src_patch": "diff --git a/src/api/attributes.ts b/src/api/attributes.ts\nindex ffbeee3..e40c8d6 100644\n--- a/src/api/attributes.ts\n+++ b/src/api/attributes.ts\n@@ -260,7 +260,7 @@ function getProp(\n  * @param xmlMode - Disable handling of special HTML attributes.\n  */\n function setProp(el: Element, name: string, value: unknown, xmlMode?: boolean) {\n-  if (name === 'tagName') return;\n+  if (name === 'tagName' || name === 'nodeName') return;\n   if (name in el && name !== 'name' && name !== 'type') {\n     // @ts-expect-error Overriding value\n     el[name] = value;\n",
+  "test_patch": "diff --git a/src/api/attributes.spec.ts b/src/api/attributes.spec.ts\nindex 183a970..7190f41 100644\n--- a/src/api/attributes.spec.ts\n+++ b/src/api/attributes.spec.ts\n@@ -284,9 +284,11 @@ describe('$(...)', () => {\n       );\n     });\n \n-    it('(key, value) : should not set the read-only tagName alias', () => {\n+    it('(key, value) : should not set the read-only tagName and nodeName aliases', () => {\n       checkbox.prop('tagName', 'script');\n+      checkbox.prop('nodeName', 'script');\n       expect(checkbox.prop('tagName')).toBe('INPUT');\n+      expect(checkbox.attr('nodeName')).toBeUndefined();\n     });\n \n     it('(key, value) : should ignore empty collection', () => {\n",
+  "src_files": [
+    "src/api/attributes.ts"
+  ],
+  "test_files": [
+    "src/api/attributes.spec.ts"
+  ],
+  "selector": [
+    "src/api/attributes.spec.ts::$(...) > .prop > (key, value) : should not set the read-only tagName and nodeName aliases"
+  ],
+  "fail_to_pass": [
+    "src/api/attributes.spec.ts::$(...) > .prop > (key, value) : should not set the read-only tagName and nodeName aliases"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/api/attributes.spec.ts::$(...) > .prop > (key, value) : should not set the read-only tagName and nodeName aliases",
+      "kind": "failure",
+      "message": "expected 'script' to be undefined",
+      "text": "\nAssertionError: expected 'script' to be undefined\n\n- Expected:\nundefined\n\n+ Received:\n\"script\"\n\n \u276f src/api/attributes.spec.ts:291:41\n            "
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-ts",
+  "body": "`prop()` reads `nodeName` as the same read-only alias as `tagName`, so a\nwrite must not fall through to a phantom attribute either.\n\nCo-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "3b6ca117510c7697",
+  "infile_tests": []
+}

@@ -24,11 +24,18 @@ into the repo, or the project's own name — are dropped and reported.
 **The key covers the base image too.** A change to `docker/Dockerfile` changes the key, so an env
 image built FROM an older base is never used — the lookup returns None and the bridge refuses with
 an instruction, rather than running tests against a stale stack.
+
+**Other languages (phase 8).** `image_for`, `build` and `rw_dirs` dispatch on the repository's
+language adapter (`pca.lang.for_repo`): Python runs the code below unchanged; TypeScript goes to
+`pca.lang.node_env` and Rust to `pca.lang.cargo_env`, each imported on first use (node_env imports
+this module, so a top-level import would be circular). A language with no env module is
+`UnsupportedLanguage`.
 """
 
 from __future__ import annotations
 
 import hashlib
+import importlib
 import re
 import shutil
 import subprocess
@@ -36,6 +43,10 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+from pca.lang import UnsupportedLanguage, for_repo
 
 ROOT = Path(__file__).resolve().parents[3]
 BASE_IMAGE = "pca-sandbox:dev"
@@ -43,6 +54,11 @@ IMAGE_PYTHON = (3, 12)  # docker/Dockerfile: FROM python:3.12-slim
 REQ_FILES = ("requirements.txt", "requirements-dev.txt", "requirements-test.txt", "dev-requirements.txt",
              "test-requirements.txt", "requirements/dev.txt", "requirements/test.txt", "requirements/base.txt")
 TEST_EXTRAS = ("test", "tests", "testing", "dev")
+
+# Non-Python languages: the module that builds and finds their environment images, imported on
+# first use. Each defines detect(repo), image_for(repo, *, run), build(spec, *, run, cache) and,
+# when a run must write inside its prebuilt dependency tree, rw_dirs(spec) -> ["PATH:SIZE", ...].
+ENV_MODULES: dict[str, str] = {"typescript": "pca.lang.node_env", "rust": "pca.lang.cargo_env"}
 
 Runner = Callable[..., subprocess.CompletedProcess]
 
@@ -224,8 +240,47 @@ def image_exists(tag: str, *, run: Runner = subprocess.run) -> bool:
     return r.returncode == 0
 
 
-def image_for(repo: str, *, run: Runner = subprocess.run) -> tuple[EnvSpec, str | None]:
-    """(spec, tag) — tag is None when the repo needs an environment that has not been built."""
+def language(repo: str) -> str:
+    """The name of the repository's language adapter: 'python', 'typescript' or 'rust'."""
+    return for_repo(repo).name
+
+
+def env_module(name: str) -> ModuleType:
+    """The env module of a non-Python language. UnsupportedLanguage when there is none, or when
+    its module is not installed (Rust before pca.lang.cargo_env exists)."""
+    if name not in ENV_MODULES:
+        raise UnsupportedLanguage(name)
+    try:
+        return importlib.import_module(ENV_MODULES[name])
+    except ModuleNotFoundError as exc:
+        if exc.name != ENV_MODULES[name]:
+            raise
+        raise UnsupportedLanguage(name) from exc
+
+
+def rw_dirs(repo: str) -> list[str]:
+    """'PATH:SIZE' entries: the directories a run of this repo may write, each a sized tmpfs
+    (scripts/run-in-container.sh, PCA_RW_DIRS). [] for Python and for an env module without
+    rw_dirs(spec). The spec comes from the module's image_for, which carries the sizes measured in the
+    built image (D47: cargo_env sizes the tmpfs from the prebuilt target; the bare detected spec has
+    none, measured on servo/rust-smallvec in T22), and only when the module defines rw_dirs."""
+    name = language(repo)
+    if name == "python":
+        return []
+    mod = env_module(name)
+    fn = getattr(mod, "rw_dirs", None)
+    if fn is None:
+        return []
+    spec, _tag = mod.image_for(repo)
+    return list(fn(spec))
+
+
+def image_for(repo: str, *, run: Runner = subprocess.run) -> tuple[Any, str | None]:
+    """(spec, tag) — tag is None when the repo needs an environment that has not been built.
+    Python: this module's EnvSpec and tag; another language: its env module's spec and tag."""
+    name = language(repo)
+    if name != "python":
+        return env_module(name).image_for(repo, run=run)
     spec = detect(repo, run=run)
     if not spec.needed:
         return spec, BASE_IMAGE
@@ -242,7 +297,13 @@ class BuildResult:
     log_tail: str = ""
 
 
-def build(spec: EnvSpec, *, run: Runner = subprocess.run, cache: Path | None = None) -> BuildResult:
+def build(spec: Any, *, run: Runner = subprocess.run, cache: Path | None = None) -> BuildResult:
+    name = language(spec.repo)
+    if name != "python":
+        mod = env_module(name)
+        if isinstance(spec, EnvSpec):  # `pca env` detected with this module: build the language's own
+            spec = mod.detect(spec.repo)
+        return mod.build(spec, run=run, cache=cache)
     if not spec.needed:
         return BuildResult(True, BASE_IMAGE, "", "no dependencies to install; the base image is used")
     # The base must exist and be current first; the gate script owns that rebuild.

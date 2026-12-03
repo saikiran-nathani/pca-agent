@@ -1,6 +1,7 @@
 """`pca` — the command line. Phase 2.5. JSON first.
 
-    pca fix TEST_ID... [--repo DIR] [--model NAME] [--max-attempts N] [--budget TOKENS] [--resume RUN]
+    pca fix TEST_ID... | --task TEXT [--static-only] [--repo DIR] [--model NAME] [--max-attempts N] [--budget TOKENS] [--resume RUN]
+    pca approve RUN                    approve a test-first run's new test; then pca fix --resume RUN
     pca promote RUN [--no-verify]
     pca revert RUN
     pca recover RUN
@@ -44,6 +45,7 @@ from urllib.parse import urlparse
 from pca.agent import promote as promotion
 from pca.agent.bridge import VerifierUnavailable
 from pca.agent.loop import TERMINAL, fix
+from pca.lang import UnsupportedLanguage, tiers
 from pca.model.client import OLLAMA_URL, ModelError, OllamaClient
 
 DEFAULT_MODEL = os.environ.get("PCA_MODEL", "qwen3-coder:30b")  # DECISIONS L1, 2026-11-30
@@ -161,6 +163,20 @@ def resume_command(a: argparse.Namespace, repo: str, run_dir: str) -> str:
 
 def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tuple[dict, int]:
     repo = os.path.abspath(a.repo)
+    resumed = _load(Path(os.path.abspath(a.resume), "state.json")) if a.resume else None
+    if resumed is not None and ("test_first" in resumed or "static_only" in resumed):
+        if a.selector or a.task or a.static_only:
+            return {"error": "a test-first run takes its task and its test from the run folder: "
+                             f"pca fix --resume {os.path.abspath(a.resume)}"}, EXIT_ERROR
+        return cmd_fix_task(a, deps, log, resumed["repo"], os.path.abspath(a.resume), resume=True)
+    if bool(a.selector) == bool(a.task):
+        return {"error": "give test selectors or --task TEXT: exactly one of the two"}, EXIT_ERROR
+    if a.static_only and not a.task:
+        return {"error": "--static-only needs --task TEXT"}, EXIT_ERROR
+    if a.task and (a.ladder or a.plan_nodes not in (None, 0)):
+        return {"error": "--task runs the plain loop: drop --ladder and --plan-nodes"}, EXIT_ERROR
+    if a.task and a.resume:
+        return {"error": f"{a.resume} is not a test-first run folder; --task starts a new run"}, EXIT_ERROR
     if not os.path.isdir(repo):
         return {"error": f"no such repository: {repo}"}, EXIT_ERROR
     if a.resume:
@@ -173,6 +189,8 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
         while run_path.exists():
             run_path, k = Path(f"{base}-{k}"), k + 1
         run_dir = str(run_path)
+    if a.task:
+        return cmd_fix_task(a, deps, log, repo, run_dir, resume=False)
 
     tokens = {"prompt": 0, "completion": 0, "calls": 0}
     try:
@@ -246,6 +264,7 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     sent = 0 if local else tokens["prompt"] + tokens["completion"]
     out = {
         "status": r.status, "ok": r.ok, "detail": r.detail,
+        "tier": r.tier, "tier_label": tiers.label(r.tier), "checked_by": r.checked_by,
         "repo": repo, "selector": a.selector, "model": a.model, "run_dir": run_dir,
         "attempts": [asdict(x) for x in r.attempts],
         "files": sorted(final.get("preimages", {})),
@@ -269,6 +288,86 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
 
 def _run_state(run_dir: str) -> tuple[dict | None, dict | None]:
     return _load(Path(run_dir, "state.json")), _load(Path(run_dir, promotion.JOURNAL))
+
+
+def cmd_fix_task(a: argparse.Namespace, deps: Deps, log: Callable[[str], None], repo: str, run_dir: str, *,
+                 resume: bool) -> tuple[dict, int]:
+    """`pca fix --task`: test-first (write, prove, wait for approval; then on --resume fix at tier 2), or
+    with --static-only the static checks as the only oracle (tier 3)."""
+    from pca.agent import testfirst
+    from pca.agent.env import suite_args
+    from pca.agent.features import active
+    from pca.gateway import Gateway
+    tokens = {"prompt": 0, "completion": 0, "calls": 0}
+    try:
+        client = deps.make_client(a.model, a.url)
+        verifier = deps.make_verifier(repo)
+    except (VerifierUnavailable, ModelError) as e:
+        return {"error": str(e), "run_dir": run_dir}, EXIT_ERROR
+    propose = model_propose(client, a.answer_tokens, tokens)
+    budget = window_budget(client, a.budget, a.answer_tokens)
+    t0 = deps.clock()
+    try:
+        if resume:
+            suite = None if a.no_suite_check else suite_args(repo)
+            r = testfirst.fix_approved(run_dir, propose, verifier, max_attempts=a.max_attempts,
+                                       budget=budget, suite=suite, log=log)
+        elif a.static_only:
+            r = testfirst.static_only(repo, a.task, propose, verifier.check, run_dir,
+                                      max_attempts=a.max_attempts, budget=budget, log=log)
+        else:
+            r = testfirst.write_test(repo, a.task, propose, verifier, run_dir, log=log)
+    except testfirst.TestFirstError as e:
+        return {"error": str(e), "run_dir": run_dir}, EXIT_ERROR
+    except (VerifierUnavailable, ModelError) as e:
+        out = {"error": f"{type(e).__name__}: {e}", "run_dir": run_dir}
+        if resume:
+            out["resume"] = resume_command(a, repo, run_dir)
+        return out, EXIT_ERROR
+    st = _load(Path(run_dir, "state.json")) or {}
+    final = _load(Path(run_dir, "final.json")) or {}
+    tf = st.get("test_first") or {}
+    sent = 0 if Gateway(client).local else tokens["prompt"] + tokens["completion"]
+    out = {
+        "status": r.status, "ok": r.ok, "detail": r.detail,
+        "tier": r.tier, "tier_label": tiers.label(r.tier), "checked_by": r.checked_by,
+        "mode": "static-only" if "static_only" in st else "test-first",
+        "task": (tf or st.get("static_only") or {}).get("task", a.task),
+        "repo": repo, "selector": st.get("selector", []), "model": a.model, "run_dir": run_dir,
+        "attempts": [asdict(x) for x in r.attempts],
+        "files": sorted(final.get("preimages", {})),
+        "final_patch": r.final_patch,
+        "seconds": round(deps.clock() - t0, 1),
+        "tokens": tokens,
+        "tokens_sent_off_machine": sent,
+        "best": r.best,
+        "suite_check": not a.no_suite_check,
+        "features": active(),
+        "test": {"path": r.test_path, "sha256": r.test_sha256, "failing": r.failing,
+                 "file": str(Path(run_dir, tf["file"])) if tf.get("file") else ""},
+        "approval": r.approval,
+    }
+    if r.status == "awaiting_approval":
+        out["next"] = f"pca approve {run_dir}"
+        out["then"] = resume_command(a, repo, run_dir)
+    elif r.ok:
+        out["final_diff"] = str(Path(run_dir, "final.diff"))
+        out["next"] = f"pca promote {run_dir}"
+    return out, EXIT_DONE if r.status == "fixed" else EXIT_NOT_DONE
+
+
+def cmd_approve(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
+    from pca.agent import testfirst
+    run_dir = os.path.abspath(a.run)
+    try:
+        r = testfirst.approve(run_dir)
+    except testfirst.TestFirstError as e:
+        return {"error": str(e), "run_dir": run_dir}, EXIT_ERROR
+    out = {"run_dir": run_dir, "status": r.status, "detail": r.detail, "approval": r.approval,
+           "test": {"path": r.test_path, "sha256": r.test_sha256, "failing": r.failing}}
+    if r.status == "approved":
+        out["next"] = f"pca fix --resume {run_dir}"
+    return out, EXIT_DONE if r.status == "approved" else EXIT_NOT_DONE
 
 
 def cmd_promote(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
@@ -309,8 +408,10 @@ def _summary(run_dir: Path) -> dict:
         "run_dir": str(run_dir), "repo": state.get("repo"), "selector": state.get("selector"),
         "status": state.get("status", "unreadable"), "detail": state.get("detail", ""),
         "attempts": len(state.get("attempts", [])),
+        "tier": tiers.tier_for_state(state), "checked_by": state.get("checked_by", ""),
         "promotion": (journal or {}).get("state"),
     }
+    out["tier_label"] = tiers.label(out["tier"])
     fb = state.get("fallback")
     if fb:  # multi-node-fallback: the loop ended exhausted and a plan went on in a folder of its own
         out["fallback"] = {"run_dir": fb["run_dir"], "status": fb.get("status"),
@@ -324,6 +425,12 @@ def cmd_env(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
     if not os.path.isdir(repo):
         return {"error": f"no such repository: {repo}"}, EXIT_ERROR
     try:
+        name = env.language(repo)
+    except UnsupportedLanguage as e:
+        return {"error": f"{repo}: {e}"}, EXIT_ERROR
+    if name != "python":
+        return _env_other(a, env, name, repo, log)
+    try:
         spec = env.detect(repo)
         if a.check:
             if not spec.needed:
@@ -336,6 +443,34 @@ def cmd_env(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
     except FileNotFoundError as e:  # docker or uv missing from PATH
         return {"error": f"{e.filename or e} not found"}, EXIT_ERROR
     out = {**env.describe(spec), "image": r.image, "built": r.ok, "detail": r.detail}
+    if not r.ok:
+        out["log_tail"] = r.log_tail
+    return out, EXIT_DONE if r.ok else EXIT_NOT_DONE
+
+
+def _env_other(a: argparse.Namespace, env, name: str, repo: str, log) -> tuple[dict, int]:
+    """`pca env` for a language with its own env module (pca.agent.env.ENV_MODULES)."""
+    try:
+        mod = env.env_module(name)
+        spec = mod.detect(repo)
+        desc = {"language": name, **asdict(spec), "requirements": [], "dropped": [], "needed": spec.needed}
+        if spec.refusal:
+            return {**desc, "image": "", "built": False, "detail": spec.refusal}, EXIT_NOT_DONE
+        if a.check:
+            if spec.needed:
+                tag = mod.image_tag(spec)
+                built = env.image_exists(tag)
+            else:
+                _, found = mod.image_for(repo)
+                tag, built = found or "", found is not None
+            return {**desc, "image": tag, "built": built}, EXIT_DONE if built else EXIT_NOT_DONE
+        log(f"env       {name}: {', '.join(spec.sources) or 'no lockfile'} -- network ON for this step")
+        r = env.build(spec)
+    except FileNotFoundError as e:  # docker missing from PATH
+        return {"error": f"{e.filename or e} not found"}, EXIT_ERROR
+    except UnsupportedLanguage as e:
+        return {"error": f"{repo}: {e}"}, EXIT_ERROR
+    out = {**desc, "image": r.image, "built": r.ok, "detail": r.detail}
     if not r.ok:
         out["log_tail"] = r.log_tail
     return out, EXIT_DONE if r.ok else EXIT_NOT_DONE
@@ -379,7 +514,13 @@ def render(command: str, d: dict) -> str:
         n = len(d["attempts"])
         lines = ["", f"  {d['status']:9} {d['detail']}",
                  f"  {n} attempt{'s' if n != 1 else ''} · {d['seconds']:.0f}s · "
-                 f"{d['tokens_sent_off_machine']} tokens sent off this machine"]
+                 f"{d['tokens_sent_off_machine']} tokens sent off this machine",
+                 f"  checked   {d['tier_label']}" + (f" · {d['checked_by']}" if d.get("checked_by") else "")]
+        if d.get("status") == "awaiting_approval":
+            t = d["test"]
+            lines += [f"  test      {t['file']} · fails before the change: {', '.join(t['failing'])}",
+                      f"  approve   {d['next']}", f"  then      {d['then']}"]
+            return "\n".join(lines)
         if d.get("fallback"):
             f = d["fallback"]
             lines.append(f"  fallback  the loop {f['loop_status']} after {f['loop_attempts']} attempt(s) · the plan "
@@ -406,7 +547,8 @@ def render(command: str, d: dict) -> str:
         return "\n".join([f"  {'ok' if d['ok'] else 'issues':9} {len(d['checked'])} file(s) · {d['ms']} ms", *rows,
                           *[f"  note      {n}" for n in d["notes"]]])
     if command == "env":
-        lines = [f"  {'built' if d['built'] else 'not built':9} {d['image']}",
+        head = [f"  language  {d['language']} · manager {d.get('manager') or '-'}"] if d.get("language") else []
+        lines = [*head, f"  {'built' if d['built'] else 'not built':9} {d['image']}",
                  f"  from      {', '.join(d['sources']) or '-'} · {len(d['requirements'])} requirement(s)"]
         lines += [f"  dropped   {x}  (installs the project itself; tests import the scratch copy)" for x in d["dropped"]]
         lines += [f"  warning   {w}" for w in d["warnings"]]
@@ -415,6 +557,8 @@ def render(command: str, d: dict) -> str:
         if d.get("log_tail"):
             lines.append(d["log_tail"])
         return "\n".join(lines)
+    if command == "approve":
+        return f"  {d['status']:9} {d['detail']}" + (f"\n  next      {d['next']}" if d.get("next") else "")
     if command in ("promote", "revert", "recover"):
         files = ", ".join(d.get("files", [])) or "-"
         return f"  {d['status']:9} {d['detail']}\n  files     {files}" + (f"\n  next      {d['next']}" if d.get("next") else "")
@@ -422,6 +566,7 @@ def render(command: str, d: dict) -> str:
         if "run" in d:
             r = d["run"]
             out = (f"  {r['status']:15} {r['attempts']} attempt(s) · promotion: {r['promotion'] or '-'}\n"
+                   f"  tier      {r['tier_label']}" + (f" · {r['checked_by']}" if r.get("checked_by") else "") + "\n"
                    f"  repo      {r['repo']}\n  tests     {' '.join(r['selector'] or [])}\n  run       {r['run_dir']}")
             if r.get("fallback"):
                 f = r["fallback"]
@@ -436,7 +581,7 @@ def render(command: str, d: dict) -> str:
 
         if not d["runs"]:
             return f"  no runs under {d['runs_root']}"
-        rows = [f"  {shown(r)[0]:15} {shown(r)[1]:9} {os.path.basename(r['run_dir'])}" for r in d["runs"]]
+        rows = [f"  {shown(r)[0]:15} {shown(r)[1]:9} {os.path.basename(r['run_dir'])}  {r['tier_label']}" for r in d["runs"]]
         return "\n".join([f"  {d['total']} run(s) under {d['runs_root']}", *rows])
     return json.dumps(d, indent=2)
 
@@ -449,7 +594,12 @@ def parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
 
     f = sub.add_parser("fix", help="fix failing tests; writes nothing to the repository")
-    f.add_argument("selector", nargs="+", help="pytest node ids or paths, e.g. tests/test_x.py::test_y")
+    f.add_argument("selector", nargs="*", help="pytest node ids or paths, e.g. tests/test_x.py::test_y (or --task)")
+    f.add_argument("--task", default=None, metavar="TEXT",
+                   help="no failing test yet: write one new test for TEXT, prove it fails, then wait for "
+                        "`pca approve RUN` (test-first)")
+    f.add_argument("--static-only", action="store_true",
+                   help="with --task: no test; the project's static checks are the only check (tier 3)")
     f.add_argument("--repo", default=".", help="repository root (default: current directory)")
     f.add_argument("--model", default=DEFAULT_MODEL, help=f"Ollama model (default: {DEFAULT_MODEL})")
     f.add_argument("--url", default=OLLAMA_URL, help="model server URL")
@@ -476,6 +626,7 @@ def parser() -> argparse.ArgumentParser:
     pr = sub.add_parser("promote", help="write a fixed run's diff into the repository, then re-verify")
     pr.add_argument("run")
     pr.add_argument("--no-verify", action="store_true", help="skip re-running the tests on the real repository")
+    sub.add_parser("approve", help="approve a test-first run's new test; then pca fix --resume RUN").add_argument("run")
     for name, text in (("revert", "undo a promotion"), ("recover", "undo a promotion that was interrupted")):
         sub.add_parser(name, help=text).add_argument("run")
 
@@ -536,7 +687,7 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None,
             print(f"  {msg}", file=out, flush=True)
 
     handlers = {
-        "fix": cmd_fix, "promote": cmd_promote, "status": cmd_status, "env": cmd_env,
+        "fix": cmd_fix, "promote": cmd_promote, "status": cmd_status, "env": cmd_env, "approve": cmd_approve,
         "revert": lambda a, _deps, _log: _undo(promotion.revert, a),
         "recover": lambda a, _deps, _log: _undo(promotion.recover, a),
         "eval": lambda a, _deps, log: _eval(a, log),

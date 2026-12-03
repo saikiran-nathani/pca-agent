@@ -1,0 +1,55 @@
+{
+  "id": "cheerio-0aecc7c",
+  "repo": "cheeriojs/cheerio",
+  "url": "https://github.com/cheeriojs/cheerio",
+  "licence": "MIT",
+  "commit": "0aecc7cb10d014b76692ec461b91aaa32c31f25b",
+  "parent": "50f0e432d40768155fbb4b607160979b76e47454",
+  "title": "fix(attributes): match select option by value comparison in val() setter",
+  "src_patch": "diff --git a/src/api/attributes.ts b/src/api/attributes.ts\nindex b5e20ea..4378730 100644\n--- a/src/api/attributes.ts\n+++ b/src/api/attributes.ts\n@@ -799,11 +799,21 @@ export function val<T extends AnyNode>(\n           return this;\n         }\n \n-        this.find('option').removeAttr('selected');\n+        const options = this.find('option');\n+        options.removeAttr('selected');\n \n         const values = typeof value === 'object' ? value : [value];\n-        for (const val of values) {\n-          this.find(`option[value=\"${val}\"]`).attr('selected', '');\n+        for (const el of options) {\n+          /*\n+           * Resolve an option's value the same way the getter does: the\n+           * `value` attribute, falling back to its text content. Compare\n+           * directly instead of building a selector, so values containing\n+           * characters such as `\"` or `\\` are matched literally.\n+           */\n+          const optionValue = el.attribs['value'] ?? text(el.children);\n+          if (values.includes(optionValue)) {\n+            el.attribs['selected'] = '';\n+          }\n         }\n \n         return this;\n",
+  "test_patch": "diff --git a/src/api/attributes.spec.ts b/src/api/attributes.spec.ts\nindex 5b97d8a..f81774e 100644\n--- a/src/api/attributes.spec.ts\n+++ b/src/api/attributes.spec.ts\n@@ -736,6 +736,27 @@ describe('$(...)', () => {\n       const element = $('select#one option').eq(0).val('option_changed');\n       expect(element.val()).toBe('option_changed');\n     });\n+    it('(value): on select should select option with a double quote in its value', () => {\n+      const $select = load(\n+        '<select><option value=\"a\">a</option><option value=\"a&quot;b\">quote</option></select>',\n+      )('select');\n+      expect(() => $select.val('a\"b')).not.toThrow();\n+      expect($select.val()).toBe('a\"b');\n+    });\n+    it('(value): on select should select option with a backslash in its value', () => {\n+      const $select = load(\n+        String.raw`<select><option value=\"a\">a</option><option value=\"a\\b\">backslash</option></select>`,\n+      )('select');\n+      $select.val(String.raw`a\\b`);\n+      expect($select.val()).toBe(String.raw`a\\b`);\n+    });\n+    it('(value): on select should select a valueless option by its text', () => {\n+      const $select = load(\n+        '<select><option>first</option><option>second</option></select>',\n+      )('select');\n+      $select.val('second');\n+      expect($select.val()).toBe('second');\n+    });\n     it('(value): on radio should set value', () => {\n       const element = $('input[name=\"radio\"]').val('off');\n       expect(element.val()).toBe('off');\n",
+  "src_files": [
+    "src/api/attributes.ts"
+  ],
+  "test_files": [
+    "src/api/attributes.spec.ts"
+  ],
+  "selector": [
+    "src/api/attributes.spec.ts::$(...) > .val > (value): on select should select a valueless option by its text",
+    "src/api/attributes.spec.ts::$(...) > .val > (value): on select should select option with a backslash in its value",
+    "src/api/attributes.spec.ts::$(...) > .val > (value): on select should select option with a double quote in its value"
+  ],
+  "fail_to_pass": [
+    "src/api/attributes.spec.ts::$(...) > .val > (value): on select should select a valueless option by its text",
+    "src/api/attributes.spec.ts::$(...) > .val > (value): on select should select option with a backslash in its value",
+    "src/api/attributes.spec.ts::$(...) > .val > (value): on select should select option with a double quote in its value"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/api/attributes.spec.ts::$(...) > .val > (value): on select should select option with a double quote in its value",
+      "kind": "failure",
+      "message": "expected [Function] to not throw an error but 'Error: Attribute selector didn\\'t ter\u2026' was thrown",
+      "text": "\nAssertionError: expected [Function] to not throw an error but 'Error: Attribute selector didn\\'t ter\u2026' was thrown\n\n- Expected:\nundefined\n\n+ Received:\n\"Error: Attribute selector didn't terminate\"\n\n \u276f src/api/attributes.spec.ts:743:44\n            "
+    },
+    {
+      "test": "src/api/attributes.spec.ts::$(...) > .val > (value): on select should select option with a backslash in its value",
+      "kind": "failure",
+      "message": "expected 'a' to be 'a\\b' // Object.is equality",
+      "text": "\nAssertionError: expected 'a' to be 'a\\b' // Object.is equality\n\nExpected: \"a\\b\"\nReceived: \"a\"\n\n \u276f src/api/attributes.spec.ts:751:29\n            "
+    },
+    {
+      "test": "src/api/attributes.spec.ts::$(...) > .val > (value): on select should select a valueless option by its text",
+      "kind": "failure",
+      "message": "expected 'first' to be 'second' // Object.is equality",
+      "text": "\nAssertionError: expected 'first' to be 'second' // Object.is equality\n\nExpected: \"second\"\nReceived: \"first\"\n\n \u276f src/api/attributes.spec.ts:758:29\n            "
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-ts",
+  "body": "The `.val(value)` setter on a `<select>` interpolated the value into a\nCSS selector unescaped: `option[value=\"${val}\"]`. As a result\n`$('select').val('a\"b')` threw `Error: Attribute selector didn't\nterminate`, and `$('select').val('a\\b')` silently selected no option\n(the backslash was consumed as a CSS escape).\n\njQuery's `.val(value)`, which cheerio's docstring links to, selects\noptions by direct value comparison with no character restrictions and\nnever throws. Resolve each option's value the same way the getter does\n(the `value` attribute, falling back to its text content) and compare it\ndirectly to the target value instead of building a selector. This also\nlets valueless options be selected by their text.\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "3b6ca117510c7697",
+  "infile_tests": []
+}

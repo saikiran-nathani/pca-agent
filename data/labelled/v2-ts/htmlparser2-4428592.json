@@ -1,0 +1,47 @@
+{
+  "id": "htmlparser2-4428592",
+  "repo": "fb55/htmlparser2",
+  "url": "https://github.com/fb55/htmlparser2",
+  "licence": "MIT",
+  "commit": "4428592f40cdb0cae03a0619f3d5ab36a6972c84",
+  "parent": "fd2e61dbad55ddaf8708a74be673b9de5f1b622c",
+  "title": "fix(tokenizer): drop unfinished tags after a closing tag name or slash at EOF (#2568)",
+  "src_patch": "diff --git a/src/Tokenizer.ts b/src/Tokenizer.ts\nindex 6f983e1..20ecb76 100644\n--- a/src/Tokenizer.ts\n+++ b/src/Tokenizer.ts\n@@ -1114,7 +1114,9 @@ export default class Tokenizer {\n             case State.InAttributeValueSq:\n             case State.InAttributeValueDq:\n             case State.InAttributeValueNq:\n-            case State.InClosingTagName: {\n+            case State.InSelfClosingTag:\n+            case State.InClosingTagName:\n+            case State.AfterClosingTagName: {\n                 /*\n                  * If we are currently in an opening or closing tag, us not calling the\n                  * respective callback signals that the tag should be ignored.\n",
+  "test_patch": "diff --git a/src/Tokenizer.spec.ts b/src/Tokenizer.spec.ts\nindex e596b97..68cc1c7 100644\n--- a/src/Tokenizer.spec.ts\n+++ b/src/Tokenizer.spec.ts\n@@ -222,6 +222,21 @@ describe(\"Tokenizer\", () => {\n         expect(tokenize(\"</>\")).toMatchSnapshot();\n     });\n \n+    it.each([\"a</b \", \"a<b /\"])(\n+        \"should not emit text for an unfinished tag at EOF for %s\",\n+        (input) => {\n+            for (let split = 0; split <= input.length; split++) {\n+                expect(\n+                    tokenize((tokenizer) => {\n+                        tokenizer.write(input.slice(0, split));\n+                        tokenizer.write(input.slice(split));\n+                        tokenizer.end();\n+                    }).filter(([event]) => event === \"ontext\"),\n+                ).toEqual([[\"ontext\", 0, 1]]);\n+            }\n+        },\n+    );\n+\n     it(\"should treat <!DOCTYPEhtml> as a declaration\", () => {\n         expect(tokenize(\"<!DOCTYPEhtml>\")).toMatchSnapshot();\n     });\n",
+  "src_files": [
+    "src/Tokenizer.ts"
+  ],
+  "test_files": [
+    "src/Tokenizer.spec.ts"
+  ],
+  "selector": [
+    "src/Tokenizer.spec.ts::Tokenizer > should not emit text for an unfinished tag at EOF for a</b ",
+    "src/Tokenizer.spec.ts::Tokenizer > should not emit text for an unfinished tag at EOF for a<b /"
+  ],
+  "fail_to_pass": [
+    "src/Tokenizer.spec.ts::Tokenizer > should not emit text for an unfinished tag at EOF for a</b ",
+    "src/Tokenizer.spec.ts::Tokenizer > should not emit text for an unfinished tag at EOF for a<b /"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/Tokenizer.spec.ts::Tokenizer > should not emit text for an unfinished tag at EOF for a</b ",
+      "kind": "failure",
+      "message": "expected [ [ 'ontext', +0, 1 ], \u2026(1) ] to deeply equal [ [ 'ontext', +0, 1 ] ]",
+      "text": "\nAssertionError: expected [ [ 'ontext', +0, 1 ], \u2026(1) ] to deeply equal [ [ 'ontext', +0, 1 ] ]\n\n- Expected\n+ Received\n\n@@ -2,6 +2,11 @@\n    [\n      \"ontext\",\n      0,\n      1,\n    ],\n+   [\n+     \"ontext\",\n+     -1,\n+     5,\n+   ],\n  ]\n\n \u276f src/Tokenizer.spec.ts:235:19\n            "
+    },
+    {
+      "test": "src/Tokenizer.spec.ts::Tokenizer > should not emit text for an unfinished tag at EOF for a<b /",
+      "kind": "failure",
+      "message": "expected [ [ 'ontext', +0, 1 ], \u2026(1) ] to deeply equal [ [ 'ontext', +0, 1 ] ]",
+      "text": "\nAssertionError: expected [ [ 'ontext', +0, 1 ], \u2026(1) ] to deeply equal [ [ 'ontext', +0, 1 ] ]\n\n- Expected\n+ Received\n\n@@ -2,6 +2,11 @@\n    [\n      \"ontext\",\n      0,\n      1,\n    ],\n+   [\n+     \"ontext\",\n+     -1,\n+     5,\n+   ],\n  ]\n\n \u276f src/Tokenizer.spec.ts:235:19\n            "
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "* fix(tokenizer): drop unfinished tags after a closing tag name or slash at EOF\n\n* test(tokenizer): check every chunk split for unfinished tags at EOF",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "e0faa01b8facf201",
+  "infile_tests": []
+}

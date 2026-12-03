@@ -1,0 +1,39 @@
+{
+  "id": "yaml-280a861",
+  "repo": "eemeli/yaml",
+  "url": "https://github.com/eemeli/yaml",
+  "licence": "ISC",
+  "commit": "280a861919b77a3e04e774ceca548732ac7e64ec",
+  "parent": "767bc477e63138cac21cb29664d911b97363e8a2",
+  "title": "fix: Allow comment after top-level block scalar with explicit indent indicator (fixes #547)",
+  "src_patch": "diff --git a/src/parse/lexer.ts b/src/parse/lexer.ts\nindex d4457df..aee148a 100644\n--- a/src/parse/lexer.ts\n+++ b/src/parse/lexer.ts\n@@ -537,7 +537,10 @@ export class Lexer {\n     if (!ch && !this.atEnd) return this.setNext('block-scalar')\n     if (indent >= this.indentNext) {\n       if (this.blockScalarIndent === -1) this.indentNext = indent\n-      else this.indentNext += this.blockScalarIndent\n+      else {\n+        this.indentNext =\n+          this.blockScalarIndent + (this.indentNext === 0 ? 1 : this.indentNext)\n+      }\n       do {\n         const cs = this.continueScalar(nl + 1)\n         if (cs === -1) break\n",
+  "test_patch": "diff --git a/tests/doc/parse.ts b/tests/doc/parse.ts\nindex 154db79..30a08ae 100644\n--- a/tests/doc/parse.ts\n+++ b/tests/doc/parse.ts\n@@ -412,6 +412,7 @@ describe('maps with no values', () => {\n describe('odd indentations', () => {\n   test('Block map with empty explicit key (#551)', () => {\n     const doc = YAML.parseDocument<YAML.YAMLMap, false>('?\\n? a')\n+    expect(doc.errors).toHaveLength(0)\n     expect(doc.contents.items).toMatchObject([\n       { key: { value: null }, value: null },\n       { key: { value: 'a' }, value: null }\n@@ -432,6 +433,12 @@ describe('odd indentations', () => {\n     const doc = YAML.parseDocument<YAML.YAMLMap, false>('a:\\n{x}')\n     expect(doc.errors).not.toHaveLength(0)\n   })\n+\n+  test('comment after top-level block scalar with indentation indicator (#547)', () => {\n+    const doc = YAML.parseDocument<YAML.Scalar, false>('|1\\n x\\n#c')\n+    expect(doc.errors).toHaveLength(0)\n+    expect(doc.contents).toMatchObject({ value: 'x\\n' })\n+  })\n })\n \n describe('Excessive entity expansion attacks', () => {\n",
+  "src_files": [
+    "src/parse/lexer.ts"
+  ],
+  "test_files": [
+    "tests/doc/parse.ts"
+  ],
+  "selector": [
+    "tests/doc/parse.ts::odd indentations > comment after top-level block scalar with indentation indicator (#547)"
+  ],
+  "fail_to_pass": [
+    "tests/doc/parse.ts::odd indentations > comment after top-level block scalar with indentation indicator (#547)"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/doc/parse.ts::odd indentations > comment after top-level block scalar with indentation indicator (#547)",
+      "kind": "failure",
+      "message": "Error: expect(received).toHaveLength(expected)",
+      "text": "Error: expect(received).toHaveLength(expected)\n\nExpected length: 0\nReceived length: 1\nReceived array:  [[YAMLParseError: Block scalar lines must not be less indented than their explicit indentation indicator at line 3, column 1:\u00b7\n x\n#c\n^\n]]\n    at Object.toHaveLength (/tmp/pca-verify-ygdh2bmz/repo/tests/doc/parse.ts:439:24)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "a1624f1bb8f518a0",
+  "infile_tests": []
+}

@@ -1,0 +1,47 @@
+{
+  "id": "htmlparser2-5742cc4",
+  "repo": "fb55/htmlparser2",
+  "url": "https://github.com/fb55/htmlparser2",
+  "licence": "MIT",
+  "commit": "5742cc49eb2fda4ed5e8bba4958fc83070da90b7",
+  "parent": "357ea4cad811f15942c6128a7bd3821e864e1896",
+  "title": "fix(parser): close an open <p> for li, dd, dt, listing, plaintext and xmp (#2547)",
+  "src_patch": "diff --git a/src/Parser.ts b/src/Parser.ts\nindex 8605062..aefc1f3 100644\n--- a/src/Parser.ts\n+++ b/src/Parser.ts\n@@ -14,7 +14,7 @@ const formTags = new Set([\n const pTag = new Set([\"p\"]);\n const headingTags = new Set([\"h1\", \"h2\", \"h3\", \"h4\", \"h5\", \"h6\", \"p\"]);\n const tableSectionTags = new Set([\"thead\", \"tbody\", \"tfoot\", \"tr\", \"td\", \"th\"]);\n-const ddtTags = new Set([\"dd\", \"dt\"]);\n+const ddtTags = new Set([\"dd\", \"dt\", \"p\"]);\n const rtpTags = new Set([\"rt\", \"rp\"]);\n \n const openImpliesClose = new Map<string, Set<string>>([\n@@ -23,7 +23,7 @@ const openImpliesClose = new Map<string, Set<string>>([\n     [\"td\", new Set([\"thead\", \"th\", \"td\"])],\n     [\"body\", new Set([\"head\", \"link\", \"script\"])],\n     [\"a\", new Set([\"a\"])],\n-    [\"li\", new Set([\"li\"])],\n+    [\"li\", new Set([\"li\", \"p\"])],\n     [\"p\", pTag],\n     [\"h1\", headingTags],\n     [\"h2\", headingTags],\n@@ -59,16 +59,19 @@ const openImpliesClose = new Map<string, Set<string>>([\n     [\"header\", pTag],\n     [\"hgroup\", pTag],\n     [\"hr\", pTag],\n+    [\"listing\", pTag],\n     [\"main\", pTag],\n     [\"menu\", pTag],\n     [\"nav\", pTag],\n     [\"ol\", pTag],\n+    [\"plaintext\", pTag],\n     [\"pre\", pTag],\n     [\"search\", pTag],\n     [\"section\", pTag],\n     [\"summary\", pTag],\n     [\"table\", pTag],\n     [\"ul\", pTag],\n+    [\"xmp\", pTag],\n     [\"rt\", rtpTags],\n     [\"rp\", rtpTags],\n     [\"thead\", tableSectionTags],\n",
+  "test_patch": "diff --git a/src/Parser.spec.ts b/src/Parser.spec.ts\nindex abedfb4..13c7aa2 100644\n--- a/src/Parser.spec.ts\n+++ b/src/Parser.spec.ts\n@@ -20,6 +20,20 @@ function countArrayReads(parser: Parser, key: string, run: () => void): number {\n     return reads;\n }\n \n+// Record open and close tag events in the order they are emitted.\n+function tagEvents(html: string): string[] {\n+    const events: string[] = [];\n+    new Parser({\n+        onopentagname(name) {\n+            events.push(`<${name}>`);\n+        },\n+        onclosetag(name) {\n+            events.push(`</${name}>`);\n+        },\n+    }).end(html);\n+    return events;\n+}\n+\n describe(\"API\", () => {\n     it(\"should preserve prototype-named attributes\", () => {\n         const onopentag = vi.fn<Handler[\"onopentag\"]>();\n@@ -253,6 +267,38 @@ describe(\"API\", () => {\n         expect(pClose).toBeLessThan(hgroupOpen);\n     });\n \n+    it(\"should close an open <p> when <listing> starts\", () => {\n+        expect(tagEvents(\"<p>text<listing>inner\")).toEqual([\n+            \"<p>\",\n+            \"</p>\",\n+            \"<listing>\",\n+            \"</listing>\",\n+        ]);\n+    });\n+\n+    it(\"should close an open <p> together with the previous list item\", () => {\n+        expect(\n+            tagEvents(\"<ul><li><p>a<li>b</ul><dl><dt><p>c<dd>d</dl>\"),\n+        ).toEqual([\n+            \"<ul>\",\n+            \"<li>\",\n+            \"<p>\",\n+            \"</p>\",\n+            \"</li>\",\n+            \"<li>\",\n+            \"</li>\",\n+            \"</ul>\",\n+            \"<dl>\",\n+            \"<dt>\",\n+            \"<p>\",\n+            \"</p>\",\n+            \"</dt>\",\n+            \"<dd>\",\n+            \"</dd>\",\n+            \"</dl>\",\n+        ]);\n+    });\n+\n     it(\"should implicitly close <tbody> when <thead> opens\", () => {\n         const onopentagname = vi.fn();\n         const onclosetag = vi.fn();\n",
+  "src_files": [
+    "src/Parser.ts"
+  ],
+  "test_files": [
+    "src/Parser.spec.ts"
+  ],
+  "selector": [
+    "src/Parser.spec.ts::API > should close an open <p> together with the previous list item",
+    "src/Parser.spec.ts::API > should close an open <p> when <listing> starts"
+  ],
+  "fail_to_pass": [
+    "src/Parser.spec.ts::API > should close an open <p> together with the previous list item",
+    "src/Parser.spec.ts::API > should close an open <p> when <listing> starts"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/Parser.spec.ts::API > should close an open <p> when <listing> starts",
+      "kind": "failure",
+      "message": "expected [ '<p>', '<listing>', \u2026(2) ] to deeply equal [ '<p>', '</p>', '<listing>', \u2026(1) ]",
+      "text": "\nAssertionError: expected [ '<p>', '<listing>', \u2026(2) ] to deeply equal [ '<p>', '</p>', '<listing>', \u2026(1) ]\n\n- Expected\n+ Received\n\n  [\n    \"<p>\",\n-   \"</p>\",\n    \"<listing>\",\n    \"</listing>\",\n+   \"</p>\",\n  ]\n\n \u276f src/Parser.spec.ts:271:52\n            "
+    },
+    {
+      "test": "src/Parser.spec.ts::API > should close an open <p> together with the previous list item",
+      "kind": "failure",
+      "message": "expected [ Array(16) ] to deeply equal [ Array(16) ]",
+      "text": "\nAssertionError: expected [ Array(16) ] to deeply equal [ Array(16) ]\n\n- Expected\n+ Received\n\n  [\n    \"<ul>\",\n    \"<li>\",\n    \"<p>\",\n-   \"</p>\",\n-   \"</li>\",\n    \"<li>\",\n+   \"</li>\",\n+   \"</p>\",\n    \"</li>\",\n    \"</ul>\",\n    \"<dl>\",\n    \"<dt>\",\n    \"<p>\",\n+   \"<dd>\",\n+   \"</dd>\",\n    \"</p>\",\n    \"</dt>\",\n-   \"<dd>\",\n-   \"</dd>\",\n    \"</dl>\",\n  ]\n\n \u276f src/Parser.spec.ts:282:11\n            "
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "* fix(parser): close an open <p> for li, dd, dt, listing, plaintext and xmp\n\nPer the WHATWG tree construction rules for \"in body\", the start tags\nli, dd, dt, listing, plaintext and xmp close a <p> element in button\nscope, the same as the block elements already in openImpliesClose.\nhtmlparser2 nested these elements inside the open <p> instead.\n\nThis also fixes list items that contain a paragraph:\n`<ul><li><p>a<li>b</ul>` previously nested the second <li> inside the\nfirst <p>; it now closes the <p> and the previous <li>, as browsers do.\n\n* test(parser): keep one test per path for the new <p>-closing tags\n\nAll six rows run the same openImpliesClose loop. The list-item test\nalready covers li, dd and dt, so one row stays for listing, plaintext\nand xmp.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: ybai08 <271969568+ybai08@users.noreply.github.com>\nCo-authored-by: Felix Boehm <188768+fb55@users.noreply.github.com>\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "abc71673f5b638aa",
+  "infile_tests": []
+}

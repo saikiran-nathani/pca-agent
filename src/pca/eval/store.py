@@ -1,9 +1,11 @@
 """The results store — phase 3.5. One append-only file; every report regenerates from it.
 
     record(kind, item, payload)   one JSON line: when, which PCA commit, which dataset, what was measured
-    load()                        every record
-    latest()                      the newest record per (kind, item, budget) -- what a report shows
-    cmd_report                    results/phase3-report.md, rebuilt from the store alone
+    load(dataset=None)            every record, or one labelled set's (D6)
+    set_of(rec)                   the labelled set a record measured; v1 for a record that names none
+    run_tags(item, set, split, image)  the set, split, language and image key a run's record carries (D6)
+    latest()                      the newest record per (kind, item, budget, set) -- what a report shows
+    cmd_report                    results/phase3-report.md, rebuilt from the store's v1 records alone
 
 **Why a store and not a results table typed by hand:** from the first stored number, this
 repository holds measurements that cannot be re-derived without re-running the work. Every number
@@ -69,6 +71,7 @@ def _hash_run_files() -> str:
     # join this list when the loop starts importing them -- until then, building them must not make
     # two identical runs look different.
     files = [f for d in RUN_PACKAGES for f in (src / d).rglob("*.py")] + [src / f for f in RUN_FILES]
+    files += sorted((ROOT / "docker").glob("*Dockerfile"))  # the image recipes a verify runs in (D33)
     for f in sorted(set(files)):
         if "/tests/" in f.as_posix() or not f.exists():
             continue
@@ -80,7 +83,8 @@ def _hash_run_files() -> str:
 # The code a measured number depends on: what the run executes, and what scores it. Scorers joined on
 # 2026-11-29 -- before then a change to eval/recall.py's rule re-scored items under an unchanged
 # fingerprint. The phase 4 packages joined when `pca eval sites`/`candidates` started importing them.
-RUN_PACKAGES = ("agent", "context", "model", "sandbox", "plan", "index")
+# lang and check joined in phase 8 (D33): adapters and check tiers change results.
+RUN_PACKAGES = ("agent", "context", "model", "sandbox", "plan", "index", "lang", "check")
 RUN_FILES = ("cli.py", "eval/commands.py", "eval/labelled.py", "eval/recall.py", "eval/oracle.py",
              "eval/sites.py", "eval/candidates.py")
 code_hash()  # at import: the code this process loaded, whatever happens on disk afterwards
@@ -89,35 +93,64 @@ code_hash()  # at import: the code this process loaded, whatever happens on disk
 def record(kind: str, item: str, payload: dict, store: Path | None = None) -> dict:
     store = store or STORE
     from pca.agent.features import active
-    # The opt-in features that were on: a number is never attributed to the wrong code.
+    # The opt-in features that were on: a number is never attributed to the wrong code. `dataset` is the
+    # labelled set the payload names (D6: its `set`), else v1, so a v2 record never reads as a v1 one.
     rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "commit": pca_commit(), "code": code_hash(),
-           "dataset": DATASET, "features": active(), "kind": kind, "item": item, **payload}
+           "dataset": payload.get("set") or DATASET, "features": active(), "kind": kind, "item": item,
+           **payload}
+    from pca.lang import tiers
+    if "evidence" in payload or kind in tiers.VERIFIED_KINDS:
+        # Computed, never declared (D3): a tier the payload brought is dropped and re-derived.
+        rec.pop("tier", None)
+        rec["tier"] = tiers.tier_for_record(rec)
+        rec["checked_by"] = tiers.checked_by_for_record(rec)
     store.parent.mkdir(parents=True, exist_ok=True)
     with open(store, "a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec) + "\n")
     return rec
 
 
-def load(store: Path | None = None) -> list[dict]:
+def load(store: Path | None = None, *, dataset: str | None = None) -> list[dict]:
+    """Every record, in file order; with `dataset`, only the records of that labelled set (D6)."""
     store = store or STORE
     if not store.exists():
         return []
-    return [json.loads(ln) for ln in store.read_text().splitlines() if ln.strip()]
+    records = [json.loads(ln) for ln in store.read_text().splitlines() if ln.strip()]
+    return records if dataset is None else [r for r in records if set_of(r) == dataset]
+
+
+def set_of(rec: dict) -> str:
+    """The labelled set a record measured (D6): its `set`, else its `dataset`, else v1. Records from
+    before phase 8 name only `dataset`, and it is always v1."""
+    return rec.get("set") or rec.get("dataset") or DATASET
+
+
+def run_tags(item, set_name: str | None, split: str, image_key: object = None) -> dict:
+    """The fields D6 carries on every eval-run, oracle and board record: the set the command loaded
+    (v1 when no --set was given), the item's split, its adapter language, and the image the verifier
+    ran in (None when the verifier names none, as a test's stand-in does). A board test's stand-in
+    item may lack `split` and `lang`: they default to `split` and python."""
+    return {"set": set_name or DATASET, "split": getattr(item, "split", None) or split,
+            "lang": getattr(item, "lang", None) or "python",
+            "image_key": image_key if isinstance(image_key, str) else None}
 
 
 def latest(records: list[dict]) -> list[dict]:
     """The newest record per measurement. A model run is also keyed by the code that produced it: those
     runs cost minutes each and compare code versions (before and after a promotion, results/13), so a new
-    run never hides an older one. Cheap, re-runnable measurements show only their newest number."""
+    run never hides an older one. Cheap, re-runnable measurements show only their newest number. The
+    labelled set is part of every key (D6): the same item in two sets is two measurements."""
     keep: dict[tuple, dict] = {}
     for r in records:  # file order is time order
         code = r.get("code", "?") if r["kind"] == "model" else None
         keep[(r["kind"], r["item"], r.get("budget"), r.get("model"), ",".join(r.get("features", [])),
-              r.get("cap"), r.get("query"), r.get("mode"), r.get("agent"), r.get("procedure"), code)] = r
+              r.get("cap"), r.get("query"), r.get("mode"), r.get("agent"), r.get("procedure"), code,
+              set_of(r))] = r
     return list(keep.values())
 
 
 def render(records: list[dict]) -> str:
+    from pca.lang import tiers
     now = latest(records)
     lines = ["# Measurement report: phases 3 to 5", "",
              f"Regenerated from `results/store/records.jsonl` ({len(records)} records). Do not edit by hand.", ""]
@@ -145,9 +178,10 @@ def render(records: list[dict]) -> str:
         lines += ["## The oracle, end to end", "",
                   "A model that answers with the real fix whenever its context shows the lines the fix changes. "
                   "Anything but `fixed` is an infrastructure fault.", "",
-                  "| Item | Status | Attempts | Layer | Detail |", "|---|---|---|---|---|"]
+                  "| Item | Status | Attempts | Layer | Detail | Tier |", "|---|---|---|---|---|---|"]
         for r in sorted(oracle, key=lambda r: r["item"]):
-            lines.append(f"| `{r['item']}` | {r['status']} | {r['attempts']} | {r['layer']} | {r['detail'][:90]} |")
+            lines.append(f"| `{r['item']}` | {r['status']} | {r['attempts']} | {r['layer']} | {r['detail'][:90]} | "
+                         f"{tiers.label(tiers.tier_for_record(r)) if tiers.fixed_status(r) else '—'} |")
         by_layer: dict[str, int] = {}
         for r in oracle:
             by_layer[r["layer"]] = by_layer.get(r["layer"], 0) + 1
@@ -161,18 +195,20 @@ def render(records: list[dict]) -> str:
     if model:
         lines += ["## Real models, the real loop", "",
                   "Each item: the loop with the model below, whole-suite check on. One run per item per model.", "",
-                  "| Model | Items | Fixed | Mean attempts | Mean seconds |", "|---|---|---|---|---|"]
+                  "| Model | Items | Fixed | Mean attempts | Mean seconds | Tiers |", "|---|---|---|---|---|---|"]
         for m in sorted({r["label"] for r in model}):
             at = [r for r in model if r["label"] == m]
-            lines.append(f"| `{m}` | {len(at)} | **{sum(r['status'] == 'fixed' for r in at)}** | "
-                         f"{sum(r['attempts'] for r in at) / len(at):.1f} | {sum(r['seconds'] for r in at) / len(at):.0f} |")
+            lines.append(f"| `{m}` | {len(at)} | **{tiers.counts(at)['fixed']}** | "
+                         f"{sum(r['attempts'] for r in at) / len(at):.1f} | {sum(r['seconds'] for r in at) / len(at):.0f} | "
+                         f"{tiers.summary(at)} |")
         labels = sorted({r["label"] for r in model})
         lines += ["", "| Item | " + " | ".join(f"`{m}`" for m in labels) + " |", "|---|" + "---|" * len(labels)]
         for it in sorted({r["item"] for r in model}):
             cells = []
             for m in labels:
                 hit = next((r for r in model if r["item"] == it and r["label"] == m), None)
-                cells.append("—" if hit is None else ("**fixed**" if hit["status"] == "fixed" else hit["status"]))
+                cells.append("—" if hit is None else ("**fixed**" if tiers.is_counted(hit) else "unverified"
+                                                  if tiers.fixed_status(hit) else hit["status"]))
             lines.append(f"| `{it}` | " + " | ".join(cells) + " |")
         lines.append("")
     lines += _phase4(now)
@@ -268,6 +304,7 @@ def _phase4(now: list[dict]) -> list[str]:
 
 def _phase5(now: list[dict]) -> list[str]:
     """Phase 5's measurements: Aider's repo map at PCA's budget (PLAN 3.4) and the board's agents (5.2)."""
+    from pca.lang import tiers
     out: list[str] = []
     am = [r for r in now if r["kind"] == "aider-map"]
     if am:
@@ -295,20 +332,21 @@ def _phase5(now: list[dict]) -> list[str]:
                 "Each rival in a container with no network but the logging proxy to the model; PCA on the host "
                 "through the same proxy; every patch scored by the same check (the item's tests pass, the whole "
                 "suite fails nothing new). Tokens, calls and temperatures are what the proxy recorded.", "",
-                "| Model | Agent | Items | Fixed | Mean s | Mean tokens | Mean calls | Timed out | Temperatures |",
-                "|---|---|---|---|---|---|---|---|---|"]
+                "| Model | Agent | Items | Fixed | Mean s | Mean tokens | Mean calls | Timed out | Temperatures | Tiers |",
+                "|---|---|---|---|---|---|---|---|---|---|"]
         for model, agent in sorted({(r["model"], r["agent"]) for r in rv}):
             at = [r for r in rv if (r["model"], r["agent"]) == (model, agent)]
             ran = [r for r in at if "seconds" in r and "proxy" in r]
             if not ran:
-                out.append(f"| `{model}` | {agent} | {len(at)} | 0 | — | — | — | — | — |")
+                out.append(f"| `{model}` | {agent} | {len(at)} | 0 | — | — | — | — | — | — |")
                 continue
             tok = [r["proxy"]["prompt_tokens"] + r["proxy"]["completion_tokens"] for r in ran]
             temps = sorted({str(t) for r in ran for t in r["proxy"].get("temperatures", [])})
-            out.append(f"| `{model}` | {agent} | {len(at)} | **{sum(bool(r.get('fixed')) for r in at)}** | "
+            out.append(f"| `{model}` | {agent} | {len(at)} | **{tiers.counts(at)['fixed']}** | "
                        f"{sum(r['seconds'] for r in ran) / len(ran):.0f} | {round(sum(tok) / len(tok))} | "
                        f"{sum(r['proxy']['model_calls'] for r in ran) / len(ran):.1f} | "
-                       f"{sum(bool(r.get('timed_out')) for r in ran)} | {', '.join(temps) or '—'} |")
+                       f"{sum(bool(r.get('timed_out')) for r in ran)} | {', '.join(temps) or '—'} | "
+                       f"{tiers.summary(at)} |")
         missing: dict[tuple[str, str], int] = {}
         for r in rv:  # summed over a cell's items (review finding 8: a dict comprehension kept the last)
             if r.get("proxy", {}).get("tokens_missing"):
@@ -322,8 +360,11 @@ def _phase5(now: list[dict]) -> list[str]:
 
 
 def cmd_report(a: argparse.Namespace, log) -> tuple[dict, int]:
-    records = load()
-    if not records:
+    everything = load()
+    if not everything:
         return {"error": f"the store is empty: {STORE}"}, 2
+    records = [r for r in everything if set_of(r) == DATASET]  # the phase 3 report is v1's (D6)
+    if not records:
+        return {"error": f"the store holds no {DATASET} records: {STORE}"}, 2
     REPORT.write_text(render(records))
     return {"report": str(REPORT), "records": len(records)}, 0

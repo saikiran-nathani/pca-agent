@@ -34,16 +34,21 @@ by it".
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import os
 import re
 import shutil
+import signal
 import subprocess
-import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, dataclass, field
 
+from pca.lang import UnsupportedLanguage, for_repo
+from pca.lang.base import Adapter, TestCommand
+from pca.lang.junit import Failure, clip_tail, parse_junit
 from pca.sandbox.executor import _clip, _drain, _kill_group, _limits, default_nproc
 
 # Written by docker/Dockerfile at build time. See containment().
@@ -141,18 +146,10 @@ def require_containment() -> None:
 
 
 @dataclass
-class Failure:
-    test: str
-    kind: str  # failure | error
-    message: str
-    text: str
-
-
-@dataclass
 class Report:
     """What the loop gets back. Deliberately wide: the repair step is built from `failures`."""
 
-    status: str  # pass | fail | error | no_tests | patch_rejected | timeout | crash
+    status: str  # pass | fail | error | no_tests | patch_rejected | timeout | crash | tests_rejected
     applied: bool
     passed: int = 0
     failed: int = 0
@@ -247,75 +244,99 @@ def _env(home: str, tree: str) -> dict[str, str]:
     }
 
 
-def _clip_tail(text: str, limit: int = 2000) -> str:
-    """Keep the END of a traceback, where Python puts the raising line and the error.
+# Re-exported from pca.lang.junit, where the JUnit reader lives now. bridge.py, the agent tests and
+# test_verify.py import these names from here.
+_clip_tail = clip_tail
+_parse_junit = parse_junit
 
-    `_clip` keeps the head, which suits stdout and is wrong for tracebacks: on humanize's
-    `intcomma` the first 2,000 characters were the function's docstring and the raising line was
-    the part cut off, so neither the model nor the context packer ever saw where it failed
-    (M0 gate, 2026-11-28).
+# Where a stdout-report run's stderr goes (D15). Its stdout goes straight into the command's report file.
+STDERR_FILE = "stderr.log"
+
+
+def _copy_ignore(adapter: Adapter):
+    """The scratch copy skips today's IGNORE patterns plus the adapter's own."""
+    extra = shutil.ignore_patterns(*adapter.ignore)
+
+    def ignore(src: str, names: list[str]) -> set[str]:
+        return set(IGNORE(src, names)) | set(extra(src, names))
+
+    return ignore
+
+
+def _read_text(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _size(path: str) -> int:
+    try:
+        return os.path.getsize(path)
+    except OSError:
+        return 0
+
+
+def _read_bytes(path: str) -> bytes:
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+def _tests_problem(tests_patch: str | None, tests_sha256: str | None, adapter: Adapter) -> str:
+    """Why an approved tests patch may not be applied, or "" when it may (D1)."""
+    if not tests_patch:
+        return "a tests sha256 was given without a tests patch"
+    if not tests_sha256:
+        return "a tests patch must come with its sha256"
+    got = hashlib.sha256(tests_patch.encode()).hexdigest()
+    if got != tests_sha256:
+        return f"tests patch hash mismatch: expected {tests_sha256}, got {got}"
+    paths = _touched_paths(tests_patch)
+    if not paths:
+        return "the tests patch names no file"
+    outside = [p for p in paths if not adapter.is_test_path(p)]
+    if outside:
+        return f"the tests patch touches files that are not tests: {', '.join(outside)}"
+    return ""
+
+
+def _pin(tree: str, pinned: dict[str, bytes]) -> bool:
+    """Write each pinned test file back to its approved bytes; True when any had changed (D1).
+
+    A link or a directory where the file was is removed first, so the write never follows a link.
     """
-    if len(text) <= limit:
-        return text
-    return f"[... {len(text) - limit} chars clipped from the start ...]\n" + text[-limit:]
+    changed = False
+    for rel, data in sorted(pinned.items()):
+        target = os.path.join(tree, rel)
+        if os.path.islink(target):
+            os.unlink(target)
+        elif os.path.isdir(target):
+            shutil.rmtree(target)
+        elif os.path.isfile(target) and _read_bytes(target) == data:
+            continue
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "wb") as fh:
+            fh.write(data)
+        changed = True
+    return changed
 
 
-def _parse_junit(path: str) -> tuple[dict[str, int], list[Failure]]:
-    """Counts come from the XML, never from the exit code.
+def _run_tests(
+    cmd: TestCommand, tree: str, scratch: str, wall_s: int, cpu_s: int, mem_mb: int, fsize_mb: int
+) -> tuple[str, str, int | None, bool, bool]:
+    """Run an adapter's test command under the executor's limits.
 
-    Same rule as the executor, for the same reason: pytest's exit status answers "did anything
-    go wrong", and the loop needs "how many of which kind". A missing or unparseable file is a
-    crash, not a zero -- scoring an absent result as 0/0 would make a harness failure look like
-    an honest no-op.
+    Returns (stdout, stderr, exit code, timed out, output overflowed). `mem_mb` is the RLIMIT_AS
+    cap the adapter chose. A report-file runner (pytest) keeps today's pipes exactly.
     """
-    tree = ET.parse(path)
-    root = tree.getroot()
-    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
-
-    counts = {"total": 0, "failed": 0, "errored": 0, "skipped": 0}
-    failures: list[Failure] = []
-    for suite in suites:
-        for case in suite.iter("testcase"):
-            counts["total"] += 1
-            name = f"{case.get('classname', '')}::{case.get('name', '')}".strip(":")
-            for node, kind in (("failure", "failure"), ("error", "error")):
-                found = case.find(node)
-                if found is None:
-                    continue
-                counts["failed" if kind == "failure" else "errored"] += 1
-                failures.append(
-                    Failure(
-                        test=name,
-                        kind=kind,
-                        message=_clip(found.get("message", ""), 500),
-                        text=_clip_tail(found.text or "", 2000),
-                    )
-                )
-                break
-            else:
-                if case.find("skipped") is not None:
-                    counts["skipped"] += 1
-    counts["passed"] = counts["total"] - counts["failed"] - counts["errored"] - counts["skipped"]
-    return counts, failures
-
-
-def _run_pytest(tree: str, home: str, selector: list[str], xml: str, wall_s: int, cpu_s: int, mem_mb: int, fsize_mb: int) -> tuple[str, str, int | None, bool]:
-    argv = [
-        sys.executable, "-m", "pytest",
-        "-p", "no:cacheprovider",
-        "--junitxml", xml,
-        # Short tracebacks: frames as `path:line: in func`, the source line, then the error. The
-        # default long form prints every function's full source first, docstrings included, and
-        # pushes the raising line past any sane clip limit.
-        "--tb=short",
-        "-o", "addopts=",  # the project's own addopts may carry -q, -x or coverage flags
-        *selector,
-    ]
+    if cmd.from_stdout:
+        return _run_to_files(cmd, tree, scratch, wall_s, cpu_s, mem_mb, fsize_mb)
     proc = subprocess.Popen(
-        argv,
+        cmd.argv,
         cwd=tree,
         preexec_fn=_limits(mem_mb, cpu_s, default_nproc(), fsize_mb),
-        env=_env(home, tree),
+        env=cmd.env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -324,14 +345,53 @@ def _run_pytest(tree: str, home: str, selector: list[str], xml: str, wall_s: int
     )
     try:
         out, err = proc.communicate(timeout=wall_s)
-        return out, err, proc.returncode, False
+        return out, err, proc.returncode, False, False
     except subprocess.TimeoutExpired:
         _kill_group(proc)
         out, err, _abandoned = _drain(proc)
-        return out, err, proc.returncode, True
+        return out, err, proc.returncode, True, False
     finally:
         if proc.poll() is None:
             _kill_group(proc)
+
+
+def _run_to_files(
+    cmd: TestCommand, tree: str, scratch: str, wall_s: int, cpu_s: int, mem_mb: int, fsize_mb: int
+) -> tuple[str, str, int | None, bool, bool]:
+    """D15: a runner whose report is its stdout writes it straight into `cmd.report`.
+
+    Files, not pipes, so RLIMIT_FSIZE bounds what the child can make this process hold: a pipe has
+    no size limit and communicate() buffers all of it here. A child that reaches the limit is
+    killed by SIGXFSZ, or, if it ignores the signal as CPython does, gets EFBIG and its file stops
+    exactly at the limit. Either way the run is incomplete, and the caller does not score it.
+    """
+    err_path = os.path.join(scratch, STDERR_FILE)
+    limit = fsize_mb << 20
+    with open(cmd.report, "wb") as out_fh, open(err_path, "wb") as err_fh:
+        proc = subprocess.Popen(
+            cmd.argv,
+            cwd=tree,
+            preexec_fn=_limits(mem_mb, cpu_s, default_nproc(), fsize_mb),
+            env=cmd.env,
+            stdin=subprocess.DEVNULL,
+            stdout=out_fh,
+            stderr=err_fh,
+        )
+    timed_out = False
+    try:
+        proc.wait(timeout=wall_s)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_group(proc)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=2)
+    finally:
+        if proc.poll() is None:
+            _kill_group(proc)
+    overflowed = proc.returncode == -signal.SIGXFSZ or any(
+        _size(p) >= limit for p in (cmd.report, err_path)
+    )
+    return _read_text(cmd.report), _read_text(err_path), proc.returncode, timed_out, overflowed
 
 
 # ----------------------------------------------------------------------------------- verify
@@ -342,7 +402,10 @@ def verify(
     repo: str,
     test_selector: str | list[str] | None = None,
     *,
+    lang: str | None = None,
     protect_tests: bool = True,
+    tests_patch: str | None = None,
+    tests_sha256: str | None = None,
     wall_s: int = DEFAULT_WALL_S,
     cpu_s: int = DEFAULT_CPU_S,
     mem_mb: int = DEFAULT_MEM_MB,
@@ -357,6 +420,13 @@ def verify(
     suite. Nothing is the expensive choice and usually the wrong one; the loop should name the
     test it is trying to fix.
 
+    `lang` names the language adapter (`pca.lang`); None detects it from the repository's root files. A
+    language with no registered adapter is status `error`, not a run.
+
+    `tests_patch` is an approved test as its own unified diff (D1), checked against `tests_sha256`, applied
+    before `patch`, and pinned: after `patch` its files are written back to the approved bytes. A tests patch
+    that fails the hash, names a non-test file or does not apply is status `tests_rejected`.
+
     Raises `NotContained` outside the container. Never writes to `repo`.
     """
     require_containment()
@@ -366,6 +436,11 @@ def verify(
     if not os.path.isdir(repo):
         return Report(status="error", applied=False, detail=f"no such repository: {repo}")
 
+    try:
+        adapter = for_repo(repo, lang)
+    except UnsupportedLanguage as exc:
+        return Report(status="error", applied=False, detail=str(exc))
+
     if isinstance(test_selector, str):
         test_selector = [test_selector]
     selector = list(test_selector or [])
@@ -373,16 +448,33 @@ def verify(
     scratch = tempfile.mkdtemp(prefix="pca-verify-")
     tree = os.path.join(scratch, "repo")
     home = os.path.join(scratch, "home")
-    xml = os.path.join(scratch, "report.xml")
     try:
         os.mkdir(home)
         # symlinks=True copies links as links. The default follows them, which would pull a
         # link's target into the tree -- turning a one-line symlink into an unbounded copy, and
         # a link pointing outside the repo into a file the patch can then edit "inside" it.
-        shutil.copytree(repo, tree, symlinks=True, ignore=IGNORE)
+        shutil.copytree(repo, tree, symlinks=True, ignore=_copy_ignore(adapter))
+        # The adapter's own setup on the copy, before the patch, so the patch lands on the tree the
+        # tests will see. Python's does nothing.
+        adapter.prepare_tree(tree)
+
+        # D1: the approved test enters as its own hash-checked patch, before the candidate patch, and its
+        # files are pinned to these bytes after it -- the same protection every existing test gets.
+        pinned: dict[str, bytes] = {}
+        if tests_patch is not None or tests_sha256 is not None:
+            problem = _tests_problem(tests_patch, tests_sha256, adapter)
+            if not problem:
+                applied_tests, why = _apply(tests_patch or "", tree)
+                if not applied_tests:
+                    problem = "the tests patch does not apply: " + _clip(why, 2000)
+            if problem:
+                return Report(status="tests_rejected", applied=False, detail=problem,
+                              duration_ms=int((time.monotonic() - started) * 1000))
+            pinned = {rel: _read_bytes(os.path.join(tree, rel))
+                      for rel in _touched_paths(tests_patch or "")}
 
         touched = _touched_paths(patch) if patch else []
-        touched_tests = [p for p in touched if TEST_PATH.search(p)]
+        touched_tests = [p for p in touched if adapter.is_test_path(p)]
         report = Report(status="error", applied=False, touched=touched, touched_tests=touched_tests)
 
         if patch:
@@ -399,6 +491,8 @@ def verify(
             # failing test should have its fix measured honestly, against the real test.
             if protect_tests and touched_tests:
                 for rel in touched_tests:
+                    if rel in pinned:
+                        continue  # written back below from the approved bytes
                     source = os.path.join(repo, rel)
                     target = os.path.join(tree, rel)
                     if not os.path.exists(source):
@@ -410,10 +504,15 @@ def verify(
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     shutil.copy2(source, target)
                 report.tests_restored = True
+            if protect_tests and _pin(tree, pinned):
+                report.tests_restored = True
         else:
             report.applied = True
 
-        out, err, rc, timed_out = _run_pytest(tree, home, selector, xml, wall_s, cpu_s, mem_mb, fsize_mb)
+        cmd = adapter.test_command(tree, home, selector, scratch)
+        out, err, rc, timed_out, overflowed = _run_tests(
+            cmd, tree, scratch, wall_s, cpu_s, adapter.as_limit_mb(tree, mem_mb), fsize_mb
+        )
         report.stdout = _clip(out)
         report.stderr = _clip(err)
         report.exit_code = rc
@@ -424,9 +523,18 @@ def verify(
             report.detail = f"the suite did not finish within {wall_s}s"
             return report
 
+        if overflowed:
+            report.status = "crash"
+            report.detail = (
+                f"output limit: the test command's output reached the {fsize_mb} MiB file-size "
+                f"limit (RLIMIT_FSIZE); exit {rc}. The run is incomplete, so its report is not "
+                "read and nothing is scored."
+            )
+            return report
+
         try:
-            counts, failures = _parse_junit(xml)
-        except (OSError, ET.ParseError) as exc:
+            counts, failures = adapter.read_report(cmd.report, selector=selector, exit_code=rc)
+        except (OSError, ValueError, ET.ParseError) as exc:
             report.status = "crash"
             report.detail = (
                 f"no usable junit report ({type(exc).__name__}); pytest exited {rc}. "

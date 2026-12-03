@@ -28,18 +28,17 @@ import os
 import re
 from dataclasses import dataclass, field
 
-import tree_sitter_python as tsp
-from tree_sitter import Language, Parser
-
-from pca.context.spans import ELIDED, Chosen
-from pca.sandbox.verify import TEST_PATH
-
-_PY = Language(tsp.language())
+from pca.context.spans import ELIDED, Chosen, fence_for
+from pca.lang import Adapter, UnsupportedLanguage, for_path, for_repo
+from pca.lang.python import PYTHON
 
 # "EDIT 3", "EDIT [03]", "### EDIT 3" -- or "CREATE path/to/new.py" -- on a line of its own; the
 # fenced block follows. One scanner for both, so a block always ends at the next header of either kind.
 _HEAD = re.compile(r"^[#*\s]*(?:EDIT\s*\[?0*(\d+)\]?|CREATE\s+([^\s`*]+))[^\n]*$", re.M)
 _OPEN = re.compile(r"^[ \t]*(`{3,})[\w+-]*[ \t]*\n", re.M)
+
+# The fence tag the model is asked to answer in is pca.context.spans.fence_for (one table for the context's
+# fences and the prompt's wording); it is imported above, and pca.agent.loop imports it from here.
 
 
 def _blocks(answer: str) -> list[tuple[str, str, str]]:
@@ -124,80 +123,37 @@ def _diff(path: str, before: str | None, after: str) -> str:
     return "".join(out)
 
 
-def _restore_docstring(code: str, original: str) -> str | None:
-    """Put the original docstring back into a rewrite that dropped the folded marker (the default
-    since 2026-11-29, results/13): replace the function's first-statement string if it has one, else
-    insert the original before the first statement. None if the code is not one function definition."""
-    tree = Parser(_PY).parse(code.encode())
-    fn = next((n for n in tree.root_node.named_children if n.type in ("function_definition", "decorated_definition")), None)
-    if fn is not None and fn.type == "decorated_definition":
-        fn = fn.child_by_field_name("definition")
-    body = fn.child_by_field_name("body") if fn is not None else None
-    stmts = [c for c in body.named_children if c.type != "comment"] if body is not None else []
-    if not stmts:
-        return None
-    raw = code.encode()
-    first = stmts[0]
-    if first.type == "expression_statement" and first.named_children and first.named_children[0].type == "string":
-        lit = first.named_children[0]
-        return (raw[: lit.start_byte] + original.encode() + raw[lit.end_byte:]).decode()
-    line_start = raw.rfind(b"\n", 0, first.start_byte) + 1
-    indent = raw[line_start: first.start_byte].decode()
-    return (raw[:line_start] + f"{indent}{original}\n".encode() + raw[line_start:]).decode()
-
-
-def _defines(code: str, name: str) -> bool:
-    """Does `code` still define `name` (a function, method or class)?"""
-    return bool(re.search(rf"^\s*(?:async\s+def|def|class)\s+{re.escape(name)}\b", code, re.M))
-
-
-def _compile_error(src: str, path: str) -> str:
-    """What CPython's compiler rejects that a grammar does not: `return` outside a function, `await`
-    outside async, bad assignment targets. Compiling executes nothing. The tree-sitter check alone
-    passed a `return` at module level on humanize 0f5d294, and it cost a container run (results/12)."""
-    import warnings
+def _repo_lang(repo: str) -> Adapter:
+    """The repository's language adapter. A repository whose language has no registered adapter is
+    edited by Python's rules, which is how every repository was edited before phase 8."""
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # SyntaxWarnings (e.g. odd escapes) are not refusals
-            compile(src, path, "exec", dont_inherit=True)
-    except SyntaxError as e:
-        return f"line {e.lineno}: {e.msg}"
-    except ValueError as e:  # e.g. a null byte
-        return str(e)
-    return ""
+        return for_repo(repo)
+    except UnsupportedLanguage:
+        return PYTHON
 
 
-def _syntax_error(src: str) -> str:
-    tree = Parser(_PY).parse(src.encode())
-    if not tree.root_node.has_error:
+def _file_lang(path: str, lang: Adapter) -> Adapter | None:
+    """The adapter whose syntax module checks `path`: the one its extension names, the repository's
+    adapter first. None when no registered adapter claims the extension or the one that does has no
+    syntax module: that file gets no syntax check, as a non-.py file got none before phase 8."""
+    a = for_path(path, prefer=lang)
+    return a if a is not None and a.syntax_module else None
+
+
+def _syntax_problem(text: str, path: str, a: Adapter | None) -> str:
+    """Where `text` stops being valid in `a`'s language, or "" (always "" when `a` is None).
+    CPython's compile() is Python's second check and runs only for Python files."""
+    if a is None:
         return ""
-    stack = [tree.root_node]
-    while stack:
-        n = stack.pop()
-        if n.type == "ERROR" or n.is_missing:
-            return f"line {n.start_point[0] + 1}"
-        stack.extend(reversed(n.children))
-    return "somewhere"
+    syn = a.syntax()
+    return syn.syntax_error(text, path) or (syn.compile_error(text, path) if a is PYTHON else "")
 
 
-_DEF = re.compile(r"^\s*(?:async\s+def|def|class)\s+([A-Za-z_]\w*)")
+def _editable(c: Chosen, lang: Adapter) -> bool:
+    return not c.truncated and not lang.is_test_path(c.span.path)
 
 
-def _defined_name(code: str) -> str:
-    """The name of the first def or class in `code`, skipping decorators and blank lines."""
-    for line in code.splitlines():
-        if not line.strip() or line.lstrip().startswith("@"):
-            continue
-        m = _DEF.match(line)
-        return m.group(1) if m else ""
-    return ""
-
-
-def _editable(c: Chosen) -> bool:
-    return not c.truncated and not TEST_PATH.search(c.span.path)
-
-
-def _retarget(n: int, code: str, chosen: list[Chosen]) -> int:
+def _retarget(n: int, code: str, chosen: list[Chosen], lang: Adapter) -> int:
     """Move an edit to the span whose name its code defines, when the label clearly disagrees.
 
     Small models get the number wrong and the code right: results/06 has the 1.5B model rewriting
@@ -205,14 +161,16 @@ def _retarget(n: int, code: str, chosen: list[Chosen]) -> int:
     name matches exactly one editable span, and the labelled span is not that name, is the edit
     moved -- and the move is reported, never silent. The tests still decide whether it was right.
     """
-    name = _defined_name(code)
+    labelled = chosen[n - 1] if 1 <= n <= len(chosen) else None
+    path = labelled.span.path if labelled is not None else ""
+    a = _file_lang(path, lang) if path else (lang if lang.syntax_module else None)
+    name = a.syntax().defined_name(code, path) if a is not None else ""
     if not name:
         return n
-    labelled = chosen[n - 1] if 1 <= n <= len(chosen) else None
     if labelled is not None and labelled.span.short == name:
         return n
     matches = [i for i, c in enumerate(chosen, 1)
-               if c.span.kind in ("function", "method", "class") and c.span.short == name and _editable(c)]
+               if c.span.kind in ("function", "method", "class") and c.span.short == name and _editable(c, lang)]
     return matches[0] if len(matches) == 1 else n
 
 
@@ -223,13 +181,13 @@ def _read(path: str) -> str:
         return fh.read()
 
 
-def _new_file_problem(repo: str, path: str, overlay: dict[str, str]) -> str:
+def _new_file_problem(repo: str, path: str, overlay: dict[str, str], lang: Adapter) -> str:
     norm = os.path.normpath(path).replace(os.sep, "/")
     if os.path.isabs(path) or norm.startswith("..") or norm != path.strip("/"):
         return "must be a plain path inside the repository"
-    if not norm.endswith(".py"):
-        return "must be a Python file"
-    if TEST_PATH.search(norm):
+    if not lang.is_source(norm):
+        return "must be a Python file" if lang is PYTHON else f"must be a {lang.name} source file"
+    if lang.is_test_path(norm):
         return "is a test file; tests are the oracle"
     full = os.path.realpath(os.path.join(repo, norm))
     if not full.startswith(os.path.realpath(repo) + os.sep):
@@ -248,21 +206,22 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
     with the original files' hashes as pre-images.
     """
     overlay = overlay or {}
+    lang = _repo_lang(repo)
     if not edits and not creates:
-        return PatchResult(False, detail="no EDIT blocks found. Answer with EDIT <n> and a ```python block.")
+        return PatchResult(False, detail=f"no EDIT blocks found. Answer with EDIT <n> and a ```{fence_for(lang)} block.")
 
     by_file: dict[str, list[tuple[Chosen, str, int]]] = {}
     moved: list[str] = []
     seen: dict[int, str] = {}
     for n, code in edits:
-        t = _retarget(n, code, chosen)
+        t = _retarget(n, code, chosen, lang)
         if t != n:
             moved.append(f"EDIT {n} → {t} ({chosen[t - 1].span.name})")
             n = t
         if not 1 <= n <= len(chosen):
             return PatchResult(False, detail=f"EDIT {n}: there is no span [{n:02d}] (spans are 1-{len(chosen)}).")
         c = chosen[n - 1]
-        if TEST_PATH.search(c.span.path):
+        if lang.is_test_path(c.span.path):
             # verify() would restore it anyway; refusing here saves a container run and tells
             # the model why, instead of letting it watch its edit silently vanish. Checked before
             # "windowed": a large failing test is shown windowed, and qwen3 was told three times its
@@ -281,6 +240,7 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
     new_texts: dict[str, str] = {}
     changed = False
     for path, items in sorted(by_file.items()):
+        file_lang = _file_lang(path, lang)
         before = overlay[path] if path in overlay else _read(os.path.join(repo, path))
         lines = before.splitlines(keepends=True)
         items.sort(key=lambda t: t[0].start)
@@ -299,9 +259,11 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
                 a, b = c.span.doc
                 if ELIDED in new:
                     new = new.replace(ELIDED, c.span.text[a:b], 1)
-                elif not _defines(new, c.span.short):
+                elif file_lang is not None and not file_lang.syntax().defines(new, c.span.short, path):
                     pass  # the function itself is deleted or replaced: its docstring goes with it
-                elif restored := _restore_docstring(new, c.span.text[a:b]):
+                elif file_lang is not None and (
+                    restored := file_lang.syntax().restore_docstring(new, c.span.text[a:b], path)
+                ):
                     new = restored  # the marker was dropped: the original docstring goes back (results/13)
                 else:
                     return PatchResult(False, detail=f"EDIT {n}: span [{n:02d}] showed its docstring as {ELIDED}. "
@@ -309,19 +271,20 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
             lines[c.start - 1:c.end] = new.splitlines(keepends=True)
             ids.append(n)
         after = "".join(lines)
-        where = _syntax_error(after) or _compile_error(after, path)
+        where = _syntax_problem(after, path, file_lang)
         if where:
-            return PatchResult(False, detail=f"the edited {path} does not parse ({where}). Rewrite the whole span, keeping valid Python.")
+            what = "Python" if file_lang is PYTHON or file_lang is None else f"{file_lang.name} syntax"
+            return PatchResult(False, detail=f"the edited {path} does not parse ({where}). Rewrite the whole span, keeping valid {what}.")
         changed = changed or after != before
         new_texts[path] = after
 
     for path, code in creates:
         path = path.strip()
-        problem = _new_file_problem(repo, path, overlay)
+        problem = _new_file_problem(repo, path, overlay, lang)
         if problem:
             return PatchResult(False, detail=f"CREATE {path}: {problem}.")
         text = code.rstrip("\n") + "\n"
-        where = _syntax_error(text) or _compile_error(text, path)
+        where = _syntax_problem(text, path, _file_lang(path, lang))
         if where:
             return PatchResult(False, detail=f"CREATE {path}: the new file does not parse ({where}).")
         changed = changed or overlay.get(path) != text

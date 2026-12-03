@@ -1,0 +1,55 @@
+{
+  "id": "yaml-99fc94d",
+  "repo": "eemeli/yaml",
+  "url": "https://github.com/eemeli/yaml",
+  "licence": "ISC",
+  "commit": "99fc94de9b00937177b5d45e7c4abfa46fcac210",
+  "parent": "0318fc598cd97593e28e6f6e1aad27596e0d954d",
+  "title": "fix: Allow tab as indent for line comments before nodes (fixes #548)",
+  "src_patch": "diff --git a/src/compose/resolve-props.ts b/src/compose/resolve-props.ts\nindex 593f273..b78b33c 100644\n--- a/src/compose/resolve-props.ts\n+++ b/src/compose/resolve-props.ts\n@@ -22,6 +22,7 @@ export function resolveProps(\n   let hasNewline = false\n   let hasNewlineAfterProp = false\n   let reqSpace = false\n+  let tab: SourceToken | null = null\n   let anchor: SourceToken | null = null\n   let tag: SourceToken | null = null\n   let comma: SourceToken | null = null\n@@ -41,6 +42,12 @@ export function resolveProps(\n         )\n       reqSpace = false\n     }\n+    if (tab) {\n+      if (token.type !== 'comment') {\n+        onError(tab, 'TAB_AS_INDENT', 'Tabs are not allowed as indentation')\n+      }\n+      tab = null\n+    }\n     switch (token.type) {\n       case 'space':\n         // At the doc level, tabs at line start may be parsed\n@@ -51,8 +58,9 @@ export function resolveProps(\n           atNewline &&\n           indicator !== 'doc-start' &&\n           token.source[0] === '\\t'\n-        )\n-          onError(token, 'TAB_AS_INDENT', 'Tabs are not allowed as indentation')\n+        ) {\n+          tab = token\n+        }\n         hasSpace = true\n         break\n       case 'comment': {\n@@ -152,12 +160,14 @@ export function resolveProps(\n     next.type !== 'newline' &&\n     next.type !== 'comma' &&\n     (next.type !== 'scalar' || next.source !== '')\n-  )\n+  ) {\n     onError(\n       next.offset,\n       'MISSING_CHAR',\n       'Tags and anchors must be separated from the next token by white space'\n     )\n+  }\n+  if (tab) onError(tab, 'TAB_AS_INDENT', 'Tabs are not allowed as indentation')\n   return {\n     comma,\n     found,\n",
+  "test_patch": "diff --git a/tests/doc/comments.ts b/tests/doc/comments.ts\nindex eee981a..f9aa4ff 100644\n--- a/tests/doc/comments.ts\n+++ b/tests/doc/comments.ts\n@@ -266,7 +266,7 @@ describe('parse comments', () => {\n     })\n   })\n \n-  describe('flow collection commens', () => {\n+  describe('flow collection comments', () => {\n     test('line comment after , in seq', () => {\n       const doc = YAML.parseDocument<YAML.YAMLSeq, false>(source`\n         [ a, #c0\n@@ -299,6 +299,20 @@ describe('parse comments', () => {\n       ])\n     })\n   })\n+\n+  describe('line comments with leading tabs (#548)', () => {\n+    for (const { name, src } of [\n+      { name: 'after scalar', src: 'foo\\n\\t#c' },\n+      { name: 'in seq', src: '- x\\n\\t#c\\n- y\\n\\t #d\\n- z' },\n+      { name: 'in map value', src: 'x:\\n\\t#c\\ny:' },\n+      { name: 'in map', src: 'x: 1\\n\\t#c\\ny: 2' }\n+    ]) {\n+      test(name, () => {\n+        const doc = YAML.parseDocument(src)\n+        expect(doc.errors).toHaveLength(0)\n+      })\n+    }\n+  })\n })\n \n describe('stringify comments', () => {\n",
+  "src_files": [
+    "src/compose/resolve-props.ts"
+  ],
+  "test_files": [
+    "tests/doc/comments.ts"
+  ],
+  "selector": [
+    "tests/doc/comments.ts::parse comments > line comments with leading tabs (#548) > in map",
+    "tests/doc/comments.ts::parse comments > line comments with leading tabs (#548) > in map value",
+    "tests/doc/comments.ts::parse comments > line comments with leading tabs (#548) > in seq"
+  ],
+  "fail_to_pass": [
+    "tests/doc/comments.ts::parse comments > line comments with leading tabs (#548) > in map",
+    "tests/doc/comments.ts::parse comments > line comments with leading tabs (#548) > in map value",
+    "tests/doc/comments.ts::parse comments > line comments with leading tabs (#548) > in seq"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/doc/comments.ts::parse comments > line comments with leading tabs (#548) > in seq",
+      "kind": "failure",
+      "message": "Error: expect(received).toHaveLength(expected)",
+      "text": "Error: expect(received).toHaveLength(expected)\n\nExpected length: 0\nReceived length: 2\nReceived array:  [[YAMLParseError: Tabs are not allowed as indentation at line 2, column 1:\u00b7\n- x\n\t#c\n^\n], [YAMLParseError: Tabs are not allowed as indentation at line 4, column 1:\u00b7\n- y\n\t #d\n^^\n]]\n    at Object.toHaveLength (/tmp/pca-verify-790rmw_w/repo/tests/doc/comments.ts:312:28)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    },
+    {
+      "test": "tests/doc/comments.ts::parse comments > line comments with leading tabs (#548) > in map value",
+      "kind": "failure",
+      "message": "Error: expect(received).toHaveLength(expected)",
+      "text": "Error: expect(received).toHaveLength(expected)\n\nExpected length: 0\nReceived length: 1\nReceived array:  [[YAMLParseError: Tabs are not allowed as indentation at line 2, column 1:\u00b7\nx:\n\t#c\n^\n]]\n    at Object.toHaveLength (/tmp/pca-verify-790rmw_w/repo/tests/doc/comments.ts:312:28)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    },
+    {
+      "test": "tests/doc/comments.ts::parse comments > line comments with leading tabs (#548) > in map",
+      "kind": "failure",
+      "message": "Error: expect(received).toHaveLength(expected)",
+      "text": "Error: expect(received).toHaveLength(expected)\n\nExpected length: 0\nReceived length: 1\nReceived array:  [[YAMLParseError: Tabs are not allowed as indentation at line 2, column 1:\u00b7\nx: 1\n\t#c\n^\n]]\n    at Object.toHaveLength (/tmp/pca-verify-790rmw_w/repo/tests/doc/comments.ts:312:28)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "a1624f1bb8f518a0",
+  "infile_tests": []
+}

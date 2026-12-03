@@ -1,6 +1,6 @@
 """`pca eval ...` — the phase 3 commands. JSON first, like every other command.
 
-    pca eval harvest --upstream DIR --repo OWNER/NAME --licence ID [COMMIT...] [--since DATE] [--build-env]
+    pca eval harvest --upstream DIR --repo OWNER/NAME --licence ID [COMMIT...] [--since DATE] [--build-env] [--set NAME]
     pca eval recall  [--split dev] [--budgets 512,1024,2048,4096]
     pca eval oracle  [--split dev] [--budget 2048]
     pca eval report
@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
 from pca.eval import labelled as L
@@ -33,6 +34,8 @@ def add_parser(sub) -> None:
     h.add_argument("--licence", required=True, help="SPDX id of the repository's licence, e.g. MIT")
     h.add_argument("--since", default="2024-01-01", help="with no commits given: scan commits since this date")
     h.add_argument("--split", default="dev", choices=["dev", "held-out"])
+    h.add_argument("--set", default=L.DATASET,
+                   help="the labelled set the items go to: data/labelled/NAME (default v1)")
     h.add_argument("--build-env", action="store_true", help="build missing dependency images (uses the network)")
     h.add_argument("--workdir", default=None, help="where checkouts go (default: ~/.cache/pca/labelled)")
 
@@ -45,13 +48,16 @@ def add_parser(sub) -> None:
     rv.add_argument("--agents", default="goose,opencode,cline")
     rv.add_argument("--model", required=True)
     rv.add_argument("--split", default="dev", choices=["dev", "held-out"])
+    rv.add_argument("--set", default=None, help="the labelled set: data/labelled/NAME (default v1)")
     rv.add_argument("--items", default="3", help="a count (the first N) or comma-separated ids; empty: all")
     rv.add_argument("--timeout", type=int, default=300,
                     help="seconds per agent per item (300: DECISIONS B2, no calibration fix took over 165)")
     rv.add_argument("--allow-battery", action="store_true",
                     help="run on battery power (refused by default, and checked again before every run)")
 
-    es.add_parser("leaderboard", help="write results/leaderboard.md from the board's runs in the store (PLAN 5.5)")
+    lb = es.add_parser("leaderboard", help="write results/leaderboard.md from the board's runs in the store (PLAN 5.5)")
+    lb.add_argument("--set", default=None,
+                    help="one labelled set's board, written to results/leaderboard-NAME.md (default v1)")
 
     kl = es.add_parser("kill", help="does each agent survive a kill? killed mid-task, resumed, scored (PLAN 5.2)")
     kl.add_argument("--agents", default="pca,goose,opencode,cline")
@@ -67,12 +73,14 @@ def add_parser(sub) -> None:
 
     o = es.add_parser("oracle", help="run the loop with a model that is right whenever it can see the code")
     o.add_argument("--split", default="dev", choices=["dev", "held-out"])
+    o.add_argument("--set", default=None, help="the labelled set: data/labelled/NAME (default v1)")
     o.add_argument("--budget", type=int, default=2048)
     o.add_argument("--items", default="", help="comma-separated item ids (default: the whole split)")
 
     m = es.add_parser("run", help="run the real loop with a real model on every labelled item")
     m.add_argument("--model", required=True)
     m.add_argument("--split", default="dev", choices=["dev", "held-out"])
+    m.add_argument("--set", default=None, help="the labelled set: data/labelled/NAME (default v1)")
     m.add_argument("--attempts", type=int, default=4)
     m.add_argument("--budget", type=int, default=2048)
     m.add_argument("--answer-tokens", type=int, default=2048)
@@ -142,20 +150,43 @@ def cmd_harvest(a: argparse.Namespace, log) -> tuple[dict, int]:
     upstream = os.path.abspath(a.upstream)
     if not os.path.isdir(os.path.join(upstream, ".git")):
         return {"error": f"not a git clone: {upstream}"}, EXIT_ERROR
-    commits = a.commits or [c for c in L.git(upstream, "log", "--no-merges", f"--since={a.since}", "--format=%H",
-                                             "--", ".").split() if c]
+    try:
+        data_dir = L.set_dir(a.set)
+    except ValueError as e:
+        return {"error": str(e)}, EXIT_ERROR
+    if a.commits:
+        commits, scanned, scan_s = list(a.commits), len(a.commits), 0.0
+    else:
+        found = L.scan(upstream, since=a.since)
+        commits, scanned, scan_s = found.commits, found.scanned, found.scan_s
     workdir = Path(a.workdir) if a.workdir else L.default_root()
     make = _verifier_factory(a.build_env)
+    spent = [0.0]  # seconds inside the verifier: container time, kept apart from the scan
+
+    def timed(dest: str):
+        verify = make(dest)
+
+        def call(patch, selector):
+            t0 = time.perf_counter()
+            try:
+                return verify(patch, selector)
+            finally:
+                spent[0] += time.perf_counter() - t0
+        return call
+
     items, skips = [], []
     for c in commits:
-        r = L.harvest(upstream, c, workdir, make, repo=a.repo, url=a.url, licence=a.licence, split=a.split, log=log)
+        r = L.harvest(upstream, c, workdir, timed, repo=a.repo, url=a.url, licence=a.licence, split=a.split,
+                      log=log, dataset=a.set)
         if isinstance(r, L.Item):
             L.save(r)
-            items.append({"id": r.id, "title": r.title, "fail_to_pass": len(r.fail_to_pass), "selector": r.selector})
+            items.append({"id": r.id, "title": r.title, "fail_to_pass": len(r.fail_to_pass),
+                          "selector": r.selector, "lang": r.lang})
         else:
             skips.append({"commit": r.commit[:7], "reason": r.reason})
-    return {"repo": a.repo, "tried": len(commits), "items": items, "skips": skips,
-            "data_dir": str(L.DATA_DIR)}, EXIT_DONE
+    return {"repo": a.repo, "set": a.set, "scanned": scanned, "candidates": len(commits),
+            "tried": len(commits), "items": items, "skips": skips, "scan_s": round(scan_s, 3),
+            "verify_s": round(spent[0], 3), "data_dir": str(data_dir)}, EXIT_DONE
 
 
 def procedure_of(a: argparse.Namespace) -> str:
@@ -175,7 +206,11 @@ def procedure_of(a: argparse.Namespace) -> str:
 
 
 def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) -> tuple[dict, int]:
-    """The real loop, a real model, every item: the pass rate every later change is judged by."""
+    """The real loop, a real model, every item: the pass rate every later change is judged by.
+
+    `--set NAME` runs data/labelled/NAME; with no --set it is v1, exactly as before (D6). Every record
+    carries the set, split, language and image key, and the run's evidence, so its tier is computed
+    from what ran (D3) and never stamped by the legacy rule (D12)."""
     import time
 
     from pca.agent.env import suite_args
@@ -192,12 +227,18 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
     if make_verifier is None:
         from pca.agent.bridge import ContainerVerifier
         make_verifier = ContainerVerifier
-    items = L.load_all(split=a.split)
+    set_name = getattr(a, "set", None)
+    if set_name is not None:
+        try:
+            L.set_dir(set_name)
+        except ValueError as e:
+            return {"error": str(e)}, EXIT_ERROR
+    items = L.load_all(split=a.split, set=set_name)
     if a.items:
         wanted = set(a.items.split(","))
         items = [i for i in items if i.id in wanted]
     if not items:
-        return {"error": f"no matching {a.split} items in {L.DATA_DIR}"}, EXIT_ERROR
+        return {"error": f"no matching {a.split} items in {L.set_dir(set_name or L.DATASET)}"}, EXIT_ERROR
     held_out_run = None
     if a.split == "held-out":  # PLAN 5.4: scored exactly once, all of it, by PCA (DECISIONS B2)
         if not getattr(a, "held_out_once", False):
@@ -207,10 +248,12 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
             return {"error": "the held-out half is scored whole: --items would spend its one run on part"}, \
                 EXIT_ERROR
         # One run, resumable: a manifest names it before the first item, so an interruption (power,
-        # Docker, the model server) resumes the same run on the items it has not scored yet.
-        manifest = store.STORE.parent / "held-out-run.json"
+        # Docker, the model server) resumes the same run on the items it has not scored yet. Each set's
+        # held-out half is scored once, under its own manifest; v1's keeps the name it always had.
+        manifest = store.STORE.parent / ("held-out-run.json" if (set_name or L.DATASET) == L.DATASET
+                                         else f"held-out-run-{set_name}.json")
         held = {i.id for i in items}
-        scored = [r for r in store.load() if r.get("item") in held]
+        scored = [r for r in store.load(dataset=set_name or L.DATASET) if r.get("item") in held]
         m = json.loads(manifest.read_text()) if manifest.exists() else None
         if m and not m.get("complete") and m.get("model") == a.model:
             held_out_run = m["run_id"]
@@ -243,7 +286,11 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
         tokens = {"prompt": 0, "completion": 0, "calls": 0}
         run_dir = RUNS_ROOT / f"eval-{a.model.replace(':', '_')}-{item.id}-{time.strftime('%Y%m%d-%H%M%S')}"
         t0 = time.monotonic()
+        verifier = None  # stays None when make_verifier raises: the record's image_key is then None
+        evidence: dict = {}  # FixResult.evidence (D3); {} for a crash, which the legacy rule makes tier 4
         try:
+            verifier = make_verifier(str(checkout))  # one per item, as before; its image is recorded
+
             def item_log(msg: str, i: str = item.id) -> None:
                 log(f"[{i}] {msg}")
 
@@ -260,26 +307,27 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
                     return model_propose(clients[m], a.answer_tokens, tokens)
 
                 lr = fix_on_ladder(str(checkout), item.selector, rungs, make_propose,
-                                   make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts,
+                                   verifier, str(run_dir), max_attempts=a.attempts,
                                    budget=a.budget, suite=suite_args(str(checkout)), log=item_log,
                                    max_nodes=FALLBACK_NODES if nodes is None else nodes)
                 r, ladder = lr.result, {"tried": lr.tried, "fixed_by": lr.fixed_by}
             elif nodes == 0:  # the plain loop alone, first: 0 means no plan whatever else is asked for
                 r = fix(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
-                        make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts, budget=a.budget,
+                        verifier, str(run_dir), max_attempts=a.attempts, budget=a.budget,
                         suite=suite_args(str(checkout)), log=item_log)
             elif enabled("multi-node"):  # PLAN 4.6, measured against the plain loop on the same items
                 from pca.plan.loopstep import fix_with_plan
                 r = fix_with_plan(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
-                                  make_verifier(str(checkout)), str(run_dir), budget=a.budget,
+                                  verifier, str(run_dir), budget=a.budget,
                                   suite=suite_args(str(checkout)), log=item_log,
                                   max_nodes=PLAN_NODES if nodes is None else nodes)
             else:  # the default (results/16): the loop; a plan only where the loop is exhausted
                 from pca.plan.loopstep import fix_then_plan
                 r = fix_then_plan(str(checkout), item.selector, model_propose(client, a.answer_tokens, tokens),
-                                  make_verifier(str(checkout)), str(run_dir), max_attempts=a.attempts,
+                                  verifier, str(run_dir), max_attempts=a.attempts,
                                   budget=a.budget, suite=suite_args(str(checkout)), log=item_log,
                                   max_nodes=FALLBACK_NODES if nodes is None else nodes)
+            evidence = r.evidence
             row = {"item": item.id, "status": r.status, "attempts": len(r.attempts), "best": r.best,
                    "scores": [f"{x.status}:{x.passed}/{x.passed + x.failed}" for x in r.attempts]}
             if r.fallback:  # the loop's part and the plan's, each with its calls and seconds
@@ -293,16 +341,21 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
                    "detail": f"{type(e).__name__}: {e}"[:300]}
         row |= {"seconds": round(time.monotonic() - t0, 1), "tokens": tokens, "run_dir": str(run_dir)}
         rows.append(row)
+        # The row stays what the command prints; the record adds the evidence and D6's tags.
         store.record("model", item.id, {"model": a.model, "budget": a.budget, "attempts_max": a.attempts,
                                         "procedure": procedure_of(a),
                                         **({"held_out_run": held_out_run} if held_out_run else {}),
-                                        **{k: v for k, v in row.items() if k != "item"}})
+                                        **{k: v for k, v in row.items() if k != "item"},
+                                        "evidence": evidence,
+                                        **store.run_tags(item, set_name, a.split,
+                                                         getattr(verifier, "image", None))})
         log(f"[{item.id}] {row['status']} in {row['seconds']} s")
     if held_out_run:  # every held-out item scored: the one run is complete
         m = json.loads(manifest.read_text())
         manifest.write_text(json.dumps({**m, "complete": True}, indent=2))
     fixed = sum(r["status"] == "fixed" for r in rows)
-    return {"model": a.model, "split": a.split, "items": len(rows), "fixed": fixed, "rows": rows}, EXIT_DONE
+    return {"model": a.model, "split": a.split, "set": set_name or L.DATASET, "items": len(rows),
+            "fixed": fixed, "rows": rows}, EXIT_DONE
 
 
 def cmd_runner(a: argparse.Namespace, log) -> tuple[dict, int]:
@@ -374,6 +427,8 @@ def render(d: dict) -> str:
         return f"  error     {d['error']}"
     if d.get("eval_command") == "harvest":
         lines = [f"  harvest   {d['repo']}: {len(d['items'])} item(s) from {d['tried']} commit(s)"]
+        lines.append(f"  timing    scan {d.get('scan_s', 0)} s ({d.get('candidates', 0)} candidate(s) of "
+                     f"{d.get('scanned', 0)}) · verify {d.get('verify_s', 0)} s · set {d.get('set', L.DATASET)}")
         lines += [f"  item      {i['id']}  {i['fail_to_pass']} fail-to-pass  {i['title'][:60]}" for i in d["items"]]
         reasons: dict[str, int] = {}
         for s in d["skips"]:

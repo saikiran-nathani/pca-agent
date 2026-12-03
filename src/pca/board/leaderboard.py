@@ -6,7 +6,9 @@ import statistics
 import time
 from pathlib import Path
 
+from pca.eval import labelled as L
 from pca.eval import store
+from pca.lang import tiers
 
 MODELS = ("qwen2.5-coder:1.5b", "qwen2.5-coder:7b", "qwen3-coder:30b")  # small to large
 AGENTS = ("pca", "goose", "opencode", "cline")
@@ -26,7 +28,7 @@ def _order(name: str, known: tuple[str, ...]) -> tuple[int, str]:
 
 
 def _cell(rows: list[dict], expected_items: int) -> dict:
-    fixed_rows = [r for r in rows if r.get("fixed")]
+    fixed_rows = [r for r in rows if tiers.is_counted(r)]
     fixed = len(fixed_rows)
     proxies = [r["proxy"] for r in rows if r.get("proxy")]
     tokens = sum(p.get("prompt_tokens", 0) + p.get("completion_tokens", 0) for p in proxies)
@@ -37,8 +39,10 @@ def _cell(rows: list[dict], expected_items: int) -> dict:
     cpus = [r["cpu_s"] for r in rows if r.get("cpu_s") is not None]
     by_item = {}
     for r in rows:
-        if r.get("fixed"):
+        if tiers.is_counted(r):
             by_item[r["item"]] = "fixed"
+        elif tiers.fixed_status(r):
+            by_item[r["item"]] = "unverified"
         elif r.get("timed_out"):
             by_item[r["item"]] = "cap"
         elif r.get("error"):
@@ -64,6 +68,8 @@ def _cell(rows: list[dict], expected_items: int) -> dict:
         "cpu_s": round(statistics.mean(cpus), 1) if cpus else None,
         "complete": len(rows) == expected_items,
         "by_item": by_item,
+        "unverified": tiers.counts(rows)["unverified"],
+        "tiers": tiers.summary(rows),
     }
 
 
@@ -99,7 +105,7 @@ def ladder(records: list[dict]) -> list[dict]:
     out = []
 
     def summarise(label: str, rs: list[dict], by: bool) -> dict:
-        fixed = [r for r in rs if r.get("status") == "fixed"]
+        fixed = [r for r in rs if tiers.is_counted(r)]
         secs = [r.get("seconds") or 0.0 for r in rs]
         fb: dict[str, int] = {}
         if by:
@@ -118,6 +124,7 @@ def ladder(records: list[dict]) -> list[dict]:
             ),
             "mean_s": round(sum(secs) / len(secs), 1) if secs else None,
             "fixed_by": fb,
+            "tiers": tiers.summary(rs),
         }
 
     procs = sorted(
@@ -153,7 +160,8 @@ def _s(v: float | None) -> str:
     return "—" if v is None else f"{v} s"
 
 
-def render(records: list[dict], *, generated: str, expected_items: int = 22) -> str:
+def render(records: list[dict], *, generated: str, expected_items: int = 22,
+           all_records: list[dict] | None = None) -> str:
     cs = cells(records, expected_items)
     out = [
         "# The board: PCA against goose, OpenCode and Cline on the same local models",
@@ -175,14 +183,14 @@ def render(records: list[dict], *, generated: str, expected_items: int = 22) -> 
     head += [k for k in cs if k[0] == HEADLINE[1] and k[1] != "pca"]
     if head:
         out += [
-            "| Agent · model | Fixed | Tokens per fix | Median time to a fix |",
-            "|---|---|---|---|",
+            "| Agent · model | Fixed | Tokens per fix | Median time to a fix | Tiers |",
+            "|---|---|---|---|---|",
         ]
         for model, agent in head:
             c = cs[(model, agent)]
             out.append(
                 f"| {agent} · `{model}` | {c['fixed']}/{c['items']} | "
-                f"{kfmt(c['tokens_per_fix'])} | {_median(c)} |"
+                f"{kfmt(c['tokens_per_fix'])} | {_median(c)} | {c['tiers']} |"
             )
     else:
         out.append("The headline cells have not run yet.")
@@ -191,8 +199,8 @@ def render(records: list[dict], *, generated: str, expected_items: int = 22) -> 
         "## Every cell",
         "",
         "| Model | Agent | Fixed | Tokens per fix | Median s to a fix | CPU s per item "
-        "| Largest fix (sites) | Timed out | Offline | Survives a kill |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| Largest fix (sites) | Timed out | Offline | Survives a kill | Tiers |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for (model, agent), c in cs.items():
         fixed = f"{c['fixed']}/{c['items']}" + ("" if c["complete"] else " (incomplete)")
@@ -200,7 +208,7 @@ def render(records: list[dict], *, generated: str, expected_items: int = 22) -> 
         out.append(
             f"| `{model}` | {agent} | {fixed} | {kfmt(c['tokens_per_fix'])} | {median} | "
             f"{_num(c['cpu_s'])} | {_num(c['largest_fixed'])} | {c['timed_out']} | "
-            f"{c['offline']} | {c['kill']} |"
+            f"{c['offline']} | {c['kill']} | {c['tiers']} |"
         )
     keys = list(cs)
     items = sorted({i for c in cs.values() for i in c["by_item"]})
@@ -224,14 +232,14 @@ def render(records: list[dict], *, generated: str, expected_items: int = 22) -> 
             "",
             "## The model ladder (PLAN 5.3)",
             "",
-            "| Procedure | Fixed | Median time to a fix | Mean time per item | Fixed by |",
-            "|---|---|---|---|---|",
+            "| Procedure | Fixed | Median time to a fix | Mean time per item | Fixed by | Tiers |",
+            "|---|---|---|---|---|---|",
         ]
         for x in lad:
             by = ", ".join(f"{m} {n}" for m, n in x["fixed_by"].items()) or "—"
             out.append(
                 f"| {x['label']} | {x['fixed']}/{x['items']} | {_s(x['median_fix_s'])} | "
-                f"{_s(x['mean_s'])} | {by} |"
+                f"{_s(x['mean_s'])} | {by} | {x['tiers']} |"
             )
     notes: list[str] = []
 
@@ -279,6 +287,7 @@ def render(records: list[dict], *, generated: str, expected_items: int = 22) -> 
     )
     out += ceiling(records)
     out += held_out(records)
+    out += per_set(records if all_records is None else all_records)
     out += ["", "## Notes", ""]
     out += notes or ["- None."]
     return "\n".join(out) + "\n"
@@ -293,15 +302,16 @@ def held_out(records: list[dict]) -> list[str]:
     lines = ["", "## PCA on the held-out half, scored once (PLAN 5.4)", "",
              f"Run `{run}`, `{next(iter(rows.values()))['model']}`, the default procedure; repositories "
              "PCA was never developed on.", "",
-             "| Repository | Fixed | Median time to a fix |", "|---|---|---|"]
+             "| Repository | Fixed | Median time to a fix | Tiers |", "|---|---|---|---|"]
     for repo in sorted({i.rsplit("-", 1)[0] for i in rows}):
         at = [r for i, r in rows.items() if i.rsplit("-", 1)[0] == repo]
-        fx = [r for r in at if r.get("status") == "fixed"]
+        fx = [r for r in at if tiers.is_counted(r)]
         med = f"{statistics.median(r['seconds'] for r in fx):.1f} s" if fx else "—"
-        lines.append(f"| {repo} | {len(fx)}/{len(at)} | {med} |")
-    fx = [r for r in rows.values() if r.get("status") == "fixed"]
+        lines.append(f"| {repo} | {len(fx)}/{len(at)} | {med} | {tiers.summary(at)} |")
+    fx = [r for r in rows.values() if tiers.is_counted(r)]
     lines.append(f"| **all** | **{len(fx)}/{len(rows)}** | "
-                 + (f"{statistics.median(r['seconds'] for r in fx):.1f} s |" if fx else "— |"))
+                 + (f"{statistics.median(r['seconds'] for r in fx):.1f} s" if fx else "—")
+                 + f" | {tiers.summary(list(rows.values()))} |")
     return lines
 
 
@@ -315,29 +325,85 @@ def ceiling(records: list[dict]) -> list[str]:
     lines = ["", "## The frontier ceiling: PCA on a frontier model", "",
              "Through the user's Claude subscription (`claude -p`, no tools). PCA only; the service "
              "chooses its own sampling.", "",
-             "| Model | Fixed | Tokens per fix | Median time to a fix | Mean time per item |",
-             "|---|---|---|---|---|"]
+             "| Model | Fixed | Tokens per fix | Median time to a fix | Mean time per item | Tiers |",
+             "|---|---|---|---|---|---|"]
     for model in sorted({r["model"] for r in rows}):
         at = [r for r in rows if r["model"] == model]
-        fixed = [r for r in at if r.get("status") == "fixed"]
+        fixed = [r for r in at if tiers.is_counted(r)]
         tok = sum((r.get("tokens") or {}).get("prompt", 0) + (r.get("tokens") or {}).get("completion", 0)
                   for r in at)
         med = f"{statistics.median(r['seconds'] for r in fixed):.1f} s" if fixed else "—"
         mean = sum(r.get("seconds", 0) for r in at) / len(at)
         lines.append(f"| `{model}` | {len(fixed)}/{len(at)} | {kfmt(round(tok / len(fixed)) if fixed else None)}"
-                     f" | {med} | {mean:.1f} s |")
+                     f" | {med} | {mean:.1f} s | {tiers.summary(at)} |")
     return lines
 
 
+def set_rows(records: list[dict]) -> list[dict]:
+    """The board's rows per labelled set (D6): one per (set, source, model), where the source is
+    `eval run` for kind model and `board: AGENT` for kind rival. Each item's newest record counts (file
+    order is time order), and a fix counts only as tiers.is_counted says. v1 first, then by name."""
+    groups: dict[tuple[str, str, str], dict[str, dict]] = {}
+    for r in records:
+        if r.get("kind") == "model":
+            source = "eval run"
+        elif r.get("kind") == "rival":
+            source = f"board: {r.get('agent', '?')}"
+        else:
+            continue
+        groups.setdefault((store.set_of(r), source, str(r.get("model", ""))), {})[str(r.get("item", ""))] = r
+    keys = sorted(groups, key=lambda k: (k[0] != store.DATASET, k[0], _order(k[2], MODELS), k[1]))
+    return [{"set": k[0], "source": k[1], "model": k[2], "items": len(groups[k]),
+             "fixed": sum(1 for r in groups[k].values() if tiers.is_counted(r)),
+             "tiers": tiers.summary(groups[k].values())} for k in keys]
+
+
+def per_set(records: list[dict]) -> list[str]:
+    """The per-set section when the records span two sets or more; [] otherwise, so a board of one
+    set reads exactly as it did before sets existed."""
+    rows = set_rows(records)
+    if len({r["set"] for r in rows}) < 2:
+        return []
+    lines = ["", "## Per labelled set (D6)", "",
+             "Each labelled set is counted apart: no row mixes two sets.", "",
+             "| Set | Source | Model | Fixed | Tiers |", "|---|---|---|---|---|"]
+    lines += [f"| {r['set']} | {r['source']} | `{r['model']}` | {r['fixed']}/{r['items']} | {r['tiers']} |"
+              for r in rows]
+    return lines
+
+
+def board_path(set_name: str) -> Path:
+    """results/leaderboard.md for v1, as before; results/leaderboard-NAME.md for any other set."""
+    name = "leaderboard.md" if set_name == store.DATASET else f"leaderboard-{set_name}.md"
+    return store.ROOT / "results" / name
+
+
 def cmd_leaderboard(a, log, *, out_path=None, store_path=None) -> tuple[dict, int]:
-    records = store.load(store_path)
+    """One set's board (D6): v1 when no --set is given, built from v1's records only, plus the
+    per-set section when the store holds more than one set; `--set NAME` loads that set's records
+    only. `a` may be None (the tests call it so): that is no --set."""
+    name = getattr(a, "set", None)
+    if name is not None:
+        try:
+            L.set_dir(name)
+        except ValueError as e:
+            return ({"error": str(e)}, 2)
+    board_set = name or store.DATASET
+    everything = store.load(store_path)
+    records = [r for r in everything if store.set_of(r) == board_set]
     if not any(r.get("kind") == "rival" for r in records):
-        return ({"error": "no board runs in the store: run `pca eval rivals` first"}, 2)
-    text = render(records, generated=time.strftime("%Y-%m-%d %H:%M"))
-    path = Path(out_path) if out_path else store.ROOT / "results" / "leaderboard.md"
+        where = "" if name is None else f" for set {name}"
+        return ({"error": f"no board runs in the store{where}: run `pca eval rivals` first"}, 2)
+    # v1's dev half is 22 items (PLAN 5.5); another set's is what its folder holds.
+    expected = 22 if board_set == store.DATASET else len(L.load_all(split="dev", set=board_set))
+    text = render(records, generated=time.strftime("%Y-%m-%d %H:%M"), expected_items=expected,
+                  all_records=everything if name is None else None)
+    if board_set != store.DATASET:  # the page says which set it is, under its title
+        text = text.replace("\n", f"\n\n*Labelled set `{board_set}` only (D6).*\n", 1)
+    path = Path(out_path) if out_path else board_path(board_set)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     log(f"leaderboard: {path}")
-    cs = cells(records)
+    cs = cells(records, expected)
     missing = missing_cells(cs)
-    return ({"path": str(path), "cells": len(cs), "missing": missing}, 1 if missing else 0)
+    return ({"path": str(path), "set": board_set, "cells": len(cs), "missing": missing}, 1 if missing else 0)

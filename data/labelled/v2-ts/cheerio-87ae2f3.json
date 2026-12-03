@@ -1,0 +1,39 @@
+{
+  "id": "cheerio-87ae2f3",
+  "repo": "cheeriojs/cheerio",
+  "url": "https://github.com/cheeriojs/cheerio",
+  "licence": "MIT",
+  "commit": "87ae2f38b206f0d7c827075367b8c721feaf5a2d",
+  "parent": "1c81f4df2721b4334945cec2d29df8f8e52b3d31",
+  "title": "fix(attributes): ignore writes to the tagName alias",
+  "src_patch": "diff --git a/src/api/attributes.ts b/src/api/attributes.ts\nindex bb0cce8..504b0a0 100644\n--- a/src/api/attributes.ts\n+++ b/src/api/attributes.ts\n@@ -268,6 +268,7 @@ function getProp(\n  * @param xmlMode - Disable handling of special HTML attributes.\n  */\n function setProp(el: Element, name: string, value: unknown, xmlMode?: boolean) {\n+  if (name === 'tagName') return;\n   if (name in el && !domFields.has(name)) {\n     // @ts-expect-error Overriding value\n     el[name] = value;\n",
+  "test_patch": "diff --git a/src/api/attributes.spec.ts b/src/api/attributes.spec.ts\nindex 1345a37..538d3fb 100644\n--- a/src/api/attributes.spec.ts\n+++ b/src/api/attributes.spec.ts\n@@ -290,6 +290,11 @@ describe('$(...)', () => {\n       );\n     });\n \n+    it('(key, value) : should not set the read-only tagName alias', () => {\n+      checkbox.prop('tagName', 'script');\n+      expect(checkbox.prop('tagName')).toBe('INPUT');\n+    });\n+\n     it('(key, value) : should ignore empty collection', () => {\n       expect($(undefined).prop('checked')).toBeUndefined();\n       $(undefined).prop('checked', true);\n",
+  "src_files": [
+    "src/api/attributes.ts"
+  ],
+  "test_files": [
+    "src/api/attributes.spec.ts"
+  ],
+  "selector": [
+    "src/api/attributes.spec.ts::$(...) > .prop > (key, value) : should not set the read-only tagName alias"
+  ],
+  "fail_to_pass": [
+    "src/api/attributes.spec.ts::$(...) > .prop > (key, value) : should not set the read-only tagName alias"
+  ],
+  "baseline_failures": [
+    {
+      "test": "src/api/attributes.spec.ts::$(...) > .prop > (key, value) : should not set the read-only tagName alias",
+      "kind": "failure",
+      "message": "expected 'SCRIPT' to be 'INPUT' // Object.is equality",
+      "text": "\nAssertionError: expected 'SCRIPT' to be 'INPUT' // Object.is equality\n\nExpected: \"INPUT\"\nReceived: \"SCRIPT\"\n\n \u276f src/api/attributes.spec.ts:295:40\n            "
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-ts",
+  "body": "Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "3b6ca117510c7697",
+  "infile_tests": []
+}

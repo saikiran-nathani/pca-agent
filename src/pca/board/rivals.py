@@ -314,24 +314,40 @@ def split_patch(patch: str, is_test: Callable[[str], bool] = is_test_or_config) 
     return "".join(keep), touched
 
 
-def score_patch(checkout: Path, selector: list[str], patch: str, verifier=None) -> dict:
-    """Fixed means what it means for PCA: the item's tests pass and the whole suite fails nothing
-    new. A suite run that did not finish is not a clean check."""
+def _score(checkout: Path, selector: list[str], patch: str, verifier=None) -> tuple[dict, dict]:
+    """score_patch's score, and the evidence it rests on (D2, D3). Where the item's tests pass with
+    the patch, they run once more without it, so `before` and `after` are this check's own outcomes,
+    read by pca.agent.loop._evidence exactly as the loop reads its own. The evidence is {} where the
+    item's tests did not pass with the patch: nothing there can count, so no run is spent on it."""
     from pca.agent.env import suite_args
+    from pca.agent.loop import _evidence, _failing
     if verifier is None:
         from pca.agent.bridge import ContainerVerifier
         verifier = ContainerVerifier(str(checkout))
     if not patch.strip():
-        return {"fixed": False, "selected": "empty patch"}
+        return {"fixed": False, "selected": "empty patch"}, {}
     sel = verifier(patch, selector)
     if sel.status != "pass":
-        return {"fixed": False, "selected": sel.status}
+        return {"fixed": False, "selected": sel.status}, {}
+    before = verifier(None, selector)
     suite = suite_args(str(checkout))
     base, after = verifier(None, suite), verifier(patch, suite)
-    if after.status not in ("pass", "fail"):
-        return {"fixed": False, "selected": "pass", "suite": after.status}
-    new = sorted({f.test for f in after.failures} - {f.test for f in base.failures})
-    return {"fixed": not new, "selected": "pass", "suite": after.status, "newly_failing": new}
+    # The loop's own rule (pca.agent.loop, the whole-suite check): a suite that ended "error" still
+    # lists what failed, and only a test failing with the patch and not without it counts against it.
+    if after.status not in ("pass", "fail", "error"):
+        score = {"fixed": False, "selected": "pass", "suite": after.status}
+    else:
+        new = sorted(set(_failing(after)) - set(_failing(base)))
+        score = {"fixed": not new, "selected": "pass", "suite": after.status, "newly_failing": new}
+    status = "fixed" if score["fixed"] else "not_fixed"
+    return score, _evidence(status, list(selector), before, sel, patch)
+
+
+def score_patch(checkout: Path, selector: list[str], patch: str, verifier=None) -> dict:
+    """Fixed means what it means for PCA: the item's tests pass and the whole suite fails nothing
+    new. A suite that ended "error" is read as the loop reads it; one that did not finish (timeout,
+    crash, ...) is not a clean check."""
+    return _score(checkout, selector, patch, verifier)[0]
 
 
 def run_rival(rival: Rival, item, checkout: Path, model: str, out_dir: Path, *,
@@ -392,12 +408,13 @@ def run_rival(rival: Rival, item, checkout: Path, model: str, out_dir: Path, *,
     patch, touched = split_patch(diff_trees(host_git, base, after))
     (out_dir / "patch.diff").write_text(patch)
     (out_dir / "agent-output.txt").write_text(tail)
-    score = ({"fixed": False, "selected": "timed out"} if timed_out
-             else score_patch(checkout, item.selector, patch))
+    score, evidence = (({"fixed": False, "selected": "timed out"}, {}) if timed_out
+                       else _score(checkout, item.selector, patch))
     row = {"agent": rival.name, "version": rival.version, "model": model, "item": item.id,
            "seconds": seconds, "cpu_s": cpu_s, "slept_s": slept, "timed_out": timed_out,
            "exit_code": exit_code, "temperature_pinned": rival.pin_temperature, "timeout_s": timeout_s,
            "touched_tests": touched, "patch_lines": patch.count("\n"), **score,
+           "evidence": evidence, "image_key": image,
            "proxy": summarize(logs / "proxy.jsonl")}
     (out_dir / "row.json").write_text(json.dumps(row, indent=2))
     return row
@@ -428,10 +445,11 @@ def run_pca(item, checkout: Path, model: str, out_dir: Path, *, timeout_s: int =
     log = out_dir / "logs" / "proxy.jsonl"
     tokens = {"prompt": 0, "completion": 0, "calls": 0}
     t0, w0, c0 = time.monotonic(), time.time(), _cpu_now()
+    verifier = ContainerVerifier(str(work))
     with LoggingProxy(OLLAMA_URL, log, tag={"agent": "pca", "item": item.id, "model": model}) as url:
         r = fix_then_plan(str(work), item.selector,
                           model_propose(OllamaClient(model, base_url=url), 2048, tokens),
-                          ContainerVerifier(str(work)), str(out_dir / "run"), max_attempts=4,
+                          verifier, str(out_dir / "run"), max_attempts=4,
                           budget=2048, suite=suite_args(str(work)), max_nodes=FALLBACK_NODES)
     seconds = round(time.monotonic() - t0, 1)
     cpu_s = round(_cpu_now() - c0, 1)
@@ -440,12 +458,13 @@ def run_pca(item, checkout: Path, model: str, out_dir: Path, *, timeout_s: int =
     raw = r.final_patch if r.status == "fixed" and not timed_out else ""
     patch, touched = split_patch(raw)
     (out_dir / "patch.diff").write_text(patch)
-    score = score_patch(checkout, item.selector, patch)
+    score, evidence = _score(checkout, item.selector, patch)
     row = {"agent": "pca", "version": code_hash(), "model": model, "item": item.id, "seconds": seconds,
            "cpu_s": cpu_s, "cpu_note": "PCA's host process; its verifier containers are not counted",
            "slept_s": slept, "timed_out": timed_out, "exit_code": None, "touched_tests": touched,
            "timeout_s": timeout_s,
-           "patch_lines": patch.count("\n"), **score, "pca_status": r.status, "proxy": summarize(log)}
+           "patch_lines": patch.count("\n"), **score, "evidence": evidence, "image_key": verifier.image,
+           "pca_status": r.status, "proxy": summarize(log)}
     (out_dir / "row.json").write_text(json.dumps(row, indent=2))
     return row
 
@@ -465,9 +484,9 @@ def on_battery(run=subprocess.run) -> bool:
     return "'Battery Power'" in out or "; discharging;" in out
 
 
-def _items(split: str, which: str) -> list:
+def _items(split: str, which: str, dataset: str | None = None) -> list:
     from pca.eval import labelled as L
-    items = L.load_all(split=split)
+    items = L.load_all(split=split, set=dataset)
     if which.isdigit():
         return items[: int(which)]
     if which:
@@ -502,10 +521,18 @@ def summarize_rows(rows: list[dict]) -> list[dict]:
 
 
 def cmd_rivals(a, log) -> tuple[dict, int]:
-    """`pca eval rivals`: each named rival on each chosen item, one at a time, rows to the store."""
+    """`pca eval rivals`: each named rival on each chosen item, one at a time, rows to the store. The
+    items come from v1, or from `--set NAME` (D6); every record carries the set, split, language and
+    image key, and the evidence of the verify that scored it (D3)."""
     from pca.cli import RUNS_ROOT
     from pca.eval import labelled as L
     from pca.eval import store
+    set_name = getattr(a, "set", None)
+    if set_name is not None:
+        try:
+            L.set_dir(set_name)
+        except ValueError as e:
+            return {"error": str(e)}, 2
     names = [n.strip() for n in a.agents.split(",") if n.strip()]
     unknown = [n for n in names if n not in AGENTS]
     if unknown:
@@ -513,9 +540,10 @@ def cmd_rivals(a, log) -> tuple[dict, int]:
     missing = [n for n in names if n in RIVALS and not (RIVALS_DIR / RIVALS[n].binary).is_file()]
     if missing:
         return {"error": f"not installed under {RIVALS_DIR}: {missing}"}, 2
-    items = _items(a.split, a.items)
+    # Two arguments when no --set is given, exactly the call this function made before.
+    items = _items(a.split, a.items) if set_name is None else _items(a.split, a.items, set_name)
     if not items:
-        return {"error": f"no matching {a.split} items"}, 2
+        return {"error": f"no matching {a.split} items" + (f" in set {set_name}" if set_name else "")}, 2
     allow_battery = getattr(a, "allow_battery", False)
     if not allow_battery and on_battery():
         return {"error": "on battery power: plug the Mac in first (the board runs the model flat out for "
@@ -542,7 +570,9 @@ def cmd_rivals(a, log) -> tuple[dict, int]:
                            "error": f"{type(e).__name__}: {e}"[:300]}
                 row["sites"] = len(L.parse_patch(item.src_patch))  # the human fix's hunks: its size
                 store.record("rival", item.id, {**{k: v for k, v in row.items() if k != "item"},
-                                                "run_dir": str(out)})
+                                                "run_dir": str(out),
+                                                **store.run_tags(item, set_name, a.split,
+                                                                 row.get("image_key"))})
                 if row.get("slept_s", 0) <= SLEEP_RERUN_S:
                     break
                 log(f"[{name}] {item.id}: the Mac slept {row['slept_s']} s during the run; running it again")
@@ -551,8 +581,8 @@ def cmd_rivals(a, log) -> tuple[dict, int]:
                 f" in {row.get('seconds', '-')} s")
         if stopped:
             break
-    result = {"model": a.model, "split": a.split, "summary": summarize_rows(rows), "rows": rows,
-              "run_dir": str(out_root)}
+    result = {"model": a.model, "split": a.split, "set": set_name or L.DATASET,
+              "summary": summarize_rows(rows), "rows": rows, "run_dir": str(out_root)}
     if stopped:
         return {**result, "stopped": stopped}, 1
     return result, 0

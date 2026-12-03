@@ -1,0 +1,48 @@
+{
+  "id": "yaml-5096f83",
+  "repo": "eemeli/yaml",
+  "url": "https://github.com/eemeli/yaml",
+  "licence": "ISC",
+  "commit": "5096f837863a63abda5fb0204e251ba286d11acc",
+  "parent": "22f2c6faddb6c3bff77ec0a8e42f169d4c0a9e48",
+  "title": "fix: Require indentation for ? explicit-key contents (fixes #551)",
+  "src_patch": "diff --git a/src/parse/cst.ts b/src/parse/cst.ts\nindex 1d5c97e..82b66de 100644\n--- a/src/parse/cst.ts\n+++ b/src/parse/cst.ts\n@@ -81,9 +81,16 @@ export interface BlockMap {\n   offset: number\n   indent: number\n   items: Array<\n-    | { start: SourceToken[]; key?: never; sep?: never; value?: never }\n     | {\n         start: SourceToken[]\n+        explicitKey?: true\n+        key?: never\n+        sep?: never\n+        value?: never\n+      }\n+    | {\n+        start: SourceToken[]\n+        explicitKey?: true\n         key: Token | null\n         sep: SourceToken[]\n         value?: Token\ndiff --git a/src/parse/parser.ts b/src/parse/parser.ts\nindex fb1453b..af09b52 100644\n--- a/src/parse/parser.ts\n+++ b/src/parse/parser.ts\n@@ -325,7 +325,7 @@ export class Parser {\n             it.value = token\n           } else {\n             Object.assign(it, { key: token, sep: [] })\n-            this.onKeyLine = !includesToken(it.start, 'explicit-key-ind')\n+            this.onKeyLine = !it.explicitKey\n             return\n           }\n           break\n@@ -532,7 +532,7 @@ export class Parser {\n       const atNextItem =\n         !this.onKeyLine &&\n         this.indent === map.indent &&\n-        it.sep &&\n+        (it.sep || it.explicitKey) &&\n         this.type !== 'seq-item-ind'\n \n       // For empty nodes, assign newline-separated not indented empty tokens to following node\n@@ -572,24 +572,25 @@ export class Parser {\n           return\n \n         case 'explicit-key-ind':\n-          if (!it.sep && !includesToken(it.start, 'explicit-key-ind')) {\n+          if (!it.sep && !it.explicitKey) {\n             it.start.push(this.sourceToken)\n+            it.explicitKey = true\n           } else if (atNextItem || it.value) {\n             start.push(this.sourceToken)\n-            map.items.push({ start })\n+            map.items.push({ start, explicitKey: true })\n           } else {\n             this.stack.push({\n               type: 'block-map',\n               offset: this.offset,\n               indent: this.indent,\n-              items: [{ start: [this.sourceToken] }]\n+              items: [{ start: [this.sourceToken], explicitKey: true }]\n             })\n           }\n           this.onKeyLine = true\n           return\n \n         case 'map-value-ind':\n-          if (includesToken(it.start, 'explicit-key-ind')) {\n+          if (it.explicitKey) {\n             if (!it.sep) {\n               if (includesToken(it.start, 'newline')) {\n                 Object.assign(it, { key: null, sep: [this.sourceToken] })\n@@ -672,11 +673,7 @@ export class Parser {\n         default: {\n           const bv = this.startBlockValue(map)\n           if (bv) {\n-            if (\n-              atNextItem &&\n-              bv.type !== 'block-seq' &&\n-              includesToken(it.start, 'explicit-key-ind')\n-            ) {\n+            if (atNextItem && bv.type !== 'block-seq' && it.explicitKey) {\n               map.items.push({ start })\n             }\n             this.stack.push(bv)\n@@ -888,7 +885,7 @@ export class Parser {\n           type: 'block-map',\n           offset: this.offset,\n           indent: this.indent,\n-          items: [{ start }]\n+          items: [{ start, explicitKey: true }]\n         } as BlockMap\n       }\n       case 'map-value-ind': {\n",
+  "test_patch": "diff --git a/tests/doc/parse.ts b/tests/doc/parse.ts\nindex 1a31932..a6af676 100644\n--- a/tests/doc/parse.ts\n+++ b/tests/doc/parse.ts\n@@ -409,6 +409,21 @@ describe('maps with no values', () => {\n   })\n })\n \n+describe('odd indentations', () => {\n+  test('Block map with empty explicit key (#551)', () => {\n+    const doc = YAML.parseDocument<YAML.YAMLMap, false>('?\\n? a')\n+    expect(doc.contents.items).toMatchObject([\n+      { key: { value: null }, value: null },\n+      { key: { value: 'a' }, value: null }\n+    ])\n+  })\n+\n+  test('Block map with unindented !!null explicit key', () => {\n+    const doc = YAML.parseDocument<YAML.YAMLMap, false>('?\\n!!null')\n+    expect(doc.errors).not.toHaveLength(0)\n+  })\n+})\n+\n describe('Excessive entity expansion attacks', () => {\n   const root = resolve(__dirname, '../artifacts/pr104')\n   const src1 = readFileSync(resolve(root, 'case1.yml'), 'utf8')\n",
+  "src_files": [
+    "src/parse/cst.ts",
+    "src/parse/parser.ts"
+  ],
+  "test_files": [
+    "tests/doc/parse.ts"
+  ],
+  "selector": [
+    "tests/doc/parse.ts::odd indentations > Block map with empty explicit key (#551)",
+    "tests/doc/parse.ts::odd indentations > Block map with unindented !!null explicit key"
+  ],
+  "fail_to_pass": [
+    "tests/doc/parse.ts::odd indentations > Block map with empty explicit key (#551)",
+    "tests/doc/parse.ts::odd indentations > Block map with unindented !!null explicit key"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/doc/parse.ts::odd indentations > Block map with empty explicit key (#551)",
+      "kind": "failure",
+      "message": "Error: expect(received).toMatchObject(expected)",
+      "text": "Error: expect(received).toMatchObject(expected)\n\n- Expected  - 10\n+ Received  +  1\n\n  Array [\n    Object {\n-     \"key\": Object {\n-       \"value\": null,\n-     },\n-     \"value\": null,\n-   },\n-   Object {\n-     \"key\": Object {\n-       \"value\": \"a\",\n-     },\n-     \"value\": null,\n+     \"{\\\"a\\\":null}\": null,\n    },\n  ]\n    at Object.toMatchObject (/tmp/pca-verify-hgqxsv6y/repo/tests/doc/parse.ts:415:32)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    },
+    {
+      "test": "tests/doc/parse.ts::odd indentations > Block map with unindented !!null explicit key",
+      "kind": "failure",
+      "message": "Error: expect(received).not.toHaveLength(expected)",
+      "text": "Error: expect(received).not.toHaveLength(expected)\n\nExpected length: not 0\nReceived array:      []\n    at Object.toHaveLength (/tmp/pca-verify-hgqxsv6y/repo/tests/doc/parse.ts:423:28)\n    at Promise.then.completed (/deps/node_modules/jest-circus/build/utils.js:298:28)\n    at new Promise (<anonymous>)\n    at callAsyncCircusFn (/deps/node_modules/jest-circus/build/utils.js:231:10)\n    at _callCircusTest (/deps/node_modules/jest-circus/build/run.js:316:40)\n    at _runTest (/deps/node_modules/jest-circus/build/run.js:252:3)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:126:9)\n    at _runTestsForDescribeBlock (/deps/node_modules/jest-circus/build/run.js:121:9)\n    at run (/deps/node_modules/jest-circus/build/run.js:71:3)\n    at runAndTransformResultsToJestFormat (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapterInit.js:122:21)\n    at jestAdapter (/deps/node_modules/jest-circus/build/legacy-code-todo-rewrite/jestAdapter.js:79:19)\n    at runTestInternal (/deps/node_modules/jest-runner/build/runTest.js:367:16)\n    at runTest (/deps/node_modules/jest-runner/build/runTest.js:444:34)"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-ts",
+  "body": "Adds `explicitKey?: true` to CST BlockMap items",
+  "notes": "",
+  "lang": "typescript",
+  "env_key": "a1624f1bb8f518a0",
+  "infile_tests": []
+}
