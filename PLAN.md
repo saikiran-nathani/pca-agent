@@ -750,6 +750,12 @@ executed test on the TypeScript set's own Vitest and Jest images.
   for budget. Reaching them means changing how the budget is shared, which touches Python's 22/22, so that
   work moves to a later context task. Any other lost dev fix still fails the gate.
 
+**Decided 2026-12-05 (SK):**
+- **Three Debian packages are allowed in the Rust image:** `g++`, `pkg-config` and `libssl-dev`, installed
+  once from Debian's repositories into `docker/rust.Dockerfile`. Rust projects such as fd, toml and config-rs
+  need them to build their dependencies, so without them their fix commits cannot become items. They join
+  the allowed downloads above; any other download still needs SK.
+
 **What carries over, measured 2026-12-01:** the model backends, the gateway, the intent resolver and
 the plan runner name no Python tool. Parsing is tree-sitter throughout (`pca.index.project`,
 `pca.context.spans`, `pca.agent.edits`, `pca.pure.rename`, `pca.explain.dataflow`, `pca.check.chain`),
