@@ -7,6 +7,9 @@ Parser, made at import and reused (indexing is serial). Every function that take
 for the shared interface (D24); Rust has one grammar, so the path never changes the parse.
 """
 
+import os
+import re
+
 import tree_sitter_rust as tsr
 from tree_sitter import Language, Node, Parser
 
@@ -472,3 +475,67 @@ def restore_docstring(code: str, original: str, path: str = "") -> str | None:
     line_start = raw.rfind(b"\n", 0, at) + 1
     indent = raw[line_start:at].decode()
     return (raw[:line_start] + f"{indent}{original}\n".encode() + raw[line_start:]).decode()
+
+
+# -- a binary driven from tests/ (T24-context) ------------------------------------------------------
+
+# clap's derive: `#[derive(Parser)]` / `#[derive(Args)]` (with other derives in the list), or the
+# `#[command(...)]` / `#[arg(...)]` / `#[clap(...)]` attributes it reads.
+_CLAP = re.compile(r"#\[\s*derive\s*\([^)\]]*\b(?:Parser|Args)\b|#\[\s*(?:command|arg|clap)\s*\(")
+_FLAG = re.compile(r"-{1,2}[A-Za-z][\w-]*")
+_STRINGS = ("string_literal", "raw_string_literal")
+
+
+def binary_package(path: str, root: str) -> str | None:
+    """The package directory ('' or 'crates/x/') of an integration test file (`tests/it.rs`,
+    `crates/x/tests/env/mod.rs`) whose package is binary-only: its `src/main.rs` exists and its
+    `src/lib.rs` does not. None for any other path, or a package with a library."""
+    parts = path.split("/")
+    if "tests" not in parts[:-1]:
+        return None
+    pkg = "".join(p + "/" for p in parts[:parts.index("tests")])
+    main, lib = (os.path.join(root, pkg, "src", f) for f in ("main.rs", "lib.rs"))
+    return pkg if os.path.isfile(main) and not os.path.isfile(lib) else None
+
+
+def is_cli_struct(text: str) -> bool:
+    """Does this span carry clap's derive or its attributes?"""
+    return _CLAP.search(text) is not None
+
+
+def test_strings(text: str) -> list[str]:
+    """The string literals in a span's text (its attributes included: `#[test_case(&["-u"])]`), in
+    source order, each once: every flag (`-u`, `--no-hidden`) and every other string of 3 or more
+    characters."""
+    out: list[str] = []
+    stack = [PARSER.parse(text.encode()).root_node]
+    while stack:
+        n = stack.pop()
+        if n.type in _STRINGS:
+            v = "".join(c.text.decode(errors="replace") for c in n.named_children if c.type == "string_content")
+            if v not in out and (_FLAG.fullmatch(v) or len(v) >= 3):
+                out.append(v)
+            continue
+        stack.extend(reversed(n.children))
+    return out
+
+
+def string_match(value: str, text: str) -> int:
+    """How a span's text answers one test string: 2 when `value` is a flag that a clap struct declares
+    (`long = "name"`, a field `name_with_underscores:` in a struct carrying clap, `short = 'x'`), 1 when
+    the text contains it quoted (`"--name"` or `"name"` for a long flag, `"-x"` or `'x'` for a short
+    one) or, for any other string, contains the value itself; else 0. A bare identifier `name` is not
+    a match outside a clap struct: fd's `glob` names a field of a 1,675-token Config as well."""
+    if value.startswith("--") and _FLAG.fullmatch(value):
+        name = value[2:]
+        ident = re.escape(name.replace("-", "_"))
+        if re.search(r'long\s*[=(]\s*"' + re.escape(name) + '"', text) or (
+            is_cli_struct(text) and re.search(r"\b" + ident + r"\s*:", text)
+        ):
+            return 2
+        return int(f'"{value}"' in text or f'"{name}"' in text)
+    if value.startswith("-") and len(value) == 2 and _FLAG.fullmatch(value):
+        if re.search(r"short\s*[=(]\s*'" + re.escape(value[1]) + "'", text):
+            return 2
+        return int(f'"{value}"' in text or f"'{value[1]}'" in text)
+    return int(value in text)

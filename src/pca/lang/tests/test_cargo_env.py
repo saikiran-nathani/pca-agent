@@ -364,12 +364,18 @@ def test_rust_dockerfile_recipe():
         assert needle in rust
     (marker,) = [line for line in base.splitlines() if line.startswith("RUN printf 'pca sandbox image")]
     assert marker in rust
-    assert "apt-get" not in rust
     # SK, 2026-12-02: the one rustup download is the clippy component, installed as root before the switch
     # to runner; no other component (no rustfmt) and no toolchain.
     rustup = [line for line in rust.splitlines() if "rustup" in line and not line.lstrip().startswith("#")]
     assert rustup == ["RUN rustup component add clippy && cargo clippy --version"]
     assert rust.index(rustup[0]) < rust.index("USER runner")
+    # SK, 2026-12-05: the only apt packages are g++, pkg-config, libssl-dev and make, in one install, as root,
+    # after the clippy layer (so a rebuild reuses it) and before the switch to runner.
+    code = [line for line in rust.splitlines() if not line.lstrip().startswith("#")]
+    installs = [line for line in code if "apt-get install" in line]
+    assert installs == [" && apt-get install -y --no-install-recommends g++ pkg-config libssl-dev make \\"]
+    assert rust.index(rustup[0]) < rust.index(installs[0]) < rust.index("USER runner")
+    assert sum("apt-get" in line for line in code) == 2  # the update and the install, nothing else
 
 
 def test_rw_dirs_sizes():

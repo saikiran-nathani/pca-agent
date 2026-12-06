@@ -1,0 +1,39 @@
+{
+  "id": "fd-ed47664",
+  "repo": "sharkdp/fd",
+  "url": "https://github.com/sharkdp/fd",
+  "licence": "Apache-2.0",
+  "commit": "ed4766419152120bb0b21516f581b4a4ac71f531",
+  "parent": "90e73d72df258db32bad7a4d11154a936b05ea92",
+  "title": "fix: flag any pattern containing a path separator, not just ones that name a directory",
+  "src_patch": "diff --git a/src/main.rs b/src/main.rs\nindex 8b7bd93..f6c0d7e 100644\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -145,21 +145,56 @@ fn set_working_dir(opts: &Opts) -> Result<()> {\n     Ok(())\n }\n \n-/// Detect if the user accidentally supplied a path instead of a search pattern\n+/// Detect if the user accidentally supplied a path instead of a search pattern.\n+///\n+/// Without `--full-path`, fd matches patterns against file names, so any pattern\n+/// containing a path separator can never match. Two cases are worth a friendly\n+/// error rather than silent \"no results\":\n+///\n+/// 1. The pattern contains '/'. '/' is always a path separator (including on\n+///    Windows) and has no regex meaning, so flagging it is safe and catches the\n+///    common Linux/macOS mistake of pasting a full path as the pattern.\n+/// 2. On Windows only, the pattern contains the native `\\` separator *and*\n+///    names an existing directory on disk. We can't treat `\\` as a pure\n+///    path-separator signal there because it is also the regex escape char,\n+///    so valid regex patterns like `\\Ac` or `\\d+` must still run. Requiring\n+///    that the pattern resolves to a real directory avoids those false\n+///    positives while preserving the legacy diagnostic for operators who\n+///    literally typed a directory path.\n+///\n+/// See https://github.com/sharkdp/fd/issues/1873.\n fn ensure_search_pattern_is_not_a_path(opts: &Opts) -> Result<()> {\n-    if !opts.full_path\n-        && opts.pattern.contains(std::path::MAIN_SEPARATOR)\n-        && Path::new(&opts.pattern).is_dir()\n+    if opts.full_path {\n+        return Ok(());\n+    }\n+\n+    // Start with the cheap check: '/' is always a path separator, including on\n+    // Windows, and has no regex meaning, so flagging it is safe and catches the\n+    // Linux/macOS mistake of pasting a full path as the pattern.\n+    #[cfg_attr(not(windows), allow(unused_mut))]\n+    let mut should_warn = opts.pattern.contains('/');\n+\n+    // On Windows we additionally accept the native `\\` separator, but only when\n+    // the pattern actually resolves to an existing directory - `\\` is also the\n+    // regex escape char there, so valid patterns like `\\Ac` or `\\d+` must still\n+    // run. The is_dir syscall is only needed when `should_warn` is still false,\n+    // so short-circuit via `||` to avoid the stat call on the happy path.\n+    #[cfg(windows)]\n     {\n+        should_warn = should_warn\n+            || (opts.pattern.contains(std::path::MAIN_SEPARATOR)\n+                && Path::new(&opts.pattern).is_dir());\n+    }\n+\n+    if should_warn {\n         Err(anyhow!(\n-            \"The search pattern '{pattern}' contains a path-separation character ('{sep}') \\\n+            \"The search pattern '{pattern}' contains a path-separation character \\\n              and will not lead to any search results.\\n\\n\\\n              If you want to search for all files inside the '{pattern}' directory, use a match-all pattern:\\n\\n  \\\n              fd . '{pattern}'\\n\\n\\\n              Instead, if you want your pattern to match the full file path, use:\\n\\n  \\\n              fd --full-path '{pattern}'\",\n             pattern = &opts.pattern,\n-            sep = std::path::MAIN_SEPARATOR,\n         ))\n     } else {\n         Ok(())\n",
+  "test_patch": "diff --git a/tests/tests.rs b/tests/tests.rs\nindex c125d3a..c9a84e0 100644\n--- a/tests/tests.rs\n+++ b/tests/tests.rs\n@@ -374,6 +374,38 @@ fn test_multi_file_with_missing() {\n     );\n }\n \n+/// Without --full-path, a pattern containing '/' should always produce the\n+/// path-separator diagnostic, even if the pattern does not name an existing\n+/// directory. Before the fix for sharkdp/fd#1873 this only fired when the\n+/// pattern happened to resolve to a real directory, so the common typo of\n+/// pasting a full path silently returned zero matches.\n+#[test]\n+fn test_pattern_with_forward_slash_is_rejected() {\n+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);\n+\n+    // Pattern that is NOT a real directory; old behaviour: no warning.\n+    te.assert_failure_with_error(\n+        &[\"nonexistent/path\"],\n+        \"[fd error]: The search pattern 'nonexistent/path' contains a path-separation character and will not lead to any search results.\",\n+    );\n+\n+    // Pattern that IS a real directory; old behaviour: warning. Must still fire.\n+    te.assert_failure_with_error(\n+        &[\"one/two/three\"],\n+        \"[fd error]: The search pattern 'one/two/three' contains a path-separation character and will not lead to any search results.\",\n+    );\n+}\n+\n+/// --full-path is the user's explicit opt-in to regex-over-full-path matching,\n+/// so a path-separation character in the pattern is expected and must not\n+/// trigger the diagnostic.\n+#[test]\n+fn test_pattern_with_forward_slash_allowed_with_full_path() {\n+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);\n+\n+    te.assert_output(&[\"--full-path\", \"one/two/c\"], \"one/two/c.foo\");\n+}\n+\n /// Explicit root path\n #[test]\n fn test_explicit_root_path() {\n",
+  "src_files": [
+    "src/main.rs"
+  ],
+  "test_files": [
+    "tests/tests.rs"
+  ],
+  "selector": [
+    "tests/tests.rs::test_pattern_with_forward_slash_is_rejected"
+  ],
+  "fail_to_pass": [
+    "tests/tests.rs::test_pattern_with_forward_slash_is_rejected"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/tests.rs::test_pattern_with_forward_slash_is_rejected",
+      "kind": "failure",
+      "message": "`fd nonexistent/path` did not produce the expected output.",
+      "text": "---- test_pattern_with_forward_slash_is_rejected stdout ----\n\nthread 'test_pattern_with_forward_slash_is_rejected' (414) panicked at tests/testenv/mod.rs:335:17:\n`fd nonexistent/path` did not produce the expected output.\nShowing diff between expected and actual:\n-[fd error]: The search pattern 'nonexistent/path' contains a path-separation character and will not lead to any search results.\n-\n\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-rust",
+  "body": "Without --full-path, fd matches patterns against file names, so any pattern\ncontaining a path separator can never match. The previous implementation\nin main.rs fired the path-separator diagnostic only when the pattern also\nnamed an existing directory on disk, so the most common Linux/macOS typo\n- pasting a full path as the pattern - silently returned zero matches.\n\nRestructure ensure_search_pattern_is_not_a_path so that any '/' in the\npattern triggers the diagnostic unconditionally, and keep the existing\n'directory must exist on disk' guard only for the native '\\' separator\non Windows, which is also the regex escape character. The Windows check\nis short-circuited via '||' so the is_dir syscall never runs when the\npattern already contains '/'. The #[cfg_attr(not(windows), allow(unused_mut))]\nattribute keeps the mut binding warning-free on non-Windows targets.\n\nUpdate the error message to drop the now-ambiguous parenthetical that\nshowed the platform-specific separator character, and widen the\nintegration test assertions to cover the full first line so the\nassert_failure_with_error helper (which trims lines on both sides) cannot\nearly-accept on a partial prefix.\n\nCloses #1873\n\nSigned-off-by: SAY-5 <SAY-5@users.noreply.github.com>",
+  "notes": "",
+  "lang": "rust",
+  "env_key": "687d9b7c2f87e0f8",
+  "infile_tests": []
+}

@@ -57,6 +57,11 @@ ZOOM_RESERVE = 0.06
 # Scores. Seeds dominate, the innermost frame most of all; expansion decays per hop.
 S_INNERMOST, S_FAILLINE, S_TEST, S_FRAME = 100, 97, 95, 90
 S_HEADER, S_CALLEE, S_CALLEE2 = 40, 50, 20
+# Rust, a binary-only crate driven from tests/ (fd): its `main`/`run`, its clap struct(s) and the src/
+# spans holding a string the failing test passes. Between imports (40) and callees (50), because they
+# are evidence by kind, not by a call path; one above (46) for a flag a clap struct declares. The callees
+# of `main`/`run`: 43 in main.rs or a clap struct's file, 41 elsewhere, both above imports (40).
+S_ENTRY = 45
 
 
 # Bytes per Qwen2.5 token, measured over all 239 spans in this repository on 2026-11-21 against
@@ -462,6 +467,23 @@ def build_context(
     if traceback and not resolved:
         notes.append("no traceback frame landed in an indexed span")
 
+    # Rust: an integration test cannot import a binary-only crate's items, so no call from that
+    # package's tests/ reaches its src/ (fd: `.push()` on a Vec resolved to OutputBuffer.push).
+    package: Callable[[str, str], str | None] | None = (
+        getattr(for_name(idx.lang).syntax(), "binary_package", None) if idx.lang != "python" else None)
+    bin_of: dict[str, str | None] = {}  # path -> its binary-only package, computed once per path
+
+    def binary_pkg(path: str) -> str | None:
+        if package is None:
+            return None
+        if path not in bin_of:
+            bin_of[path] = package(path, idx.root)
+        return bin_of[path]
+
+    def unreachable(caller: str, target: str) -> bool:
+        pkg = binary_pkg(caller)
+        return pkg is not None and target.startswith(pkg + "src/")
+
     # The function called on a failing line is the code under test. On humanize #354 the failure was
     # an assertion inside the test, so the raising frame was the test itself and `fractional` came in
     # only as an ordinary callee -- then lost the budget to a smaller function two calls away.
@@ -470,7 +492,7 @@ def build_context(
             defs = [d for d in idx.by_name.get(name, []) if d.kind in ("function", "method")]
             if 0 < len(defs) <= MAX_DEFS_PER_NAME:
                 for d in defs:
-                    if d.path != path or not (d.start <= line <= d.end):
+                    if (d.path != path or not (d.start <= line <= d.end)) and not unreachable(path, d.path):
                         offer(d, S_FAILLINE, "called on the failing line")
 
     if traceback:  # import errors name the module to look in (promoted 2026-11-29, results/13)
@@ -492,6 +514,8 @@ def build_context(
         for s in spans:
             for name in sorted(s.calls):
                 defs = idx.by_name.get(name, [])
+                if package is not None and binary_pkg(s.path) is not None:
+                    defs = [d for d in defs if not unreachable(s.path, d.path)]
                 if not_python:
                     # A test's title is not a name code calls ("... in proto.tz" has short "tz"). And a
                     # name defined too often (`startOf` in five dayjs plugins) is narrowed to the files
@@ -518,7 +542,39 @@ def build_context(
     def module_score(path: str) -> int:
         return S_CALLEE2 - 5 if path in called_in else S_HEADER - 5
 
-    for s in seeds:
+    # Rust: a test under tests/ that drives a binary-only crate reaches no src/ span by a call, so the
+    # binary's entry, its command line and the spans holding the test's strings are offered instead.
+    entry: list[Span] = []
+    if package is not None:
+        syntax = for_name(idx.lang).syntax()
+        for pkg in sorted({p for s in seeds if (p := binary_pkg(s.path)) is not None}):
+            src = [s for path, ss in sorted(idx.by_path.items()) if path.startswith(pkg + "src/") for s in ss]
+            for s in idx.by_path.get(pkg + "src/main.rs", []):
+                if s.kind == "function" and s.name in ("main", "run"):
+                    offer(s, S_ENTRY, "entry of the binary the test runs")
+                    entry.append(s)
+            for s in src:
+                if s.kind == "class" and syntax.is_cli_struct(s.text):
+                    offer(s, S_ENTRY, "command line of the binary the test runs")
+                    entry.append(s)
+            strings = syntax.test_strings(t.text) if t is not None and binary_pkg(t.path) == pkg else []
+            for s in src:
+                if s.kind == "imports":
+                    continue
+                for v in strings:
+                    if hit := syntax.string_match(v, s.text):
+                        offer(s, S_ENTRY + (hit == 2), f"holds {v!r}, which the test passes")
+                        break
+        # Callees in the entry's own file first: `run`'s helpers live in main.rs, while a method call
+        # resolved by its short name (`.parse()`, `.is_empty()`) lands anywhere in the crate.
+        entry_paths = {s.path for s in entry}
+        hop = callees([s for s in entry if s.kind == "function"])
+        for d, by in hop:
+            offer(d, S_ENTRY - 2 if d.path in entry_paths else S_ENTRY - 4, f"called by {by}")
+        for d, by in callees([d for d, _ in hop]):
+            offer(d, S_CALLEE2, f"called by {by}, two hops")
+
+    for s in seeds + entry:
         for h in idx.by_path.get(s.path, []):
             if h.kind == "imports":
                 offer(h, S_HEADER, "imports of a seed file")

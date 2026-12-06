@@ -1,0 +1,40 @@
+{
+  "id": "fd-90f6ada",
+  "repo": "sharkdp/fd",
+  "url": "https://github.com/sharkdp/fd",
+  "licence": "Apache-2.0",
+  "commit": "90f6adad22b745f059e5260a6fd924225e86c334",
+  "parent": "e0a9ba54583b6cb5f55896626d45dcc79dced521",
+  "title": "fix: pattern-specific case checking",
+  "src_patch": "diff --git a/src/main.rs b/src/main.rs\nindex 676c136..8c59e79 100644\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -37,8 +37,9 @@ use crate::filetypes::FileTypes;\n #[cfg(unix)]\n use crate::filter::OwnerFilter;\n use crate::filter::TimeFilter;\n-use crate::patterns::build_patterns;\n-use crate::regex_helper::{pattern_has_uppercase_char, pattern_matches_strings_with_leading_dot};\n+use crate::patterns::{\n+    build_patterns, pattern_has_uppercase_char, patterns_match_strings_with_leading_dots,\n+};\n \n // We use jemalloc for performance reasons, see https://github.com/sharkdp/fd/pull/481\n // FIXME: re-enable jemalloc on macOS, see comment in Cargo.toml file for more infos\n@@ -103,7 +104,10 @@ fn run() -> Result<ExitCode> {\n     // The search will be case-sensitive if the command line flag is set or\n     // if any of the patterns has an uppercase character (smart case).\n     let ignore_case = opts.ignore_case\n-        || !(opts.case_sensitive || patterns.iter().any(|pat| pattern_has_uppercase_char(pat)));\n+        || !(opts.case_sensitive\n+            || patterns\n+                .iter()\n+                .any(|pat| pattern_has_uppercase_char(pattern_type, pat)));\n \n     let config = construct_config(opts)?;\n \n@@ -501,17 +505,3 @@ fn ensure_use_hidden_option_for_leading_dot_pattern(\n         Ok(())\n     }\n }\n-\n-fn patterns_match_strings_with_leading_dots(\n-    patterns: &[String],\n-    pattern_type: PatternType,\n-) -> bool {\n-    let mut iter = patterns.iter();\n-    match pattern_type {\n-        PatternType::Regex => iter.any(|pat| pattern_matches_strings_with_leading_dot(pat)),\n-        // fixed strings aren't anchored so always false\n-        PatternType::Fixed => false,\n-        // globs and exact just check if it starts with a .\n-        PatternType::Glob | PatternType::Exact => patterns.iter().any(|pat| pat.starts_with(\".\")),\n-    }\n-}\ndiff --git a/src/patterns.rs b/src/patterns.rs\nindex 90a1bb1..5211946 100644\n--- a/src/patterns.rs\n+++ b/src/patterns.rs\n@@ -5,6 +5,8 @@ use globset::{Glob, GlobBuilder, GlobMatcher, GlobSet, GlobSetBuilder};\n use memchr::memmem;\n use regex::bytes::{RegexSet, RegexSetBuilder};\n \n+use crate::regex_helper::{self, pattern_matches_strings_with_leading_dot};\n+\n pub trait Matcher {\n     fn matches_path(&self, path: &OsStr) -> bool;\n }\n@@ -99,6 +101,28 @@ pub fn build_patterns(\n     }\n }\n \n+pub fn patterns_match_strings_with_leading_dots(\n+    patterns: &[String],\n+    pattern_type: PatternType,\n+) -> bool {\n+    let mut iter = patterns.iter();\n+    match pattern_type {\n+        PatternType::Regex => iter.any(|pat| pattern_matches_strings_with_leading_dot(pat)),\n+        // fixed strings aren't anchored so always false\n+        PatternType::Fixed => false,\n+        // globs and exact just check if it starts with a .\n+        PatternType::Glob | PatternType::Exact => patterns.iter().any(|pat| pat.starts_with(\".\")),\n+    }\n+}\n+\n+pub fn pattern_has_uppercase_char(pattern_type: PatternType, pattern: &str) -> bool {\n+    match pattern_type {\n+        PatternType::Regex => regex_helper::pattern_has_uppercase_char(pattern),\n+        // For everything else it's sufficient to just check if there are any uppercase letters\n+        _ => pattern.chars().any(char::is_uppercase),\n+    }\n+}\n+\n fn build_glob_matcher(patterns: Vec<String>, ignore_case: bool) -> Result<Patterns> {\n     Ok(if patterns.len() == 1 {\n         Box::new(build_glob(&patterns[0], ignore_case)?.compile_matcher())\n",
+  "test_patch": "diff --git a/tests/tests.rs b/tests/tests.rs\nindex 70b8fbc..5503a56 100644\n--- a/tests/tests.rs\n+++ b/tests/tests.rs\n@@ -649,6 +649,7 @@ fn test_smart_case_glob_searches() {\n     );\n \n     te.assert_output(&[\"--glob\", \"C.Foo*\"], \"one/two/C.Foo2\");\n+    te.assert_output(&[\"--glob\", \"*.Foo*\"], \"one/two/C.Foo2\");\n }\n \n /// Glob-based searches (--glob) in combination with --case-sensitive\n",
+  "src_files": [
+    "src/main.rs",
+    "src/patterns.rs"
+  ],
+  "test_files": [
+    "tests/tests.rs"
+  ],
+  "selector": [
+    "tests/tests.rs::test_smart_case_glob_searches"
+  ],
+  "fail_to_pass": [
+    "tests/tests.rs::test_smart_case_glob_searches"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/tests.rs::test_smart_case_glob_searches",
+      "kind": "failure",
+      "message": "`fd --glob *.Foo*` did not produce the expected output.",
+      "text": "---- test_smart_case_glob_searches stdout ----\n\nthread 'test_smart_case_glob_searches' (421) panicked at tests/testenv/mod.rs:290:13:\n`fd --glob *.Foo*` did not produce the expected output.\nShowing diff between expected and actual:\n+a.foo\n+one/b.foo\n one/two/C.Foo2\n+one/two/c.foo\n+one/two/three/d.foo\n\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-rust",
+  "body": "Check for uppercase characters differently based on what kind of pattern\nwe have. This fixes a bug where if the pattern wasn't a valid regex,\nthen we didn't correctly detect if it had an uppercase character.",
+  "notes": "",
+  "lang": "rust",
+  "env_key": "b3352b59d38106bf",
+  "infile_tests": []
+}

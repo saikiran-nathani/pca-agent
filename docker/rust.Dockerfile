@@ -1,8 +1,10 @@
 # The Rust sandbox image: rust:1.100-slim-trixie (rustc and cargo 1.100.1, with gcc and libc6-dev for
 # linking) plus what the verifier needs, copied from pca-sandbox:dev: Python 3.12 with its stdlib and pytest,
-# git (verify() applies patches with `git apply`) and ps with its libproc2. No apt. The one rustup download
-# is the clippy component (allowed by SK, 2026-12-02), so tier 3 runs cargo check and cargo clippy; there is
-# no rustfmt.
+# git (verify() applies patches with `git apply`) and ps with its libproc2. The one rustup download is the
+# clippy component (allowed by SK, 2026-12-02), so tier 3 runs cargo check and cargo clippy; there is no
+# rustfmt. The only apt packages are g++, pkg-config, libssl-dev and make (allowed by SK, 2026-12-05,
+# PLAN.md): crates such as fd, toml and config-rs need a C++ compiler, pkg-config, OpenSSL's headers or make
+# (fd's tikv-jemalloc-sys) to build their dependencies.
 #
 # Measured 2026-12-01/02: both images are Debian 13 (trixie); a throwaway build of exactly these copies
 # imported pca.sandbox.verify with PCA's src mounted and ran `git version 2.47.3` and `ps -e` with no
@@ -31,6 +33,15 @@ RUN ln -s python3.12 /usr/local/bin/python3 \
 # As root, into the image's own RUSTUP_HOME, before RUSTUP_AUTO_INSTALL=0 and the switch to runner. The
 # version line fails the build if the component did not install.
 RUN rustup component add clippy && cargo clippy --version
+
+# As root, after the clippy layer so a rebuild reuses it. The version lines fail the build if a package is
+# missing; the package lists are removed so the layer holds only the installed files.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ pkg-config libssl-dev make \
+ && rm -rf /var/lib/apt/lists/* \
+ && g++ --version | head -1 \
+ && pkg-config --modversion openssl \
+ && make --version | head -1
 
 # The same marker text as docker/Dockerfile: verify() refuses to run without /etc/pca-sandbox.
 RUN printf 'pca sandbox image\nbuilt from docker/Dockerfile\n' > /etc/pca-sandbox

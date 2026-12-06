@@ -1,0 +1,39 @@
+{
+  "id": "insta-24f32aa",
+  "repo": "mitsuhiko/insta",
+  "url": "https://github.com/mitsuhiko/insta",
+  "licence": "Apache-2.0",
+  "commit": "24f32aad9edeef05af9565b443646c97107374c6",
+  "parent": "759283e62987618e53f59e8be4789ca3ab6a247e",
+  "title": "Fix crash on scanning indentation of arbitrary lines (#723)",
+  "src_patch": "--- a/cargo-insta/src/inline.rs\n+++ b/cargo-insta/src/inline.rs\n@@ -5,7 +5,7 @@\n use std::path::{Path, PathBuf};\n \n use insta::_cargo_insta_support::TextSnapshotContents;\n-use proc_macro2::TokenTree;\n+use proc_macro2::{LineColumn, TokenTree};\n \n use syn::__private::ToTokens;\n use syn::spanned::Spanned;\n@@ -124,13 +124,13 @@\n     }\n \n     fn find_snapshot_macro(&self, line: usize) -> Option<InlineSnapshot> {\n-        struct Visitor(usize, Option<InlineSnapshot>, String);\n-\n-        fn indentation(column_of_macro_start: usize, code_line: &str) -> String {\n-            code_line[..column_of_macro_start].to_string()\n-        }\n-\n-        fn scan_for_path_start(tokens: &[TokenTree], pos: usize, code_line: &str) -> String {\n+        struct Visitor<'a>(usize, Option<InlineSnapshot>, &'a [String]);\n+\n+        fn indentation(macro_start: LineColumn, code_lines: &[String]) -> String {\n+            code_lines[macro_start.line - 1][..macro_start.column].to_owned()\n+        }\n+\n+        fn scan_for_path_start(tokens: &[TokenTree], pos: usize, code_lines: &[String]) -> String {\n             let mut rev_tokens = tokens[..=pos].iter().rev();\n             let mut start = rev_tokens.next().unwrap();\n             loop {\n@@ -148,10 +148,10 @@\n                 }\n                 break;\n             }\n-            indentation(start.span().start().column, code_line)\n-        }\n-\n-        impl Visitor {\n+            indentation(start.span().start(), code_lines)\n+        }\n+\n+        impl Visitor<'_> {\n             fn scan_nested_macros(&mut self, tokens: &[TokenTree]) {\n                 for idx in 0..tokens.len() {\n                     // Look for the start of a macro (potential snapshot location)\n@@ -160,7 +160,7 @@\n                             if punct.as_char() == '!' {\n                                 if let Some(TokenTree::Group(ref group)) = tokens.get(idx + 2) {\n                                     // Found a macro, determine its indentation\n-                                    let indentation = scan_for_path_start(tokens, idx, &self.2);\n+                                    let indentation = scan_for_path_start(tokens, idx, self.2);\n                                     // Extract tokens from the macro arguments\n                                     let tokens: Vec<_> = group.stream().into_iter().collect();\n                                     // Try to extract a snapshot, passing the calculated indentation\n@@ -219,7 +219,7 @@\n             }\n         }\n \n-        impl<'ast> syn::visit::Visit<'ast> for Visitor {\n+        impl<'ast> syn::visit::Visit<'ast> for Visitor<'_> {\n             fn visit_attribute(&mut self, i: &'ast syn::Attribute) {\n                 let start = i.span().start().line;\n                 let end = i.span().end().line;\n@@ -235,7 +235,6 @@\n             }\n             fn visit_macro(&mut self, i: &'ast syn::Macro) {\n                 let span_start = i.span().start();\n-                let indentation = indentation(span_start.column, &self.2);\n                 let start = span_start.line;\n                 let end = i\n                     .tokens\n@@ -254,6 +253,7 @@\n                     return;\n                 }\n \n+                let indentation = indentation(span_start, self.2);\n                 if !self.try_extract_snapshot(&tokens, indentation) {\n                     // if we can't extract a snapshot here we want to scan for nested\n                     // macros.  These are just represented as unparsed tokens in a\n@@ -263,8 +263,7 @@\n             }\n         }\n \n-        let code_line = self.lines[line - 1].clone();\n-        let mut visitor = Visitor(line, None, code_line);\n+        let mut visitor = Visitor(line, None, &self.lines);\n         syn::visit::visit_file(&mut visitor, &self.source);\n         visitor.1\n     }\n",
+  "test_patch": "--- a/cargo-insta/src/inline.rs\n+++ b/cargo-insta/src/inline.rs\n@@ -327,6 +327,8 @@\n \ttest\n \ttest\n \t\"###);\n+\t// visitor shouldn't panic because of macro at column > start_line_len\n+\t                                       assert_snapshot!(\"\", @\"\");\n }\n \"######;\n \n",
+  "src_files": [
+    "cargo-insta/src/inline.rs"
+  ],
+  "test_files": [],
+  "selector": [
+    "cargo-insta/src/main.rs::inline::tests::test_find_snapshot_macro_with_tabs"
+  ],
+  "fail_to_pass": [
+    "cargo-insta/src/main.rs::inline::tests::test_find_snapshot_macro_with_tabs"
+  ],
+  "baseline_failures": [
+    {
+      "test": "cargo-insta/src/main.rs::inline::tests::test_find_snapshot_macro_with_tabs",
+      "kind": "failure",
+      "message": "end byte index 40 is out of bounds for string of length 38",
+      "text": "---- inline::tests::test_find_snapshot_macro_with_tabs stdout ----\n\nthread 'inline::tests::test_find_snapshot_macro_with_tabs' (347) panicked at cargo-insta/src/inline.rs:130:22:\nend byte index 40 is out of bounds for string of length 38\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-rust",
+  "body": "```\nthread 'main' panicked at cargo-insta/src/inline.rs:130:22:\nbyte index 32 is out of bounds of `    insta::assert_snapshot!(`\n```",
+  "notes": "",
+  "lang": "rust",
+  "env_key": "1b4c20219a2b7f15",
+  "infile_tests": [
+    "cargo-insta/src/inline.rs"
+  ]
+}

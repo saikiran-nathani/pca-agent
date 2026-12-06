@@ -1,0 +1,39 @@
+{
+  "id": "config-rs-c28334c",
+  "repo": "rust-cli/config-rs",
+  "url": "https://github.com/rust-cli/config-rs",
+  "licence": "Apache-2.0",
+  "commit": "c28334c6c4c7cb5fd23dbc3bdde7e732a031fb77",
+  "parent": "ecba2e12c897694aae0196d703991d752ef85500",
+  "title": "fix: Treat nil parents as empty tables",
+  "src_patch": "diff --git a/src/path/mod.rs b/src/path/mod.rs\nindex 333a4d5..2fa5af2 100644\n--- a/src/path/mod.rs\n+++ b/src/path/mod.rs\n@@ -150,12 +150,16 @@ impl Expression {\n         let parent = self.get_mut_forcibly(root);\n         match value.kind {\n             ValueKind::Table(ref incoming_map) => {\n+                // If the parent is nil, treat it as an empty table\n+                if matches!(parent.kind, ValueKind::Nil) {\n+                    *parent = Map::<String, Value>::new().into();\n+                }\n+\n                 // Continue the deep merge\n                 for (key, val) in incoming_map {\n                     Self::root(key.clone()).set(parent, val.clone());\n                 }\n             }\n-\n             _ => {\n                 *parent = value;\n             }\n",
+  "test_patch": "diff --git a/tests/testsuite/merge.rs b/tests/testsuite/merge.rs\nindex d097a9c..53b2cec 100644\n--- a/tests/testsuite/merge.rs\n+++ b/tests/testsuite/merge.rs\n@@ -112,10 +112,17 @@ fn test_merge_empty_maps() {\n         .unwrap();\n     let res = cfg.try_deserialize::<Settings>();\n     assert_data_eq!(\n-        res.unwrap_err().to_string(),\n-        str![\n-            \"invalid type: unit value, expected struct Profile for key `profile.missing_to_empty`\"\n-        ]\n+        res.unwrap().to_debug(),\n+        str![[r#\"\n+Settings {\n+    profile: {\n+        \"missing_to_empty\": Profile {\n+            name: None,\n+        },\n+    },\n+}\n+\n+\"#]]\n     );\n \n     // * missing_to_non_empty: no key -> map with k/v\n@@ -158,8 +165,17 @@ Settings {\n         .unwrap();\n     let res = cfg.try_deserialize::<Settings>();\n     assert_data_eq!(\n-        res.unwrap_err().to_string(),\n-        str![\"invalid type: unit value, expected struct Profile for key `profile.empty_to_empty`\"]\n+        res.unwrap().to_debug(),\n+        str![[r#\"\n+Settings {\n+    profile: {\n+        \"empty_to_empty\": Profile {\n+            name: None,\n+        },\n+    },\n+}\n+\n+\"#]]\n     );\n \n     // * empty_to_non_empty: empty map -> map with k/v\n@@ -266,8 +282,17 @@ Settings {\n         .unwrap();\n     let res = cfg.try_deserialize::<Settings>();\n     assert_data_eq!(\n-        res.unwrap_err().to_string(),\n-        str![\"invalid type: unit value, expected struct Profile for key `profile.null_to_empty`\"]\n+        res.unwrap().to_debug(),\n+        str![[r#\"\n+Settings {\n+    profile: {\n+        \"null_to_empty\": Profile {\n+            name: None,\n+        },\n+    },\n+}\n+\n+\"#]]\n     );\n \n     // * null_to_non_empty: null -> map with k/v\n",
+  "src_files": [
+    "src/path/mod.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/merge.rs"
+  ],
+  "selector": [
+    "tests/testsuite/main.rs::merge::test_merge_empty_maps"
+  ],
+  "fail_to_pass": [
+    "tests/testsuite/main.rs::merge::test_merge_empty_maps"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/testsuite/main.rs::merge::test_merge_empty_maps",
+      "kind": "failure",
+      "message": "called `Result::unwrap()` on an `Err` value: invalid type: unit value, expected struct Profile for key `profile.missing_to_empty`",
+      "text": "---- merge::test_merge_empty_maps stdout ----\n\nthread 'merge::test_merge_empty_maps' (418) panicked at tests/testsuite/merge.rs:115:13:\ncalled `Result::unwrap()` on an `Err` value: invalid type: unit value, expected struct Profile for key `profile.missing_to_empty`\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-rust",
+  "body": "Encountered this regression via nextest's test suite\n(https://github.com/nextest-rs/nextest/pull/2001). If a table is empty,\nit would be treated as a unit value. If attempted to be deserialized\nvia a `Default` impl, it would lead to deserialization failing with an\nerror like\n\n```console\nprofile.default-miri: invalid type: unit value, expected struct CustomProfileImpl\n```\n\nA bisect appears to indicate that\nec36bff45eb339077e23d47d2edabc0bcd03cf6c is responsible. For empty\ntables where the Default impl is supposed to work, it no longer would.\n\nI've attempted to restore the old behavior of putting in an empty\ntable, specifically this section:\n\nhttps://github.com/rust-cli/config-rs/commit/ec36bff45eb339077e23d47d2edabc0bcd03cf6c#diff-c5423e2d2d6c87501239c0304c0f496742e00440defdd20368cf548ba42ab184L175-L178\n\nI'm happy to make changes if there's a better approach.",
+  "notes": "",
+  "lang": "rust",
+  "env_key": "d69aa19289bda575",
+  "infile_tests": []
+}

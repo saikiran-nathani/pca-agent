@@ -1,0 +1,39 @@
+{
+  "id": "config-rs-ea823c1",
+  "repo": "rust-cli/config-rs",
+  "url": "https://github.com/rust-cli/config-rs",
+  "licence": "Apache-2.0",
+  "commit": "ea823c123f81bffbf245e195938aaac391790770",
+  "parent": "b4bc68f197ef0f1f833e524702e261de8bfb8dd6",
+  "title": "fix(format): Correctly deserialize json5",
+  "src_patch": "diff --git a/src/file/format/json5.rs b/src/file/format/json5.rs\nindex 56397e6..ed0d99e 100644\n--- a/src/file/format/json5.rs\n+++ b/src/file/format/json5.rs\n@@ -25,7 +25,7 @@ impl<'de> serde::de::Deserialize<'de> for Val {\n             .i64(|value| Ok(Self::Integer(value)))\n             .f64(|value| Ok(Self::Float(value)))\n             .string(|value| Ok(Val::String(value.to_owned())))\n-            .none(|| Ok(Self::Null))\n+            .unit(|| Ok(Self::Null))\n             .seq(|value| value.deserialize().map(Val::Array))\n             .map(|value| value.deserialize().map(Val::Object))\n             .deserialize(d)\n",
+  "test_patch": "diff --git a/tests/testsuite/file_json5.rs b/tests/testsuite/file_json5.rs\nindex 5fa3e89..2ff37b6 100644\n--- a/tests/testsuite/file_json5.rs\n+++ b/tests/testsuite/file_json5.rs\n@@ -16,6 +16,7 @@ fn test_file() {\n         place: Place,\n         #[serde(rename = \"arr\")]\n         elements: Vec<String>,\n+        nullable: Option<String>,\n     }\n \n     #[derive(Debug, Deserialize)]\n@@ -54,6 +55,7 @@ fn test_file() {\n   },\n   FOO: \"FOO should be overridden\",\n   bar: \"I am bar\",\n+  nullable: null\n }\n \"#,\n             FileFormat::Json5,\n@@ -93,6 +95,7 @@ fn test_file() {\n             \"John Smith\".to_owned()\n         );\n     }\n+    assert_eq!(s.nullable, None);\n }\n \n #[test]\n",
+  "src_files": [
+    "src/file/format/json5.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/file_json5.rs"
+  ],
+  "selector": [
+    "tests/testsuite/main.rs::file_json5::test_file"
+  ],
+  "fail_to_pass": [
+    "tests/testsuite/main.rs::file_json5::test_file"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/testsuite/main.rs::file_json5::test_file",
+      "kind": "failure",
+      "message": "called `Result::unwrap()` on an `Err` value: invalid type: unit value, expected a boolean, integer, float, string, null, array or map",
+      "text": "---- file_json5::test_file stdout ----\n\nthread 'file_json5::test_file' (429) panicked at tests/testsuite/file_json5.rs:64:10:\ncalled `Result::unwrap()` on an `Err` value: invalid type: unit value, expected a boolean, integer, float, string, null, array or map\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-rust",
+  "body": "Fixes #689",
+  "notes": "",
+  "lang": "rust",
+  "env_key": "2403691b167bf1de",
+  "infile_tests": []
+}

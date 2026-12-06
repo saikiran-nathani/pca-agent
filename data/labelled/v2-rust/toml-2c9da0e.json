@@ -1,0 +1,47 @@
+{
+  "id": "toml-2c9da0e",
+  "repo": "toml-rs/toml",
+  "url": "https://github.com/toml-rs/toml",
+  "licence": "Apache-2.0",
+  "commit": "2c9da0e7e8256b1a7191081b4fdc9fda16372ff8",
+  "parent": "c748fa180044b5dadcfa8db5ec6fff4ccf0d16a5",
+  "title": "fix(parse): Point esc error at esc, not end",
+  "src_patch": "--- a/crates/toml_parse/src/decode/string.rs\n+++ b/crates/toml_parse/src/decode/string.rs\n@@ -329,6 +329,7 @@\n fn escape_seq_char(stream: &mut &str, raw: Raw<'_>, error: &mut dyn ErrorSink) -> char {\n     let start = stream.checkpoint();\n     let Some(id) = stream.next_token() else {\n+        let offset = stream.offset_from(&raw.as_str());\n         error.report_error(ParseError {\n             context: Span::new_unchecked(0, raw.len()),\n             description: \"missing escaped value\",\n@@ -342,7 +343,7 @@\n                 Expected::Literal(\"u\"),\n                 Expected::Literal(\"U\"),\n             ],\n-            unexpected: Span::new_unchecked(raw.len(), raw.len()),\n+            unexpected: Span::new_unchecked(offset, offset),\n         });\n         return '\\\\';\n     };\n",
+  "test_patch": "--- a/crates/toml_parse/src/decode/string.rs\n+++ b/crates/toml_parse/src/decode/string.rs\n@@ -936,7 +936,7 @@\n                 \"U\",\n             ),\n         ],\n-        unexpected: 10..10,\n+        unexpected: 9..9,\n     },\n ]\n \n@@ -1137,7 +1137,7 @@\n                 \"U\",\n             ),\n         ],\n-        unexpected: 9..9,\n+        unexpected: 6..6,\n     },\n ]\n \n",
+  "src_files": [
+    "crates/toml_parse/src/decode/string.rs"
+  ],
+  "test_files": [],
+  "selector": [
+    "crates/toml_parse/src/lib.rs::decode::string::test::basic_string",
+    "crates/toml_parse/src/lib.rs::decode::string::test::ml_basic_string"
+  ],
+  "fail_to_pass": [
+    "crates/toml_parse/src/lib.rs::decode::string::test::basic_string",
+    "crates/toml_parse/src/lib.rs::decode::string::test::ml_basic_string"
+  ],
+  "baseline_failures": [
+    {
+      "test": "crates/toml_parse/src/lib.rs::decode::string::test::basic_string",
+      "kind": "failure",
+      "message": "\u001b[31m---- expected: src/decode/string.rs:908:17\u001b[0m",
+      "text": "---- decode::string::test::basic_string stdout ----\n\nthread 'decode::string::test::basic_string' (236) panicked at crates/toml_parse/src/decode/string.rs:997:13:\n\n\u001b[31m---- expected: src/decode/string.rs:908:17\u001b[0m\n\u001b[32m++++ actual:   In-memory\u001b[0m\n\u001b[2m   1\u001b[0m \u001b[2m   1\u001b[0m \u001b[2m|\u001b[0m \u001b[2m[\n\u001b[0m\u001b[2m   2\u001b[0m \u001b[2m   2\u001b[0m \u001b[2m|\u001b[0m \u001b[2m    ParseError {\n\u001b[0m\u001b[2m   3\u001b[0m \u001b[2m   3\u001b[0m \u001b[2m|\u001b[0m \u001b[2m        context: 0..10,\n\u001b[0m\u001b[2m   4\u001b[0m \u001b[2m   4\u001b[0m \u001b[2m|\u001b[0m \u001b[2m        description: \"missing escaped value\",\n\u001b[0m\u001b[2m   5\u001b[0m \u001b[2m   5\u001b[0m \u001b[2m|\u001b[0m \u001b[2m        expected: [\n\u001b[0m          \u001b[2m\u22ee\u001b[0m\n\u001b[2m  26\u001b[0m \u001b[2m  26\u001b[0m \u001b[2m|\u001b[0m \u001b[2m            ),\n\u001b[0m\u001b[2m  27\u001b[0m \u001b[2m  27\u001b[0m \u001b[2m|\u001b[0m \u001b[2m            Literal(\n\u001b[0m\u001b[2m  28\u001b[0m \u001b[2m  28\u001b[0m \u001b[2m|\u001b[0m \u001b[2m                \"U\",\n\u001b[0m\u001b[2m  29\u001b[0m \u001b[2m  29\u001b[0m \u001b[2m|\u001b[0m \u001b[2m            ),\n\u001b[0m\u001b[2m  30\u001b[0m \u001b[2m  30\u001b[0m \u001b[2m|\u001b[0m \u001b[2m        ],\n\u001b[0m\u001b[2m  31\u001b[0m      \u001b[31m-\u001b[0m \u001b[31m        unexpected: \u001b[0m\u001b[4m\u001b[31m9..9,\u001b[0m\u001b[31m\n\u001b[0m     \u001b[2m  31\u001b[0m \u001b[32m+\u001b[0m \u001b[32m        unexpected: \u001b[0m\u001b[4m\u001b[32m10..10,\u001b[0m\u001b[32m\n\u001b[0m\u001b[2m  32\u001b[0m \u001b[2m  32\u001b[0m \u001b[2m|\u001b[0m \u001b[2m    },\n\u001b[0m\u001b[2m  33\u001b[0m \u001b[2m  33\u001b[0m \u001b[2m|\u001b[0m \u001b[2m]\n\u001b[0m\n\u001b[2mUpdate with SNAPSHOTS=overwrite\u001b[0m\n\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+    },
+    {
+      "test": "crates/toml_parse/src/lib.rs::decode::string::test::ml_basic_string",
+      "kind": "failure",
+      "message": "\u001b[31m---- expected: src/decode/string.rs:1109:17\u001b[0m",
+      "text": "---- decode::string::test::ml_basic_string stdout ----\n\nthread 'decode::string::test::ml_basic_string' (237) panicked at crates/toml_parse/src/decode/string.rs:1157:13:\n\n\u001b[31m---- expected: src/decode/string.rs:1109:17\u001b[0m\n\u001b[32m++++ actual:   In-memory\u001b[0m\n\u001b[2m   1\u001b[0m \u001b[2m   1\u001b[0m \u001b[2m|\u001b[0m \u001b[2m[\n\u001b[0m\u001b[2m   2\u001b[0m \u001b[2m   2\u001b[0m \u001b[2m|\u001b[0m \u001b[2m    ParseError {\n\u001b[0m\u001b[2m   3\u001b[0m \u001b[2m   3\u001b[0m \u001b[2m|\u001b[0m \u001b[2m        context: 0..9,\n\u001b[0m\u001b[2m   4\u001b[0m \u001b[2m   4\u001b[0m \u001b[2m|\u001b[0m \u001b[2m        description: \"missing escaped value\",\n\u001b[0m\u001b[2m   5\u001b[0m \u001b[2m   5\u001b[0m \u001b[2m|\u001b[0m \u001b[2m        expected: [\n\u001b[0m          \u001b[2m\u22ee\u001b[0m\n\u001b[2m  26\u001b[0m \u001b[2m  26\u001b[0m \u001b[2m|\u001b[0m \u001b[2m            ),\n\u001b[0m\u001b[2m  27\u001b[0m \u001b[2m  27\u001b[0m \u001b[2m|\u001b[0m \u001b[2m            Literal(\n\u001b[0m\u001b[2m  28\u001b[0m \u001b[2m  28\u001b[0m \u001b[2m|\u001b[0m \u001b[2m                \"U\",\n\u001b[0m\u001b[2m  29\u001b[0m \u001b[2m  29\u001b[0m \u001b[2m|\u001b[0m \u001b[2m            ),\n\u001b[0m\u001b[2m  30\u001b[0m \u001b[2m  30\u001b[0m \u001b[2m|\u001b[0m \u001b[2m        ],\n\u001b[0m\u001b[2m  31\u001b[0m      \u001b[31m-\u001b[0m \u001b[31m        unexpected: \u001b[0m\u001b[4m\u001b[31m6..6,\u001b[0m\u001b[31m\n\u001b[0m     \u001b[2m  31\u001b[0m \u001b[32m+\u001b[0m \u001b[32m        unexpected: \u001b[0m\u001b[4m\u001b[32m9..9,\u001b[0m\u001b[32m\n\u001b[0m\u001b[2m  32\u001b[0m \u001b[2m  32\u001b[0m \u001b[2m|\u001b[0m \u001b[2m    },\n\u001b[0m\u001b[2m  33\u001b[0m \u001b[2m  33\u001b[0m \u001b[2m|\u001b[0m \u001b[2m]\n\u001b[0m\n\u001b[2mUpdate with SNAPSHOTS=overwrite\u001b[0m"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-rust",
+  "body": "",
+  "notes": "",
+  "lang": "rust",
+  "env_key": "93f86c4255d0e175",
+  "infile_tests": [
+    "crates/toml_parse/src/decode/string.rs"
+  ]
+}

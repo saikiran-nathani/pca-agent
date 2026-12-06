@@ -548,3 +548,148 @@ def test_edits_uses_the_fence_table_of_spans():
     assert not hasattr(edits, "FENCE_TAGS")
     assert [S.fence_for(types.SimpleNamespace(name=n)) for n in ("python", "typescript", "rust", "go")] == [
         "python", "ts", "rust", "python"]
+
+
+# -- T24-context: a binary driven from tests/, the strings a test passes, a cut raise site -----------
+
+BIN_REPO = {
+    "Cargo.toml": "[package]\nname = \"b\"\nversion = \"0.1.0\"\n",
+    "src/main.rs": (
+        "mod cli;\n"
+        "mod walk;\n"
+        "\n"
+        "use crate::cli::Opts;\n"
+        "\n"
+        "fn main() {\n"
+        "    let code = run();\n"
+        "    std::process::exit(code);\n"
+        "}\n"
+        "\n"
+        "fn run() -> i32 {\n"
+        "    let opts = Opts::parse_args();\n"
+        "    set_working_dir(&opts);\n"
+        "    0\n"
+        "}\n"
+        "\n"
+        "fn set_working_dir(opts: &Opts) {\n"
+        "    if opts.hidden {\n"
+        "        println!(\"hidden\");\n"
+        "    }\n"
+        "}\n"
+    ),
+    "src/cli.rs": (
+        "use clap::Parser;\n"
+        "\n"
+        "#[derive(Parser)]\n"
+        "pub struct Opts {\n"
+        "    #[arg(long, short = 'H')]\n"
+        "    pub hidden: bool,\n"
+        "    #[arg(long)]\n"
+        "    pub no_hidden: bool,\n"
+        "}\n"
+        "\n"
+        "impl Opts {\n"
+        "    pub fn parse_args() -> Opts {\n"
+        "        Opts::parse()\n"
+        "    }\n"
+        "}\n"
+    ),
+    "src/walk.rs": (
+        "pub struct Buffer {\n"
+        "    items: Vec<u8>,\n"
+        "}\n"
+        "\n"
+        "impl Buffer {\n"
+        "    pub fn push(&mut self, b: u8) {\n"
+        "        self.items.push(b);\n"
+        "    }\n"
+        "}\n"
+        "\n"
+        "pub fn colour() -> &'static str {\n"
+        "    \"always-colour\"\n"
+        "}\n"
+    ),
+    "tests/testenv/mod.rs": (
+        "pub struct TestEnv {\n"
+        "    args: Vec<String>,\n"
+        "}\n"
+        "\n"
+        "impl TestEnv {\n"
+        "    pub fn new() -> TestEnv {\n"
+        "        TestEnv { args: Vec::new() }\n"
+        "    }\n"
+        "\n"
+        "    pub fn assert_output(&mut self, args: &[&str], expected: &str) {\n"
+        "        for a in args {\n"
+        "            self.args.push(a.to_string());\n"
+        "        }\n"
+        "        assert_eq!(expected, \"\");\n"
+        "    }\n"
+        "}\n"
+    ),
+    "tests/tests.rs": (
+        "mod testenv;\n"
+        "\n"
+        "use crate::testenv::TestEnv;\n"
+        "\n"
+        "#[test]\n"
+        "fn test_no_hidden() {\n"
+        "    let mut te = TestEnv::new();\n"
+        "    te.assert_output(&[\"--no-hidden\", \"always-colour\"], \"a.txt\");\n"
+        "}\n"
+        "\n"
+        "#[test]\n"
+        "fn test_push() {\n"
+        "    let mut v: Vec<u8> = Vec::new();\n"
+        "    assert_eq!(v.push(1), ());\n"
+        "}\n"
+    ),
+}
+BIN_NODEID = "tests/tests.rs::test_no_hidden"
+
+
+def _offered(ctx) -> set[str]:
+    """Every span the context considered, chosen or dropped, as 'path name' (a dropped label is
+    'path:start-end name')."""
+    chosen = {f"{c.span.path} {c.span.name}" for c in ctx.chosen}
+    return chosen | {f"{label.split(':', 1)[0]} {label.split(' ', 1)[1]}" for label, _ in ctx.dropped}
+
+
+def test_binary_test_offers_the_entry_and_the_command_line(tmp_path):
+    idx = index(_write(tmp_path, BIN_REPO))
+    got = _scores(S.build_context(idx, nodeid=BIN_NODEID, budget=4096))
+    assert ("src/main.rs", "main", S.S_ENTRY, "entry of the binary the test runs") in got
+    assert ("src/main.rs", "run", S.S_ENTRY, "entry of the binary the test runs") in got
+    assert ("src/main.rs", "set_working_dir", S.S_ENTRY - 2, "called by run") in got
+    assert ("src/cli.rs", "Opts.parse_args", S.S_ENTRY - 2, "called by run") in got
+    assert ("src/main.rs", "<imports>", S.S_HEADER, "imports of a seed file") in got
+    assert ("src/cli.rs", "<imports>", S.S_HEADER, "imports of a seed file") in got
+
+
+def test_binary_test_offers_the_spans_holding_its_strings(tmp_path):
+    idx = index(_write(tmp_path, BIN_REPO))
+    got = _scores(S.build_context(idx, nodeid=BIN_NODEID, budget=4096))
+    assert ("src/cli.rs", "Opts", S.S_ENTRY + 1, "holds '--no-hidden', which the test passes") in got
+    assert ("src/walk.rs", "colour", S.S_ENTRY, "holds 'always-colour', which the test passes") in got
+
+
+def test_binary_test_follows_no_short_name_call_into_src(tmp_path):
+    idx = index(_write(tmp_path, BIN_REPO))
+    ctx = S.build_context(idx, nodeid=BIN_NODEID, budget=4096)
+    assert ("tests/testenv/mod.rs", "TestEnv.assert_output", S.S_CALLEE, "called by test_no_hidden") in _scores(ctx)
+    assert "src/walk.rs Buffer.push" not in _offered(ctx)
+
+
+def test_binary_test_failing_line_calls_no_src_method(tmp_path):
+    idx = index(_write(tmp_path, BIN_REPO))
+    ctx = S.build_context(idx, nodeid="tests/tests.rs::test_push", extra_seeds=[("tests/tests.rs", 14)], budget=4096)
+    assert ("tests/tests.rs", "test_push", S.S_INNERMOST, "raised here") in _scores(ctx)
+    assert "src/walk.rs Buffer.push" not in _offered(ctx)
+
+
+def test_library_crate_test_keeps_todays_resolution(tmp_path):
+    idx = index(_write(tmp_path, {**BIN_REPO, "src/lib.rs": "pub mod walk;\n"}))
+    got = _scores(S.build_context(idx, nodeid=BIN_NODEID, budget=4096))
+    assert ("src/walk.rs", "Buffer.push", S.S_CALLEE2, "called by assert_output, two hops") in got
+    assert not [g for g in got if g[3].startswith(("entry of", "command line of", "holds "))]
+

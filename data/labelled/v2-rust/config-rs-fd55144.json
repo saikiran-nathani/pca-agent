@@ -1,0 +1,56 @@
+{
+  "id": "config-rs-fd55144",
+  "repo": "rust-cli/config-rs",
+  "url": "https://github.com/rust-cli/config-rs",
+  "licence": "Apache-2.0",
+  "commit": "fd5514454f5ca20554df35e2a373a3bbfe1ffe7c",
+  "parent": "58522620d8766a0005a5e7e0c887c9770edeb4ed",
+  "title": "fix: Add key tracking for all error types",
+  "src_patch": "diff --git a/src/error.rs b/src/error.rs\nindex 2d738b9..831e52b 100644\n--- a/src/error.rs\n+++ b/src/error.rs\n@@ -78,6 +78,16 @@ pub enum ConfigError {\n         key: Option<String>,\n     },\n \n+    /// Custom message\n+    At {\n+        /// Error being extended with a path\n+        error: Box<ConfigError>,\n+\n+        /// The key in the configuration hash of this value (if available where the\n+        /// error is generated).\n+        key: Option<String>,\n+    },\n+\n     /// Custom message\n     Message(String),\n \n@@ -130,7 +140,15 @@ impl ConfigError {\n                 key: Some(key.into()),\n             },\n \n-            _ => self,\n+            Self::At { error, .. } => Self::At {\n+                error,\n+                key: Some(key.into()),\n+            },\n+\n+            other => Self::At {\n+                error: Box::new(other),\n+                key: Some(key.into()),\n+            },\n         }\n     }\n \n@@ -157,8 +175,15 @@ impl ConfigError {\n                 expected,\n                 key: Some(concat(key)),\n             },\n+            Self::At { error, key } => Self::At {\n+                error,\n+                key: Some(concat(key)),\n+            },\n             Self::NotFound(key) => Self::NotFound(concat(Some(key))),\n-            _ => self,\n+            other => Self::At {\n+                error: Box::new(other),\n+                key: Some(concat(None)),\n+            },\n         }\n     }\n \n@@ -217,6 +242,16 @@ impl fmt::Display for ConfigError {\n                 Ok(())\n             }\n \n+            ConfigError::At { ref error, ref key } => {\n+                write!(f, \"{error}\")?;\n+\n+                if let Some(ref key) = *key {\n+                    write!(f, \" for key `{key}`\")?;\n+                }\n+\n+                Ok(())\n+            }\n+\n             ConfigError::FileParse { ref cause, ref uri } => {\n                 write!(f, \"{cause}\")?;\n \n",
+  "test_patch": "diff --git a/tests/testsuite/errors.rs b/tests/testsuite/errors.rs\nindex 8647044..3a41d57 100644\n--- a/tests/testsuite/errors.rs\n+++ b/tests/testsuite/errors.rs\n@@ -134,7 +134,10 @@ fn test_get_missing_field() {\n         .unwrap();\n \n     let res = c.get::<InnerSettings>(\"inner\");\n-    assert_data_eq!(res.unwrap_err().to_string(), str![\"missing field `value2`\"]);\n+    assert_data_eq!(\n+        res.unwrap_err().to_string(),\n+        str![\"missing field `value2` for key `inner`\"]\n+    );\n }\n \n #[test]\n@@ -342,5 +345,8 @@ fn test_deserialize_missing_field() {\n         .unwrap();\n \n     let res = c.try_deserialize::<Settings>();\n-    assert_data_eq!(res.unwrap_err().to_string(), str![\"missing field `value2`\"]);\n+    assert_data_eq!(\n+        res.unwrap_err().to_string(),\n+        str![\"missing field `value2` for key `inner`\"]\n+    );\n }\ndiff --git a/tests/testsuite/log.rs b/tests/testsuite/log.rs\nindex 29bf7ec..d8cda03 100644\n--- a/tests/testsuite/log.rs\n+++ b/tests/testsuite/log.rs\n@@ -53,6 +53,6 @@ fn test_load_level_lowercase() {\n     assert!(s.is_err());\n     assert_data_eq!(\n         s.unwrap_err().to_string(),\n-        str![\"enum Level does not have variant constructor error\"]\n+        str![\"enum Level does not have variant constructor error for key `log`\"]\n     );\n }\n",
+  "src_files": [
+    "src/error.rs"
+  ],
+  "test_files": [
+    "tests/testsuite/errors.rs",
+    "tests/testsuite/log.rs"
+  ],
+  "selector": [
+    "tests/testsuite/main.rs::errors::test_deserialize_missing_field",
+    "tests/testsuite/main.rs::errors::test_get_missing_field",
+    "tests/testsuite/main.rs::log::test_load_level_lowercase"
+  ],
+  "fail_to_pass": [
+    "tests/testsuite/main.rs::errors::test_deserialize_missing_field",
+    "tests/testsuite/main.rs::errors::test_get_missing_field",
+    "tests/testsuite/main.rs::log::test_load_level_lowercase"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/testsuite/main.rs::errors::test_deserialize_missing_field",
+      "kind": "failure",
+      "message": "\u001b[31m---- expected: tests/testsuite/errors.rs:350:9\u001b[0m",
+      "text": "---- errors::test_deserialize_missing_field stdout ----\n\nthread 'errors::test_deserialize_missing_field' (409) panicked at tests/testsuite/errors.rs:348:5:\n\n\u001b[31m---- expected: tests/testsuite/errors.rs:350:9\u001b[0m\n\u001b[32m++++ actual:   In-memory\u001b[0m\n\u001b[2m   1\u001b[0m      \u001b[31m-\u001b[0m \u001b[31mmissing field `value2`\u001b[0m\u001b[4m\u001b[31m for key `inner`\u001b[0m\u001b[4m\u001b[31m\u2205\u001b[0m\n     \u001b[2m   1\u001b[0m \u001b[32m+\u001b[0m \u001b[32mmissing field `value2`\u001b[0m\u001b[4m\u001b[32m\u2205\u001b[0m\n\n\u001b[2mUpdate with SNAPSHOTS=overwrite\u001b[0m\n\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+    },
+    {
+      "test": "tests/testsuite/main.rs::errors::test_get_missing_field",
+      "kind": "failure",
+      "message": "\u001b[31m---- expected: tests/testsuite/errors.rs:139:9\u001b[0m",
+      "text": "---- errors::test_get_missing_field stdout ----\n\nthread 'errors::test_get_missing_field' (410) panicked at tests/testsuite/errors.rs:137:5:\n\n\u001b[31m---- expected: tests/testsuite/errors.rs:139:9\u001b[0m\n\u001b[32m++++ actual:   In-memory\u001b[0m\n\u001b[2m   1\u001b[0m      \u001b[31m-\u001b[0m \u001b[31mmissing field `value2`\u001b[0m\u001b[4m\u001b[31m for key `inner`\u001b[0m\u001b[4m\u001b[31m\u2205\u001b[0m\n     \u001b[2m   1\u001b[0m \u001b[32m+\u001b[0m \u001b[32mmissing field `value2`\u001b[0m\u001b[4m\u001b[32m\u2205\u001b[0m\n\n\u001b[2mUpdate with SNAPSHOTS=overwrite\u001b[0m"
+    },
+    {
+      "test": "tests/testsuite/main.rs::log::test_load_level_lowercase",
+      "kind": "failure",
+      "message": "\u001b[31m---- expected: tests/testsuite/log.rs:56:9\u001b[0m",
+      "text": "---- log::test_load_level_lowercase stdout ----\n\nthread 'log::test_load_level_lowercase' (411) panicked at tests/testsuite/log.rs:54:5:\n\n\u001b[31m---- expected: tests/testsuite/log.rs:56:9\u001b[0m\n\u001b[32m++++ actual:   In-memory\u001b[0m\n\u001b[2m   1\u001b[0m      \u001b[31m-\u001b[0m \u001b[31menum Level does not have variant constructor error\u001b[0m\u001b[4m\u001b[31m for key `log`\u001b[0m\u001b[4m\u001b[31m\u2205\u001b[0m\n     \u001b[2m   1\u001b[0m \u001b[32m+\u001b[0m \u001b[32menum Level does not have variant constructor error\u001b[0m\u001b[4m\u001b[32m\u2205\u001b[0m\n\n\u001b[2mUpdate with SNAPSHOTS=overwrite\u001b[0m"
+    }
+  ],
+  "generated": [],
+  "split": "held-out",
+  "dataset": "v2-rust",
+  "body": "",
+  "notes": "",
+  "lang": "rust",
+  "env_key": "b81a8277ceb2e1b2",
+  "infile_tests": []
+}

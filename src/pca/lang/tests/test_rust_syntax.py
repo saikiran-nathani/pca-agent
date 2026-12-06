@@ -11,20 +11,24 @@ from pca.context.spans import ELIDED, Span, elide
 from pca.lang.rust_syntax import (
     PARSER,
     analyse,
+    binary_package,
     compile_error,
     defined_name,
     defines,
     first_error,
     grammar_for,
+    is_cli_struct,
     module_name,
     parser_for,
     restore_docstring,
     spans,
+    string_match,
     syntax_error,
 )
 
 # Imported under another name: pytest would collect a module-level `test_ranges` as a test.
 from pca.lang.rust_syntax import test_ranges as ranges_of
+from pca.lang.rust_syntax import test_strings as strings_of
 
 REPO = Path(__file__).resolve().parents[4]
 
@@ -286,3 +290,60 @@ def test_import_does_not_load_project_index():
         check=True,
     )
     assert r.stdout.strip() == "False"
+
+
+# -- T24-context: a binary driven from tests/ ------------------------------------------------------
+
+
+def _touch(root: Path, *rels: str) -> str:
+    for rel in rels:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text("")
+    return str(root)
+
+
+def test_binary_package(tmp_path):
+    root = _touch(tmp_path / "bin", "src/main.rs", "crates/x/src/main.rs", "crates/y/src/main.rs", "crates/y/src/lib.rs")
+    assert binary_package("tests/tests.rs", root) == ""
+    assert binary_package("tests/testenv/mod.rs", root) == ""
+    assert binary_package("crates/x/tests/a.rs", root) == "crates/x/"
+    assert binary_package("crates/y/tests/a.rs", root) is None  # has a library
+    assert binary_package("src/main.rs", root) is None  # not an integration test
+    assert binary_package("tests.rs", root) is None
+    lib = _touch(tmp_path / "lib", "src/main.rs", "src/lib.rs")
+    assert binary_package("tests/tests.rs", lib) is None
+
+
+def test_is_cli_struct():
+    assert is_cli_struct("#[derive(Debug, Parser)]\npub struct Opts {}")
+    assert is_cli_struct("#[derive(Args)]\nstruct Common {}")
+    assert is_cli_struct("pub struct Opts {\n    #[arg(long)]\n    pub hidden: bool,\n}")
+    assert is_cli_struct('#[command(name = "fd")]\nstruct O {}')
+    assert not is_cli_struct("#[derive(Debug, Clone)]\nstruct ParserState {}")
+    assert not is_cli_struct("fn parse() {}")
+
+
+def test_test_strings():
+    text = (
+        '#[test_case(&["-u", "--no-hidden"], &["--hidden"] ; "u ignore")]\n'
+        'fn t(flag: &str) {\n'
+        '    te.assert_output(&["--glob", "c.foo*"], "one/two/C.Foo2");\n'
+        '    let r = r"raw/x";\n'
+        '    f("ab", "--glob");\n'
+        '}\n'
+    )
+    assert strings_of(text) == ["-u", "--no-hidden", "--hidden", "u ignore", "--glob", "c.foo*", "one/two/C.Foo2", "raw/x"]
+
+
+def test_string_match():
+    clap = "#[derive(Parser)]\npub struct Opts {\n    #[arg(long)]\n    pub no_hidden: bool,\n}"
+    assert string_match("--no-hidden", clap) == 2
+    assert string_match("--no-hidden", 'Arg::new("x").long("no-hidden")') == 2
+    assert string_match("--no-hidden", 'if arg == "--no-hidden" {}') == 1
+    assert string_match("--no-hidden", 'overrides_with = "no-hidden"') == 1
+    assert string_match("--no-hidden", "if opts.no_hidden {}") == 0  # a bare identifier outside clap
+    assert string_match("-u", "#[arg(short = 'u', long)]") == 2
+    assert string_match("-u", "match c { 'u' => 1 }") == 1
+    assert string_match("-u", "let x = a-u;") == 0
+    assert string_match("one/two", 'let p = "one/two/three";') == 1
+    assert string_match("one/two", "fn f() {}") == 0

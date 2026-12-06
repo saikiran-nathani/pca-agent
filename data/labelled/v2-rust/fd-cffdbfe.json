@@ -1,0 +1,40 @@
+{
+  "id": "fd-cffdbfe",
+  "repo": "sharkdp/fd",
+  "url": "https://github.com/sharkdp/fd",
+  "licence": "Apache-2.0",
+  "commit": "cffdbfe8a98f225c4919815d71f44b07454b3994",
+  "parent": "8e7a1ab6b68ca2ab8164bcac73b58970e7ccb708",
+  "title": "fix: set the -u defaults with default_value_ifs",
+  "src_patch": "diff --git a/src/cli.rs b/src/cli.rs\nindex 6b48694..3f86d86 100644\n--- a/src/cli.rs\n+++ b/src/cli.rs\n@@ -4,8 +4,8 @@ use std::time::Duration;\n \n use anyhow::anyhow;\n use clap::{\n-    Arg, ArgAction, ArgGroup, ArgMatches, Command, CommandFactory, FromArgMatches, Parser,\n-    ValueEnum, error::ErrorKind, parser::ValueSource, value_parser,\n+    Arg, ArgAction, ArgGroup, ArgMatches, Command, Parser, ValueEnum, builder::ArgPredicate,\n+    error::ErrorKind, value_parser,\n };\n #[cfg(feature = \"completions\")]\n use clap_complete::Shell;\n@@ -39,7 +39,11 @@ pub struct Opts {\n         long,\n         short = 'H',\n         help = \"Search hidden files and directories\",\n-        long_help\n+        long_help,\n+        default_value_ifs([\n+            (\"no_hidden\", ArgPredicate::IsPresent, Some(\"false\")),\n+            (\"rg_alias_hidden_ignore\", ArgPredicate::IsPresent, Some(\"true\")),\n+        ])\n     )]\n     pub hidden: bool,\n \n@@ -54,7 +58,11 @@ pub struct Opts {\n         long,\n         short = 'I',\n         help = \"Do not respect .(git|fd)ignore files\",\n-        long_help\n+        long_help,\n+        default_value_ifs([\n+            (\"ignore\", ArgPredicate::IsPresent, Some(\"false\")),\n+            (\"rg_alias_hidden_ignore\", ArgPredicate::IsPresent, Some(\"true\")),\n+        ])\n     )]\n     pub no_ignore: bool,\n \n@@ -123,12 +131,11 @@ pub struct Opts {\n     #[arg(\n         long = \"unrestricted\",\n         short = 'u',\n-        action(ArgAction::Count),\n         hide_short_help = true,\n         help = \"Unrestricted search, alias for '--no-ignore --hidden'\",\n         long_help\n     )]\n-    rg_alias_hidden_ignore: u8,\n+    rg_alias_hidden_ignore: bool,\n \n     /// Case-sensitive search (default: smart case)\n     #[arg(\n@@ -698,22 +705,6 @@ pub struct Opts {\n }\n \n impl Opts {\n-    /// Expands -u into --hidden --no-ignore, so a later --no-hidden or --ignore\n-    /// only overrides its own half.\n-    pub fn from_matches(matches: ArgMatches) -> Self {\n-        let mut opts = Self::from_arg_matches(&matches)\n-            .unwrap_or_else(|e| e.format(&mut Self::command()).exit());\n-        // Defaults have indices too, so only count flags given on the command line.\n-        let last = |id| match matches.value_source(id) {\n-            Some(ValueSource::CommandLine) => matches.indices_of(id).and_then(Iterator::max),\n-            _ => None,\n-        };\n-        let unrestricted = last(\"rg_alias_hidden_ignore\");\n-        opts.hidden |= unrestricted > last(\"no_hidden\");\n-        opts.no_ignore |= unrestricted > last(\"ignore\");\n-        opts\n-    }\n-\n     pub fn search_paths(&self) -> anyhow::Result<Vec<PathBuf>> {\n         // would it make sense to concatenate these?\n         let paths = if !self.path.is_empty() {\ndiff --git a/src/main.rs b/src/main.rs\nindex 7cb1202..a57c9f9 100644\n--- a/src/main.rs\n+++ b/src/main.rs\n@@ -23,7 +23,7 @@ use std::path::Path;\n use std::sync::Arc;\n \n use anyhow::{Context, Result, anyhow, bail};\n-use clap::CommandFactory;\n+use clap::{CommandFactory, Parser};\n use globset::GlobBuilder;\n use lscolors::LsColors;\n use regex::bytes::{Regex, RegexBuilder, RegexSetBuilder};\n@@ -78,7 +78,7 @@ fn main() {\n }\n \n fn run() -> Result<ExitCode> {\n-    let opts = Opts::from_matches(Opts::command().get_matches());\n+    let opts = Opts::parse();\n \n     #[cfg(feature = \"completions\")]\n     if let Some(shell) = opts.gen_completions()? {\n",
+  "test_patch": "diff --git a/tests/tests.rs b/tests/tests.rs\nindex 1042000..7eb1f8d 100644\n--- a/tests/tests.rs\n+++ b/tests/tests.rs\n@@ -2946,7 +2946,7 @@ fn test_opposing(flag: &str, opposing_flags: &[&str]) {\n \n #[test_case(&[\"-u\", \"--ignore\"], &[\"--hidden\"] ; \"u ignore\")]\n #[test_case(&[\"-u\", \"--no-hidden\"], &[\"--no-ignore\"] ; \"u no-hidden\")]\n-#[test_case(&[\"--ignore\", \"--no-hidden\", \"-u\"], &[\"-u\"] ; \"u last\")]\n+#[test_case(&[\"--no-hidden\", \"-u\"], &[\"--no-ignore\"] ; \"no-hidden u\")]\n fn test_unrestricted_partial_override(flags: &[&str], expected_flags: &[&str]) {\n     let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);\n \n",
+  "src_files": [
+    "src/cli.rs",
+    "src/main.rs"
+  ],
+  "test_files": [
+    "tests/tests.rs"
+  ],
+  "selector": [
+    "tests/tests.rs::test_unrestricted_partial_override::no_hidden_u"
+  ],
+  "fail_to_pass": [
+    "tests/tests.rs::test_unrestricted_partial_override::no_hidden_u"
+  ],
+  "baseline_failures": [
+    {
+      "test": "tests/tests.rs::test_unrestricted_partial_override::no_hidden_u",
+      "kind": "failure",
+      "message": "assertion `left == right` failed",
+      "text": "---- test_unrestricted_partial_override::no_hidden_u stdout ----\n\nthread 'test_unrestricted_partial_override::no_hidden_u' (421) panicked at tests/tests.rs:2953:5:\nassertion `left == right` failed\n  left: \".fdignore\\n.git/\\n.gitignore\\n.hidden.foo\\na.foo\\ne1 e2\\nfdignored.foo\\ngitignored.foo\\none/\\none/b.foo\\none/two/\\none/two/C.Foo2\\none/two/c.foo\\none/two/three/\\none/two/three/d.foo\\none/two/three/directory_foo/\\nsymlink\"\n right: \"a.foo\\ne1 e2\\nfdignored.foo\\ngitignored.foo\\none/\\none/b.foo\\none/two/\\none/two/C.Foo2\\none/two/c.foo\\none/two/three/\\none/two/three/d.foo\\none/two/three/directory_foo/\\nsymlink\"\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace"
+    }
+  ],
+  "generated": [],
+  "split": "dev",
+  "dataset": "v2-rust",
+  "body": "",
+  "notes": "",
+  "lang": "rust",
+  "env_key": "a44554b229f44382",
+  "infile_tests": []
+}
