@@ -123,3 +123,9 @@ build/
 #   dashboard/      the dashboard SOURCE.
 # Both are Platform's now. The built bundle ships inside the installed
 # trainwatch distribution, so the training box still never needs Node.
+
+# --- local study material and handover patches (SK, 2026-12-05): kept on disk, never committed.
+# docs/study/ holds the study deck built from the code (a 32 MB PDF and its diagrams); handover/ holds
+# change patches whose content goes into git as ordinary commits.
+docs/study/
+handover/
