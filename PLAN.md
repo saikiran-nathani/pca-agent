@@ -755,6 +755,21 @@ executed test on the TypeScript set's own Vitest and Jest images.
   once from Debian's repositories into `docker/rust.Dockerfile`. Rust projects such as fd, toml and config-rs
   need them to build their dependencies, so without them their fix commits cannot become items. They join
   the allowed downloads above; any other download still needs SK.
+- **And `make`, the same day:** fd's dependency `tikv-jemalloc-sys` runs `make` in its build script, so all 12 of
+  fd's candidate commits failed to build without it.
+- **Rust's four oracle losses are accepted at the gate, as explained exceptions.** The Rust dev oracle delivers
+  2/6 after T24-context (Python stays 22/22, TypeScript 8/10). `fd-cffdbfe` and `fd-8e7a1ab` edit fd's `Opts`, one
+  span of about 10,000 tokens that no 4,096-token budget can show whole; `fd-90f6ada`'s fix sites are offered but
+  dropped for budget; `insta-c688b96` loses its budget to insta's own assertion machinery, and serde's trait
+  dispatch hides its fix site from the call graph. Splitting oversized spans touches every language, so it moves to
+  a later context task. The Rust board runs on the six dev items.
+- **A newly failing suite test is rerun once before it counts as a regression.** fd's `test_exec_nulls` failed in
+  one baseline and passed in another, so a flaky test could refuse a correct fix for any agent. A test that passes
+  on the rerun is reported as flaky, not as a regression, in the loop, the board and promotion alike.
+- **ChatGPT's adoption review of 2026-12-05 counts as phase 8's phase-end review**
+  (`docs/PCA adoption review 2026-12-05.md`). Its 19 blocking claims were checked against the code: 18
+  confirmed and 1 partly, with proof tests that reproduce the defects. They are the fix wave, and their fix
+  cards are written while the Rust set is harvested.
 
 **What carries over, measured 2026-12-01:** the model backends, the gateway, the intent resolver and
 the plan runner name no Python tool. Parsing is tree-sitter throughout (`pca.index.project`,
