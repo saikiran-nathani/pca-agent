@@ -454,3 +454,235 @@ def test_an_empty_suite_argument_list_is_the_whole_suite_not_no_check(repo, base
 
     fix_with_plan(repo, SELECTOR, FIX, V(baseline), str(tmp_path / "run"), suite=[])
     assert [] in seen  # the whole-suite baseline ran, with no extra arguments
+
+
+# -- one verification rule (FX3: 1a, 2a, 2c) and the fallback's stored settings -----------------------------------
+
+
+def _check(repo):
+    from pca.plan.graph import Node
+    from pca.plan.run import StepInput
+    fixed = Path(repo, "pkg/calc.py").read_text().replace("    return sum(i.price for i in items) - 1\n", FIXED_LINE)
+    return StepInput([Node(id="check", kind="check")], {"pkg/calc.py": fixed}, 2048, 0)
+
+
+def test_the_check_says_the_suite_does_not_regress_only_after_a_suite_check(repo, baseline):
+    from pca.sandbox.verify import Report
+    inp = _check(repo)
+    res = make_step(repo, SELECTOR, FIX, FakeVerifier(baseline))(inp)
+    assert res.ok and "does not regress" not in res.detail and "no whole-suite check ran" in res.detail
+    base = Report(status="pass", applied=True, passed=1, total=1)  # what FakeVerifier's whole suite gives once fixed
+    res = make_step(repo, SELECTOR, FIX, FakeVerifier(baseline), suite=[], suite_base=base)(inp)
+    assert res.ok and res.detail == "the selected tests pass and the suite does not regress"
+
+
+def test_the_check_needs_each_target_to_pass(repo, baseline):
+    from pca.sandbox.verify import Report
+    target = baseline.failures[0].test
+
+    def v(patch, sel):
+        if patch and "+" + FIXED_LINE in patch:
+            return Report(status="pass", applied=True, skipped=1, total=1, outcomes={target: "skipped"})
+        return baseline
+
+    res = make_step(repo, SELECTOR, FIX, v)(_check(repo))
+    assert not res.ok and f"did not pass: {target} (skipped)" in res.detail
+
+
+def test_the_check_counts_skipped_suite_tests_as_a_regression(repo, baseline):
+    from pca.sandbox.verify import Report
+    base = Report(status="pass", applied=True, passed=3, total=3)
+
+    def v(patch, sel):
+        if list(sel) == []:
+            return Report(status="pass", applied=True, passed=1, skipped=2, total=3)
+        return FakeVerifier(baseline)(patch, sel)
+
+    res = make_step(repo, SELECTOR, FIX, v, suite=[], suite_base=base)(_check(repo))
+    assert not res.ok and "2 fewer passing (3 before, 1 now)" in res.detail
+
+
+def test_the_fallback_docstring_states_the_default_budget():
+    from pca.plan.loopstep import FALLBACK_NODES, fix_then_plan
+    assert FALLBACK_NODES == 3 and "4 + 3 x 2 = 10" in fix_then_plan.__doc__
+
+
+def test_a_run_killed_in_the_loop_keeps_its_plan_node_count_on_resume(repo, baseline, tmp_path):
+    from pca.plan.loopstep import fix_then_plan
+    run = str(tmp_path / "run")
+
+    def dies_on_the_second_attempt(p, n):
+        if n == 2:
+            raise KeyboardInterrupt
+        return WRONG_ANSWER.format(n=span_of_total(p))
+
+    with pytest.raises(KeyboardInterrupt):
+        fix_then_plan(repo, SELECTOR, dies_on_the_second_attempt, FakeVerifier(baseline), run, max_attempts=2,
+                      max_nodes=3)
+    r = fix_then_plan(repo, SELECTOR, plan_only_fixes, FakeVerifier(baseline), run, max_attempts=2, max_nodes=6,
+                      resume=True)
+    assert r.fallback["plan_max_calls"] == 2 + 3 * 2 - 2  # the run's 3 nodes, not this call's 6 (2 + 12 - 2)
+    assert json.loads(Path(run, "plan-settings.json").read_text()) == {"max_nodes": 3, "attempts_per_node": 2}
+
+
+# -- FX8: a plan saves exactly the bytes it checked (2e), and leaves the suite baseline promote reruns ------------
+
+LIB = (
+    "pub fn f() -> i32 {\n"
+    "    1\n"
+    "}\n"
+    "\n"
+    "pub fn g() -> i32 {\n"
+    "    10\n"
+    "}\n"
+    "\n"
+    "#[cfg(test)]\n"
+    "mod tests {\n"
+    "    use super::*;\n"
+    "\n"
+    "    #[test]\n"
+    "    fn t() {\n"
+    "        assert_eq!(f(), 1);\n"
+    "    }\n"
+    "}\n"
+)
+LIB_FIXED = LIB.replace("    10\n", "    11\n")
+LIB_NEW_TEST = "    }\n\n    #[test]\n    fn t2() {\n        assert!(true);\n    }\n}\n"
+
+
+@pytest.fixture
+def rust_repo(tmp_path):
+    root = tmp_path / "rust_repo"
+    (root / "src").mkdir(parents=True)
+    (root / "Cargo.toml").write_text('[package]\nname = "x"\nversion = "0.1.0"\n')
+    (root / "src" / "lib.rs").write_text(LIB)
+    return str(root)
+
+
+class RustVerifier:
+    """Fails with no patch, passes with any patch; records every patch it was sent."""
+
+    def __init__(self):
+        self.calls: list[str | None] = []
+
+    def __call__(self, patch, selector):
+        from pca.sandbox.verify import Report
+        self.calls.append(patch)
+        if patch:
+            return Report(status="pass", applied=True, passed=1, total=1, fraction=1.0)
+        return Report(status="fail", applied=True, failed=1, total=1)
+
+
+def _scripted_plan_step(monkeypatch, after):
+    """One edit node on src/lib.rs, then the check; every answer becomes `after` as the full text of src/lib.rs."""
+    import hashlib
+
+    from pca.agent.edits import PatchResult, _diff
+    from pca.plan import loopstep
+    from pca.plan.graph import Node, Plan
+    ctx = SimpleNamespace(seeded=True, chosen=[], text="", tokens=0, detail="")
+    plan = Plan(task={"kind": "fix", "selector": ["t"]},
+                nodes=[Node(id="n01", kind="edit", path="src/lib.rs", symbol="g", start=5, end=7),
+                       Node(id="check", kind="check", deps=("n01",))])
+    monkeypatch.setattr(loopstep, "index", lambda *a, **k: None)
+    monkeypatch.setattr(loopstep, "build_context", lambda *a, **k: ctx)
+    monkeypatch.setattr(loopstep, "plan_fix", lambda *a, **k: plan)
+    monkeypatch.setattr(loopstep, "cochange_questions", lambda *a, **k: [])
+    monkeypatch.setattr(loopstep, "build_patch", lambda *a, **k: PatchResult(
+        ok=True, patch=_diff("src/lib.rs", LIB, after), files=["src/lib.rs"], spans=[1],
+        preimages={"src/lib.rs": hashlib.sha256(LIB.encode()).hexdigest()}, after={"src/lib.rs": after}))
+
+
+def test_a_plan_saves_the_protected_patch_it_checked(rust_repo, tmp_path, monkeypatch):
+    import hashlib
+
+    from pca.agent.edits import _diff
+    from pca.check.infile import protect
+    from pca.lang import for_path
+    new = LIB_FIXED.replace("    }\n}\n", LIB_NEW_TEST)  # fixes g() and adds an in-file test
+    want, found = protect(rust_repo, _diff("src/lib.rs", LIB, new), for_path)
+    assert found and want == _diff("src/lib.rs", LIB, LIB_FIXED)
+    _scripted_plan_step(monkeypatch, new)
+    v, run = RustVerifier(), str(tmp_path / "run")
+    r = fix_with_plan(rust_repo, ["t"], lambda prompt, n: "answer", v, run)
+    assert r.status == "fixed" and r.final_patch == want
+    assert Path(run, "final.diff").read_text() == want
+    assert json.loads(Path(run, "final.json").read_text())["patch_sha256"] == hashlib.sha256(want.encode()).hexdigest()
+    assert {p for p in v.calls if p is not None} == {want}  # the step and the check measured it, never the test edit
+    assert Path(rust_repo, "src/lib.rs").read_text() == LIB  # nothing written outside the run folder
+
+
+def test_a_plan_step_that_only_changes_in_file_tests_is_refused_unverified(rust_repo, monkeypatch):
+    from pca.plan.graph import Node
+    from pca.plan.run import StepInput
+    _scripted_plan_step(monkeypatch, LIB.replace("assert_eq!(f(), 1)", "assert_eq!(f(), 2)"))
+    v = RustVerifier()
+    step = make_step(rust_repo, ["t"], lambda prompt, n: "answer", v, attempts_per_node=1)
+    res = step(StepInput([Node(id="n01", kind="edit", path="src/lib.rs", symbol="g", start=5, end=7)], {}, 2048, 0))
+    assert res.ok and res.files == {} and v.calls == [None]
+    assert "the patch changed only test code, which is kept as in the repository" in res.detail
+
+
+def test_a_plan_run_leaves_the_suite_baseline_promote_reruns(repo, baseline, tmp_path):
+    from pca.agent import promote as P
+    from pca.sandbox.verify import Report
+    run = str(tmp_path / "run")
+    r = fix_with_plan(repo, SELECTOR, FIX, FakeVerifier(baseline), run, suite=[])
+    assert r.status == "fixed"
+    assert json.loads(Path(run, "suite-baseline.json").read_text()) == json.loads(json.dumps(baseline.to_dict()))
+    calls = []
+    passing = Report(status="pass", applied=True, passed=1, total=1, fraction=1.0)
+
+    def real(patch, sel):
+        calls.append((patch, list(sel)))
+        return passing
+
+    p = P.promote(run, verifier=real)
+    assert p.status == "verified" and calls == [(None, SELECTOR), (None, [])]
+
+
+def test_a_plan_run_reads_back_its_suite_baseline_instead_of_running_it_again(repo, baseline, tmp_path):
+    seen = []
+
+    class V(FakeVerifier):
+        def __call__(self, patch, selector):
+            seen.append((patch, list(selector)))
+            return super().__call__(patch, selector)
+
+    run = str(tmp_path / "run")
+    os.makedirs(run)
+    Path(run, "suite-baseline.json").write_text(json.dumps(baseline.to_dict()))
+    assert fix_with_plan(repo, SELECTOR, FIX, V(baseline), run, suite=[]).status == "fixed"
+    assert (None, []) not in seen  # the whole-suite baseline the run already has is not measured again
+
+
+def test_the_check_reruns_a_newly_failing_suite_test_once_before_refusing(repo, baseline):
+    """FX10 (SK 2026-12-05): a suite test that fails once and passes on its rerun is flaky, not a regression."""
+    from pca.sandbox.verify import Failure, Report
+    flaky, flaky_id = "tests.test_calc::test_flaky", "tests/test_calc.py::test_flaky"
+    base = Report(status="pass", applied=True, passed=2, total=2, outcomes={"t::ok": "passed", flaky: "passed"})
+    full = Report(status="fail", applied=True, passed=1, failed=1, total=2,
+                  failures=[Failure(test=flaky, kind="failure", message="", text="")],
+                  outcomes={"t::ok": "passed", flaky: "failed"})
+
+    def verifier(rerun: str):
+        calls: list = []
+
+        def v(patch, sel):
+            calls.append(list(sel))
+            if list(sel) == []:
+                return full
+            if list(sel) == [flaky_id]:
+                return Report(status="pass" if rerun == "passed" else "fail", applied=True, total=1,
+                              outcomes={flaky: rerun})
+            return FakeVerifier(baseline)(patch, sel)
+        return v, calls
+
+    v, calls = verifier("passed")
+    reports: dict = {}
+    res = make_step(repo, SELECTOR, FIX, v, suite=[], suite_base=base, reports=reports)(_check(repo))
+    assert res.ok and f"1 flaky (passed on a rerun): {flaky}" in res.detail and "does not regress" in res.detail
+    assert reports["flaky"] == [flaky] and calls.count([flaky_id]) == 1
+    v, calls = verifier("failed")
+    res = make_step(repo, SELECTOR, FIX, v, suite=[], suite_base=base)(_check(repo))
+    assert not res.ok and f"1 newly failing: {flaky}" in res.detail and calls.count([flaky_id]) == 1

@@ -122,6 +122,22 @@ def model_propose(client, answer_tokens: int, tokens: dict):
     return propose
 
 
+def total_tokens(by_model: dict[str, dict]) -> dict:
+    """Every model's counters summed into one: the `tokens` a run reports."""
+    out: dict = {"prompt": 0, "completion": 0, "calls": 0}
+    for counts in by_model.values():
+        for k, v in counts.items():
+            out[k] = out.get(k, 0) + v
+    return out
+
+
+def tokens_sent(clients: dict, by_model: dict[str, dict]) -> int:
+    """Prompt and completion tokens of the remote clients only (5d): a local rung's tokens never left."""
+    from pca.gateway import Gateway
+    return sum(c["prompt"] + c["completion"] for m, c in by_model.items()
+               if m in clients and not Gateway(clients[m]).local)
+
+
 def _is_local(url: str) -> bool:
     host = urlparse(url).hostname or ""
     if host == "localhost":
@@ -192,14 +208,14 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     if a.task:
         return cmd_fix_task(a, deps, log, repo, run_dir, resume=False)
 
-    tokens = {"prompt": 0, "completion": 0, "calls": 0}
+    by_model: dict[str, dict] = {a.model: {"prompt": 0, "completion": 0, "calls": 0}}  # 5d: one counter per client
     try:
         client = deps.make_client(a.model, a.url)
         verifier = deps.make_verifier(repo)
     except (VerifierUnavailable, ModelError) as e:
         return {"error": str(e), "run_dir": run_dir}, EXIT_ERROR
 
-    propose = model_propose(client, a.answer_tokens, tokens)
+    propose = model_propose(client, a.answer_tokens, by_model[a.model])
     budget = window_budget(client, a.budget, a.answer_tokens)
     clients = {a.model: client}
     ladder = None
@@ -224,7 +240,8 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
             def make_propose(m: str):
                 if m not in clients:
                     clients[m] = deps.make_client(m, a.url)
-                return model_propose(clients[m], a.answer_tokens, tokens)
+                counts = by_model.setdefault(m, {"prompt": 0, "completion": 0, "calls": 0})
+                return model_propose(clients[m], a.answer_tokens, counts)
 
             lr = fix_on_ladder(repo, a.selector, rungs, make_propose, verifier, run_dir,
                                max_attempts=a.max_attempts, budget=budget, suite=suite,
@@ -259,9 +276,7 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     # Where the outcome is: the run folder, or with multi-node-fallback the plan's folder inside it when the plan
     # fixed it. That folder is the one to promote; `run_dir` stays the run's own (the one --resume takes).
     final = _load(Path(r.run_dir, "final.json")) or {}
-    from pca.gateway import Gateway
-    local = all(Gateway(c).local for c in clients.values())
-    sent = 0 if local else tokens["prompt"] + tokens["completion"]
+    tokens, sent = total_tokens(by_model), tokens_sent(clients, by_model)
     out = {
         "status": r.status, "ok": r.ok, "detail": r.detail,
         "tier": r.tier, "tier_label": tiers.label(r.tier), "checked_by": r.checked_by,
@@ -308,7 +323,10 @@ def cmd_fix_task(a: argparse.Namespace, deps: Deps, log: Callable[[str], None], 
     budget = window_budget(client, a.budget, a.answer_tokens)
     t0 = deps.clock()
     try:
-        if resume:
+        if resume and "static_only" in (_load(Path(run_dir, "state.json")) or {}):  # 1b: never fix_approved
+            r = testfirst.resume_static_only(run_dir, propose, verifier.check, max_attempts=a.max_attempts,
+                                             budget=budget, log=log)
+        elif resume:
             suite = None if a.no_suite_check else suite_args(repo)
             r = testfirst.fix_approved(run_dir, propose, verifier, max_attempts=a.max_attempts,
                                        budget=budget, suite=suite, log=log)

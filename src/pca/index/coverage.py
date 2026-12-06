@@ -24,6 +24,7 @@ SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "run-in-container.sh"
 COVERAGE_WHEEL = ("coverage-7.18.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64."
                   "manylinux_2_28_aarch64.whl",
                   "9a63d93b51d8c9b39c202a6a6efe783cbc44264191471e02a50f1a978fbe9cc4")
+COVERAGE_WHEEL_ARCH = "arm64"  # Docker's name for the wheel's only platform (manylinux aarch64)
 WHEELS_DIR = Path(os.environ.get("PCA_WHEELS_DIR", str(Path.home() / ".cache" / "pca" / "wheels")))
 
 
@@ -145,6 +146,15 @@ def coverage_image(image: str, *, run=subprocess.run) -> tuple[str | None, str]:
                  "import coverage"], capture_output=True, text=True)
     if probe.returncode == 0:
         return image, "the project's image has coverage.py"
+    # pip installs a platform wheel only on its platform, so in an image of another architecture (an
+    # amd64 image on the TUF, say) the layer could never build: refuse, rather than fetch another wheel.
+    arch = run(["docker", "image", "inspect", "--format", "{{.Architecture}}", image], capture_output=True,
+               text=True).stdout.strip()
+    if not arch:
+        return None, f"coverage.py is not in {image}, and its architecture could not be read"
+    if arch != COVERAGE_WHEEL_ARCH:
+        return None, (f"coverage.py is not in {image}, and its pinned wheel is for {COVERAGE_WHEEL_ARCH} but "
+                      f"{image} is {arch}: no coverage layer on this architecture")
     name, sha = COVERAGE_WHEEL
     wheel = WHEELS_DIR / name
     if not wheel.is_file():

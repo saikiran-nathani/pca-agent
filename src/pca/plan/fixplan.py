@@ -117,10 +117,16 @@ def plan_fix(idx: Index, *, selector: list[str], nodeid: str = "", traceback: st
     deps: dict[str, set[str]] = {nid: set() for nid in ids}
     short = {nid: s.short for nid, (s, _) in zip(ids, found, strict=True)}
     # A caller waits for its callee, unless that would close a cycle (mutual recursion): evidence
-    # order decides which edge is kept.
+    # order decides which edge is kept. Calls are recorded by short name, so a name the caller's own
+    # file defines means that file's definition (a module's own definition shadows an import of the
+    # same name in Python; TypeScript and Rust refuse the clash): only a name the file does not
+    # define can mean a node in another file.
     for a, (sa, _) in zip(ids, found, strict=True):
-        for b in ids:
-            if b != a and short[b] in sa.calls and not _reaches(deps, b, a):
+        own = {t.short for t in idx.by_path.get(sa.path, []) if t.kind in ("function", "method", "class")}
+        for b, (sb, _) in zip(ids, found, strict=True):
+            if b == a or short[b] not in sa.calls or (short[b] in own and sb.path != sa.path):
+                continue
+            if not _reaches(deps, b, a):
                 deps[a].add(b)
     nodes = [Node(nid, "edit", s.path, s.name, s.start, s.end, why, tuple(sorted(deps[nid])), budget)
              for nid, (s, why) in zip(ids, found, strict=True)]

@@ -29,7 +29,7 @@ from pca.lang import Adapter, for_repo
 from pca.sandbox.verify import IGNORE
 
 MAX_FILE_BYTES = 1_000_000
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 MAX_JSON_BYTES = 200_000
 HISTORY_COMMITS = 2000
 HISTORY_WORDS_COMMITS = 20
@@ -292,10 +292,13 @@ class ProjectIndex:
                 "SELECT 1 FROM sqlite_master WHERE name = 'files'"
             ).fetchone() else 0
         stale = 0 < version < SCHEMA_VERSION
-        if version == SCHEMA_VERSION:
+        if version in (3, SCHEMA_VERSION):
             row = conn.execute("SELECT value FROM meta WHERE key = 'lang'").fetchone()
             # D17: a version-3 index built before phase 8 has no 'lang' row; it is Python.
-            stale = (row[0] if row is not None else "python") != adapter.name
+            lang = row[0] if row is not None else "python"
+            # FX6: version 3 parsed every file's spans as Python whatever the adapter, so only a
+            # Python version-3 index is kept; a TypeScript or Rust one is rebuilt.
+            stale = lang != adapter.name or (version == 3 and lang != "python")
         if stale:
             for t in _TABLES:
                 conn.execute(f"DROP TABLE IF EXISTS {t}")
@@ -375,7 +378,7 @@ class ProjectIndex:
                     c.execute("INSERT OR REPLACE INTO files(path, sha) VALUES (?,?)", (rel, sha))
                     st.files_indexed += 1
                     continue
-                idx = Index(self.repo)
+                idx = Index(self.repo, lang=self.adapter.name)
                 index_source(rel, data, idx)
                 imports, refs, messages = analyse(data, rel)
                 c.executemany("INSERT INTO imports VALUES (?,?,?,?,?)", imports)
@@ -582,10 +585,14 @@ def measure(repo: str) -> dict:
             t = time.perf_counter()
             pi.update()
             noop_ms = _ms(t)
-            row = pi._conn.execute("SELECT path FROM files ORDER BY path LIMIT 1").fetchone()
-            if row:
-                with open(os.path.join(copy, row[0]), "a", encoding="utf-8") as fh:
-                    fh.write("\n# pca measure\n")
+            # The first file the adapter parses, never a config file: an edited JSON file stops
+            # parsing and drops out, so the timing would measure a skip instead of a re-parse.
+            paths = [r[0] for r in pi._conn.execute("SELECT path FROM files ORDER BY path")]
+            edited = next((p for p in paths if pi.adapter.is_source(p)), None)
+            if edited:
+                # A blank line: valid in every language, and it changes the file's sha.
+                with open(os.path.join(copy, edited), "a", encoding="utf-8") as fh:
+                    fh.write("\n")
             t = time.perf_counter()
             pi.update()
             edit_ms = _ms(t)

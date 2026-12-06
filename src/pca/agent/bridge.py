@@ -71,6 +71,11 @@ class ContainerVerifier:
         self.timeout_s = timeout_s
         if shutil.which("docker") is None:
             raise VerifierUnavailable("docker is not on PATH")
+        if not SCRIPT.is_file():
+            # FX6: the runner ships only with a checkout; an installed PCA has none yet.
+            raise VerifierUnavailable(
+                f"the container runner {SCRIPT} is missing: the verifier runs from a PCA checkout"
+            )
         from pca.agent.env import image_for, language, rw_dirs
         from pca.lang import UnsupportedLanguage
         try:

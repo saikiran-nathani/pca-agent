@@ -4,6 +4,7 @@ workspace member. Fixture trees and canned cargo output only; no test here start
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 import pytest
@@ -82,7 +83,14 @@ test tests::one ... ok
 
 
 def _script(*lines: str) -> str:
-    return "\n".join(["exec 2>&1", "rc=0", *lines, "exit $rc"]) + "\n"
+    """The test script; each `CMD || rc=1` line is written as the script writes it, with the exit
+    line it echoes when CMD exits nonzero."""
+    def line(text: str) -> str:
+        if not text.endswith(" || rc=1"):
+            return text
+        cmd = text.removesuffix(" || rc=1")
+        return f'{cmd} || {{ echo "@@pca-exit $?" {shlex.quote(cmd)}; rc=1; }}'
+    return "\n".join(["exec 2>&1", "rc=0", *(line(x) for x in lines), "exit $rc"]) + "\n"
 
 
 def _report(tmp: Path, text: str) -> str:

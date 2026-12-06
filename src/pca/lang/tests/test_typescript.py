@@ -615,3 +615,166 @@ def test_read_report_jest_budget(tmp_path: Path) -> None:
     finally:
         tracemalloc.stop()
     assert peak < 1024 * 1024
+
+
+# --------------------------------------------- FX2: per-test outcomes; the project's own settings
+
+JEST_OUTCOMES = {
+    "src/a.test.ts::IsDefined > should not fail if validator.validate said that its valid": "passed",
+    "src/a.test.ts::suite works": "failed",
+    "src/a.test.ts::IsDefined > should fail if validator.validate said that its invalid": "skipped",
+}
+
+
+def test_read_outcomes_jest_both_shapes(tmp_path: Path) -> None:
+    for name, text in (("j", JEST_JSON), ("p", JEST_PROCESSOR)):
+        path, _ = _jest_file(tmp_path / name, text)
+        assert TYPESCRIPT.read_outcomes(path) == JEST_OUTCOMES
+        assert TYPESCRIPT.read_outcomes(path, ["src/a.test.ts::suite works"], exit_code=1) == {
+            "src/a.test.ts::suite works": "failed"}
+        assert TYPESCRIPT.read_outcomes(path, ["src/a.test.ts::nope"]) == {}
+        _, failures = TYPESCRIPT.read_report(path)
+        assert [JEST_OUTCOMES[f.test] for f in failures] == ["failed"]
+
+
+def test_read_outcomes_a_file_that_failed_to_run(tmp_path: Path) -> None:
+    path, _ = _jest_file(tmp_path, JEST_EXEC_ERROR_JSON)
+    assert TYPESCRIPT.read_outcomes(path) == {"src/a.test.ts": "errored"}
+    assert TYPESCRIPT.read_report(path)[1][0].test == "src/a.test.ts"
+
+
+def test_read_outcomes_vitest(tmp_path: Path) -> None:
+    p = tmp_path / "vitest.xml"
+    p.write_text(VITEST_XML)
+    assert TYPESCRIPT.read_outcomes(str(p), exit_code=1) == {
+        "src/FeedHandler.spec.ts::parseFeed > (rssFeed)": "passed",
+        "src/FeedHandler.spec.ts::parseFeed > (atomFeed)": "failed",
+        "src/FeedHandler.spec.ts::parseFeed > (rdfFeed)": "skipped",
+        "src/Parser.events.spec.ts::Events > </title> in <script> (#745)": "passed",
+        "src/Parser.events.spec.ts::Events > Start & end indices from domhandler": "passed",
+    }
+    assert TYPESCRIPT.read_report(str(p))[1][0].test == "src/FeedHandler.spec.ts::parseFeed > (atomFeed)"
+
+
+def test_read_outcomes_keeps_the_most_severe_of_a_repeated_identity(tmp_path: Path) -> None:
+    case = '<testcase classname="a.test.ts" name="t">{}</testcase>'
+    fail = case.format('<failure message="boom">boom</failure>')
+    for cases in ((case.format(""), fail), (fail, case.format(""))):
+        p = tmp_path / "vitest.xml"
+        p.write_text(f'<testsuites><testsuite name="a.test.ts">{"".join(cases)}</testsuite></testsuites>')
+        assert TYPESCRIPT.read_outcomes(str(p)) == {"a.test.ts::t": "failed"}
+
+
+def test_read_outcomes_raises_what_read_report_raises(tmp_path: Path) -> None:
+    p = tmp_path / "vitest.xml"
+    p.write_text(ALL_PASS_XML)
+    with pytest.raises(ValueError, match="unexplained exit"):
+        TYPESCRIPT.read_outcomes(str(p), exit_code=1)
+
+
+DAYJS_SCRIPTS = {
+    "test": "TZ=Pacific/Auckland npm run test-tz && TZ=Europe/London npm run test-tz && "
+            "TZ=America/Whitehorse npm run test-tz && npm run test-tz && jest",
+    "test-tz": "date && jest test/timezone.test --coverage=false",
+}
+
+
+def test_dayjs_runs_its_last_jest_with_that_invocations_zone(tmp_path: Path) -> None:
+    """dayjs's real scripts (dayjs-361be5c): the suite's last runner invocation is the bare `jest`,
+    which sets no TZ, so the run gets none (the container's default zone), and a warning names
+    the zones the earlier invocations used."""
+    root = _pkg(tmp_path, {"scripts": DAYJS_SCRIPTS, "devDependencies": {"jest": "^29.0.1"}})
+    runner = TYPESCRIPT.runner(root)
+    assert (runner.name, runner.config, runner.flags, runner.env) == ("jest", None, (), ())
+    assert runner.warnings == (
+        f"scripts.test {DAYJS_SCRIPTS['test']!r} runs jest 5 times; PCA runs it once, with the last "
+        "invocation's settings (no settings), not with: TZ=Pacific/Auckland, TZ=Europe/London, "
+        "TZ=America/Whitehorse",
+    )
+    assert TYPESCRIPT.test_command(root, "/h", [], "/r").env == ENV
+
+
+def test_dayjs_shaped_script_whose_last_invocation_sets_a_zone(tmp_path: Path) -> None:
+    scripts = {**DAYJS_SCRIPTS, "test": DAYJS_SCRIPTS["test"].replace("&& jest", "&& TZ=Asia/Tokyo jest")}
+    root = _pkg(tmp_path, {"scripts": scripts})
+    runner = TYPESCRIPT.runner(root)
+    assert runner.env == (("TZ", "Asia/Tokyo"),)
+    assert "settings (TZ=Asia/Tokyo), not with: TZ=Pacific/Auckland, TZ=Europe/London, " \
+           "TZ=America/Whitehorse, no settings" in runner.warnings[0]
+    assert TYPESCRIPT.test_command(root, "/h", [], "/r").env == {**ENV, "TZ": "Asia/Tokyo"}
+
+
+def test_allowlisted_assignments_reach_the_run_and_others_do_not(tmp_path: Path) -> None:
+    root = _pkg(tmp_path, {"scripts": {"test": "TZ=UTC TZ=Europe/Paris LANG=en_US.UTF-8 NODE_ENV=test "
+                                               "LC_ALL=de_DE.UTF-8 jest --coverage"}})
+    runner = TYPESCRIPT.runner(root)
+    assert runner == Runner("jest", env=(("TZ", "Europe/Paris"), ("LANG", "en_US.UTF-8"),
+                                         ("LC_ALL", "de_DE.UTF-8")))
+    cmd = TYPESCRIPT.test_command(root, "/h", [], "/r")
+    assert cmd.env == {**ENV, "TZ": "Europe/Paris", "LANG": "en_US.UTF-8", "LC_ALL": "de_DE.UTF-8"}
+    assert "NODE_ENV" not in cmd.env
+    assert "--coverage" not in cmd.argv
+
+
+def test_inner_assignments_and_flags_pass_through_a_script_reference(tmp_path: Path) -> None:
+    root = _pkg(tmp_path, {"scripts": {
+        "test": "TZ=Asia/Tokyo npm run t",
+        "t": "TZ=Europe/Paris NODE_OPTIONS=--max-old-space-size=4096 vitest run --project unit "
+             "--typecheck --reporter=dot --config vitest.unit.ts",
+    }})
+    runner = TYPESCRIPT.runner(root)
+    assert runner == Runner("vitest", "vitest.unit.ts", ("--project", "unit", "--typecheck"),
+                            (("TZ", "Europe/Paris"), ("NODE_OPTIONS", "--max-old-space-size=4096")))
+    cmd = TYPESCRIPT.test_command(root, "/h", ["src/a.test.ts"], "/r")
+    assert cmd.argv == [os.path.join(root, "node_modules", ".bin", "vitest"), "run",
+                        "--project", "unit", "--typecheck",
+                        "--reporter=junit", "--outputFile=/r/vitest.xml", "--pool=forks",
+                        "--maxWorkers=1", "--no-file-parallelism", "--config", "vitest.unit.ts",
+                        "src/a.test.ts"]
+    assert cmd.env == {**ENV, "TZ": "Europe/Paris", "NODE_OPTIONS": "--max-old-space-size=4096"}
+
+
+@pytest.mark.parametrize(
+    ("script", "flags"),
+    [
+        ("vitest --project=a --project b --typecheck.only", ("--project=a", "--project", "b",
+                                                              "--typecheck.only")),
+        ("vitest run --typecheck=true --typecheck.tsconfig x.json --watch=false", ("--typecheck=true",)),
+        ("vitest run --project", ()),
+    ],
+)
+def test_passed_flag_forms(tmp_path: Path, script: str, flags: tuple[str, ...]) -> None:
+    assert TYPESCRIPT.runner(_pkg(tmp_path, {"scripts": {"test": script}})).flags == flags
+
+
+def test_jest_flags_follow_the_executable(tmp_path: Path) -> None:
+    root = _pkg(tmp_path, {"scripts": {"test": "jest --project a"}})
+    argv = TYPESCRIPT.test_command(root, "/h", [], "/r").argv
+    assert argv[1:5] == ["--project", "a", "--ci", "--runInBand"]
+
+
+def test_two_projects_run_the_last_with_a_warning(tmp_path: Path) -> None:
+    root = _pkg(tmp_path, {"scripts": {"test": "vitest run --project a && vitest run --project b"}})
+    runner = TYPESCRIPT.runner(root)
+    assert runner.flags == ("--project", "b")
+    assert runner.warnings == (
+        "scripts.test 'vitest run --project a && vitest run --project b' runs vitest 2 times; PCA "
+        "runs it once, with the last invocation's settings (--project b), not with: --project a",)
+
+
+def test_a_value_only_a_shell_expands_is_dropped(tmp_path: Path) -> None:
+    root = _pkg(tmp_path, {"scripts": {"test": 'NODE_OPTIONS="$NODE_OPTIONS --x" TZ=UTC jest'}})
+    runner = TYPESCRIPT.runner(root)
+    assert runner.env == (("TZ", "UTC"),)
+    assert runner.warnings == (
+        "scripts.test 'NODE_OPTIONS=\"$NODE_OPTIONS --x\" TZ=UTC jest': NODE_OPTIONS=$NODE_OPTIONS --x "
+        "needs a shell to expand, so the run does not get it",)
+
+
+def test_a_script_that_expands_without_bound_is_refused(tmp_path: Path) -> None:
+    scripts = {"test": "npm run s0 && npm run s0"}
+    for i in range(10):
+        scripts[f"s{i}"] = f"npm run s{i + 1} && npm run s{i + 1}"
+    scripts["s10"] = "jest"
+    with pytest.raises(RunnerError, match="more than 1000 runner invocations"):
+        TYPESCRIPT.runner(_pkg(tmp_path, {"scripts": scripts}))

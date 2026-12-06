@@ -405,3 +405,22 @@ def test_the_held_out_run_is_once_but_resumable(item_and_checkout, tmp_path, mon
     assert len({r["held_out_run"] for r in recs}) == 1 and len(recs) == 2
     d, code = run()  # complete: never again
     assert code != 0 and "scored already" in d["error"]
+
+
+def test_the_oracle_reads_a_typescript_item_with_its_own_adapter_and_fence(tmp_path):
+    """oracle.py called the docstring helpers with no adapter, so a TypeScript file was parsed as Python:
+    a leading string statement became a 'module docstring' and its change optional. And every answer
+    was fenced `python`, whatever the item's language."""
+    root = tmp_path / "ts-0000000"
+    (root / "src").mkdir(parents=True)
+    before = '"use strict";\nexport function f(): number {\n  return 1;\n}\n'
+    after = '"use client";\nexport function f(): number {\n  return 2;\n}\n'
+    (root / "src" / "a.ts").write_text(before)
+    item = L.Item(id="ts-0000000", repo="me/ts", url="u", licence="MIT", commit="c" * 40, parent="p" * 40,
+                  title="t", src_patch=unified("src/a.ts", before, after), test_patch="", src_files=["src/a.ts"],
+                  test_files=[], selector=[], fail_to_pass=[], baseline_failures=[], lang="typescript")
+    oracle = Oracle(item, root)
+    assert oracle.doc_owner == {"src/a.ts": {}}  # TypeScript has no docstrings
+    assert oracle.required == [("src/a.ts", [1, 3], [1, 3])]  # line 1's change is required, not optional
+    prompt = "CODE:\n\n[01] src/a.ts:1-4 f  (failing test)\n```ts\n" + before.rstrip("\n") + "\n```\n"
+    assert oracle(prompt, 1) == "EDIT 1\n```ts\n" + after.rstrip("\n") + "\n```"

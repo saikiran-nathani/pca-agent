@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import statistics
 import time
+from collections import Counter
 from pathlib import Path
 
 from pca.eval import labelled as L
@@ -13,6 +14,15 @@ from pca.lang import tiers
 MODELS = ("qwen2.5-coder:1.5b", "qwen2.5-coder:7b", "qwen3-coder:30b")  # small to large
 AGENTS = ("pca", "goose", "opencode", "cline")
 HEADLINE = ("qwen2.5-coder:7b", "qwen3-coder:30b")  # PCA's model, the rivals' model
+# A new language's set runs PCA and the rivals at 30B only (PLAN 8.6); v1 runs every model (PLAN 5.5).
+NEW_SET_MODELS = ("qwen3-coder:30b",)
+
+
+def grid(set_name: str = store.DATASET) -> list[tuple[str, str]]:
+    """Every (model, agent) cell `set_name`'s board must fill (5a): MODELS x AGENTS for v1,
+    NEW_SET_MODELS x AGENTS for any other set. Models small to large, agents in AGENTS order."""
+    models = MODELS if set_name == store.DATASET else NEW_SET_MODELS
+    return [(m, a) for m in models for a in AGENTS]
 
 
 def kfmt(n: int | None) -> str:
@@ -25,6 +35,25 @@ def kfmt(n: int | None) -> str:
 
 def _order(name: str, known: tuple[str, ...]) -> tuple[int, str]:
     return (known.index(name), "") if name in known else (len(known), name)
+
+
+def _mixed(rows: list[dict]) -> list[str]:
+    """5c: when a cell's rows carry more than one code hash, or more than one image key, each distinct
+    value with its row count ("code a (12), b (10)"); [] for a uniform cell. A row with no value counts
+    as `unrecorded`, so a cell that mixes recorded and unrecorded rows is named too. Rows are never dropped."""
+    out = []
+    for label, field in (("code", "code"), ("image", "image_key")):
+        counts = Counter(str(r.get(field) or "unrecorded") for r in rows)
+        if len(counts) > 1:
+            out.append(f"{label} " + ", ".join(f"{v} ({counts[v]})" for v in sorted(counts)))
+    return out
+
+
+def _kill(survived: list[bool]) -> str:
+    """The kill cell: "yes k/n" when every killed run resumed, "no 0/n" when none did, "partly k/n" between."""
+    k, n = sum(survived), len(survived)
+    word = "yes" if k == n else "no" if k == 0 else "partly"
+    return f"{word} {k}/{n}"
 
 
 def _cell(rows: list[dict], expected_items: int) -> dict:
@@ -68,6 +97,7 @@ def _cell(rows: list[dict], expected_items: int) -> dict:
         "cpu_s": round(statistics.mean(cpus), 1) if cpus else None,
         "complete": len(rows) == expected_items,
         "by_item": by_item,
+        "mixed": _mixed(rows),
         "unverified": tiers.counts(rows)["unverified"],
         "tiers": tiers.summary(rows),
     }
@@ -86,16 +116,16 @@ def cells(records: list[dict], expected_items: int = 22) -> dict[tuple[str, str]
     for k in keys:
         c = _cell(groups[k], expected_items)
         ks = kills.get(k)
-        c["kill"] = f"yes {sum(ks)}/{len(ks)}" if ks else "not measured"
+        c["kill"] = _kill(ks) if ks else "not measured"
         out[k] = c
     return out
 
 
-def missing_cells(cs: dict[tuple[str, str], dict]) -> list[str]:
+def missing_cells(cs: dict[tuple[str, str], dict], set_name: str = store.DATASET) -> list[str]:
+    """The cells of `set_name`'s grid that did not run, or ran on fewer items than the set expects."""
     return [
         f"{agent} at {model}"
-        for model in MODELS
-        for agent in AGENTS
+        for model, agent in grid(set_name)
         if (model, agent) not in cs or not cs[(model, agent)]["complete"]
     ]
 
@@ -161,7 +191,7 @@ def _s(v: float | None) -> str:
 
 
 def render(records: list[dict], *, generated: str, expected_items: int = 22,
-           all_records: list[dict] | None = None) -> str:
+           all_records: list[dict] | None = None, set_name: str = store.DATASET) -> str:
     cs = cells(records, expected_items)
     out = [
         "# The board: PCA against goose, OpenCode and Cline on the same local models",
@@ -277,13 +307,12 @@ def render(records: list[dict], *, generated: str, expected_items: int = 22,
         [f"{a} at `{m}` {c['items']}" for (m, a), c in cs.items() if not c["complete"]],
     )
     bullet(
+        "Cells whose rows mix code versions or images (each item's newest row counts; none is dropped)",
+        [f"{a} at `{m}`: {' and '.join(c['mixed'])}" for (m, a), c in cs.items() if c["mixed"]],
+    )
+    bullet(
         "Cells not run",
-        [
-            f"{agent} at `{model}`"
-            for model in MODELS
-            for agent in AGENTS
-            if (model, agent) not in cs
-        ],
+        [f"{agent} at `{model}`" for model, agent in grid(set_name) if (model, agent) not in cs],
     )
     out += ceiling(records)
     out += held_out(records)
@@ -397,7 +426,7 @@ def cmd_leaderboard(a, log, *, out_path=None, store_path=None) -> tuple[dict, in
     # v1's dev half is 22 items (PLAN 5.5); another set's is what its folder holds.
     expected = 22 if board_set == store.DATASET else len(L.load_all(split="dev", set=board_set))
     text = render(records, generated=time.strftime("%Y-%m-%d %H:%M"), expected_items=expected,
-                  all_records=everything if name is None else None)
+                  all_records=everything if name is None else None, set_name=board_set)
     if board_set != store.DATASET:  # the page says which set it is, under its title
         text = text.replace("\n", f"\n\n*Labelled set `{board_set}` only (D6).*\n", 1)
     path = Path(out_path) if out_path else board_path(board_set)
@@ -405,5 +434,5 @@ def cmd_leaderboard(a, log, *, out_path=None, store_path=None) -> tuple[dict, in
     path.write_text(text)
     log(f"leaderboard: {path}")
     cs = cells(records, expected)
-    missing = missing_cells(cs)
+    missing = missing_cells(cs, board_set)
     return ({"path": str(path), "set": board_set, "cells": len(cs), "missing": missing}, 1 if missing else 0)

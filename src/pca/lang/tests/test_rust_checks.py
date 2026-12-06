@@ -419,3 +419,25 @@ def test_check_rust_frozen_lockfile_is_never_a_pass(
     assert rep["status"] == "error"
     assert rep["checks"][0]["status"] == "error"
     assert "--frozen was passed" in rep["checks"][0]["detail"]
+
+
+# ---------------------------------------------------------------- FX2: de-duplication keeps columns
+
+
+def _at(file: str, line: int, column: int) -> dict[str, Any]:
+    s = span(file, line, True)
+    s["column_start"] = column
+    return s
+
+
+def test_parse_drops_only_a_true_duplicate() -> None:
+    """--all-targets reports a lib diagnostic twice (the lib, then its test harness): the same
+    primary span, kept once. Two errors on one line at different columns are two issues."""
+    lib = record("error", "mismatched types", "E0308", [_at("src/lib.rs", 2, 9)])
+    other_column = record("error", "mismatched types", "E0308", [_at("src/lib.rs", 2, 17)])
+    warn = record("warning", "unused variable: `x`", "unused_variables", [_at("src/lib.rs", 3, 9)])
+    issues, warnings = parse_cargo_messages("\n".join([lib, warn, lib, warn, other_column]), "/t/repo")
+    assert issues == [ISSUE, ISSUE]
+    assert warnings == [
+        {"file": "src/lib.rs", "line": 3, "code": "unused_variables", "message": "unused variable: `x`"}
+    ]

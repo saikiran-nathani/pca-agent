@@ -10,7 +10,9 @@
 * every touched file still holds **exactly** the bytes the diff was built on — the pre-image
   hashes recorded by `build_patch`. `git apply` alone would not catch an edit elsewhere in the
   file, and then what lands is not what `verify()` measured;
-* no touched path is a symlink or resolves outside the repository.
+* no touched path is a symlink or resolves outside the repository;
+* when the record names the base it was checked on (`base`: `base_sha256` of every source file), the
+  repository still has that base. A change to a file the diff does not touch moved what was checked.
 
 **Stage, journal, then write.** The diff is applied with `git apply` to copies in a temp dir
 (never `--unsafe-paths`), so a patch that does not apply fails there, with nothing touched. The
@@ -22,8 +24,12 @@ it was, never half-written. A kill cannot be undone in-process, and Ctrl-C delib
 (`KeyboardInterrupt` is not an `Exception`, and an undo is one more thing to interrupt): the
 journal still says `writing`, and `recover()` puts every file back.
 
-**Then the real repository is verified.** With a verifier, the selected tests run in the
-container against the promoted tree. If they do not pass — the repository moved somewhere the
+**Then the real repository is verified, by the check the run passed and nothing else** (`final.json`
+`checks`): tiers 1 and 2 rerun the recorded test selection (tier 2: every approved identity must pass,
+testfirst.judge_after) and, when the run had a whole-suite baseline, the whole suite against that baseline;
+tier 3 reruns the project's static checks and needs every check it recorded to run and pass. A record
+without `checks` (a loop or plan run) is read the old way: its selector, plus the whole suite when the run
+folder holds `suite-baseline.json`; a static-only run's legacy record reruns the static checks. If they do not pass — the repository moved somewhere the
 diff did not touch, or the environment differs — the promotion is reverted and says why. A diff
 that passed in a scratch copy is evidence; the repository passing is the result. Until the check
 passes the journal says `verifying`, not `promoted`, so a verifier that raises (Docker went away)
@@ -53,9 +59,12 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from pca.sandbox.verify import Report
+from pca.lang import UnsupportedLanguage, for_repo
+from pca.sandbox.verify import IGNORE, Failure, Report
 
 Verifier = Callable[[str | None, list[str] | None], Report]
+Checker = Callable[[str | None], dict]
+USABLE_SUITE = ("pass", "fail", "error")  # a whole-suite run that reached a verdict (loop.py's rule)
 
 JOURNAL = "promote.json"
 
@@ -122,6 +131,102 @@ def _atomic_write(path: str, data: bytes) -> None:
         raise
 
 
+def base_sha256(repo: str) -> str | None:
+    """sha256 over (path, sha256) of every non-ignored file the repository's adapter calls source, sorted by
+    path: the base a check ran on. None when the repository has no supported language."""
+    try:
+        is_source = for_repo(repo).is_source
+    except UnsupportedLanguage:
+        return None
+    h = hashlib.sha256()
+    for dirpath, dirnames, filenames in os.walk(repo):
+        ignored = IGNORE(dirpath, dirnames + filenames)
+        dirnames[:] = sorted(d for d in dirnames if d not in ignored)
+        for f in sorted(filenames):
+            rel = os.path.relpath(os.path.join(dirpath, f), repo).replace(os.sep, "/")
+            if f not in ignored and is_source(rel):
+                h.update(f"{rel}\0{_sha(os.path.join(dirpath, f))}\n".encode())
+    return h.hexdigest()
+
+
+def suite_check(report: dict | None, selector: list[str]) -> dict | None:
+    """The whole-suite check a run passed, from its suite baseline (a Report as a dict); None if unusable."""
+    if not report or report.get("status") not in USABLE_SUITE:
+        return None
+    return {"kind": "suite", "selector": list(selector),
+            "baseline_failing": sorted({f["test"] for f in report.get("failures") or []}),
+            "baseline_passed": int(report.get("passed") or 0),
+            "baseline_outcomes": dict(report.get("outcomes") or {})}
+
+
+def _legacy_checks(run_dir: str, state: dict, final: dict) -> list[dict]:
+    """The checks a record written before `checks` existed passed (a loop or plan run, an old static-only run)."""
+    if "static_only" in state:
+        static = (state.get("evidence") or {}).get("static") or {}
+        return [{"kind": "static", "names": list(static.get("ran") or [])}]
+    checks = [{"kind": "tests", "selector": list(final.get("selector") or [])}]
+    try:
+        suite = suite_check(_load(os.path.join(run_dir, "suite-baseline.json")), [])
+    except (OSError, ValueError):
+        suite = None
+    return checks + ([suite] if suite else [])
+
+
+def _suite_worse(report: Report, check: dict, verifier: Verifier | None = None,
+                 repo: str = "") -> tuple[str, list[str]]:
+    """What got worse against the recorded suite baseline, worded by the loop's rule (2c), "" when nothing;
+    and the newly failing tests that passed when `verifier` reran them once in `repo` (flaky, SK 2026-12-05)."""
+    # lazy: loop pulls in the bridge, and testfirst imports this module at load
+    from pca.agent.loop import describe_regression, recheck_flaky, regressed, regressions
+    base = Report(status="pass", applied=True, passed=int(check.get("baseline_passed") or 0),
+                  failures=[Failure(test=t, kind="failure", message="", text="")
+                            for t in check.get("baseline_failing") or []],
+                  outcomes=dict(check.get("baseline_outcomes") or {}))
+    reg = regressions(base, report)
+    if verifier is not None and repo:
+        try:
+            lang = for_repo(repo)
+        except UnsupportedLanguage:
+            lang = None
+        if lang is not None:
+            reg = recheck_flaky(verifier, None, base, report, reg, lambda n: lang.nodeid(n, repo))
+    return (describe_regression(reg) if regressed(reg) else ""), list(reg.get("flaky") or [])
+
+
+def _rerun(check: dict, verifier: Verifier, checker: Checker | None,
+           repo: str = "") -> tuple[bool, str, dict]:
+    """(passed, what it showed, what to journal) for one recorded check, run on the real repository."""
+    if check["kind"] == "static":
+        rep = checker(None) if checker is not None else {"status": "error", "checks": []}
+        ran = [c.get("name") for c in rep.get("checks") or [] if c.get("ran")]
+        missing = [n for n in check.get("names") or [] if n not in ran]
+        ok = rep.get("status") == "pass" and bool(check.get("names")) and not missing
+        why = (f"static checks passed in the real repository: {', '.join(ran)}" if ok else
+               f"static checks {rep.get('status')}" + (f", did not run: {', '.join(missing)}" if missing else "")
+               + (f" ({rep.get('detail')})" if rep.get("detail") else ""))
+        return ok, why, {"kind": "static", "status": rep.get("status"), "ran": ran}
+    report = verifier(None, check.get("selector") or [])
+    entry = {"kind": check["kind"], "status": report.status, "passed": report.passed, "failed": report.failed}
+    if check["kind"] == "suite":
+        from pca.agent.loop import describe_flaky  # lazy, as in _suite_worse
+        worse, flaky = _suite_worse(report, check, verifier, repo)
+        ok = report.status in USABLE_SUITE and not worse
+        if flaky:
+            entry["flaky"] = flaky
+        why = (f"the whole suite does not regress ({report.passed} passed)" if ok else
+               f"the whole suite regressed ({report.status}: {worse or report.detail})")
+        if ok and flaky:
+            why += f"; {describe_flaky(flaky)}"
+        return ok, why, entry
+    if check.get("approved"):
+        from pca.agent.testfirst import judge_after  # lazy: testfirst imports this module
+        verdict = judge_after(report, list(check["approved"]))
+        return verdict.ok, verdict.detail, entry
+    why = report.detail or (report.failures[0].message if report.failures else report.status)
+    return report.ok, (f"{report.passed} passed in the real repository" if report.ok
+                       else f"{report.status}: {why}"), entry
+
+
 def _inside(repo: str, rel: str) -> str | None:
     """Absolute path of `rel` if it is a regular, non-symlink path inside `repo`; else None."""
     full = os.path.join(repo, rel)
@@ -170,7 +275,10 @@ def _undo_failed_write(run_dir: str, error: Exception) -> None:
         error.add_note(f"the files written so far were not put back ({r.detail}); run recover() once that is resolved")
 
 
-def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[str] | None = None) -> PromoteResult:
+def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[str] | None = None,
+            checker: Checker | None = None) -> PromoteResult:
+    """`selector` replaces the recorded test selection; `checker` (default: `verifier.check`) runs the static
+    checks a tier-3 record names."""
     jpath = os.path.join(run_dir, JOURNAL)
     if os.path.exists(jpath):
         j = _load(jpath)
@@ -207,6 +315,21 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[st
             if pre[rel] is None:
                 return PromoteResult("refused", f"{rel} now exists, but the patch creates it; re-run pca fix")
             return PromoteResult("refused", f"{rel} changed since the patch was verified; re-run pca fix")
+    if final.get("base"):
+        now = base_sha256(repo)
+        if now != final["base"]:
+            return PromoteResult("refused", f"the repository moved since the patch was checked (base "
+                                            f"{final['base'][:12]}, now {str(now)[:12]}); re-run pca fix")
+    checks = [dict(c) for c in final["checks"]] if "checks" in final else _legacy_checks(run_dir, state, final)
+    if selector is not None:
+        for c in checks:
+            if c["kind"] == "tests":
+                c["selector"] = list(selector)
+    if checker is None:
+        checker = getattr(verifier, "check", None)
+    if verifier is not None and checker is None and any(c["kind"] == "static" for c in checks):
+        return PromoteResult("refused", "this run was checked by static checks only, and the verifier given "
+                                        "cannot run them")
 
     try:
         post = _stage(repo, files, patch)
@@ -238,17 +361,20 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[st
     if verifier is None:
         return PromoteResult("promoted", "written; not re-verified (no verifier given)", files)
 
-    report = verifier(None, selector if selector is not None else final.get("selector"))
-    journal["verify"] = {"status": report.status, "passed": report.passed, "failed": report.failed}
-    if report.ok:
-        journal["state"] = "verified"
-        _save(jpath, journal)
-        return PromoteResult("verified", f"{report.passed} passed in the real repository", files)
-    _save(jpath, journal)  # still `verifying`: if the revert below is refused, recover() can retry it
-    r = revert(run_dir)
-    why = report.detail or (report.failures[0].message if report.failures else report.status)
-    return PromoteResult("reverted" if r.status == "reverted" else "refused",
-                         f"the real repository did not pass after promotion ({report.status}: {why}); {r.detail}", files)
+    journal["verify"] = []
+    shown = []
+    for check in checks:
+        ok, why, entry = _rerun(check, verifier, checker, repo)
+        journal["verify"].append(entry)
+        if not ok:
+            _save(jpath, journal)  # still `verifying`: if the revert below is refused, recover() can retry it
+            r = revert(run_dir)
+            return PromoteResult("reverted" if r.status == "reverted" else "refused",
+                                 f"the real repository did not pass after promotion ({why}); {r.detail}", files)
+        shown.append(why)
+    journal["state"] = "verified"
+    _save(jpath, journal)
+    return PromoteResult("verified", "; ".join(shown) or "nothing to rerun", files)
 
 
 def revert(run_dir: str) -> PromoteResult:

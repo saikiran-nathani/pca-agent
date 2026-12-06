@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import io
 import json
+from argparse import Namespace
+
+import pytest
 
 from pca import cli
 from pca.eval import commands
@@ -48,3 +51,35 @@ def test_text_rendering_summarises_instead_of_dumping_rows():
     runr = {"eval_command": "run", "model": "m", "split": "dev", "items": 1, "fixed": 0,
             "rows": [{"item": "a", "status": "exhausted", "scores": ["fail:1/2", "repeat:0/0"]}]}
     assert "0/1 fixed" in commands.render(runr) and "fail:1/2 repeat:0/0" in commands.render(runr)
+
+
+# Every scorer that takes --split, with the module and function `commands.handle` dispatches it to.
+SCORERS = [("recall", "pca.eval.recall", "cmd_recall"), ("aider-map", "pca.eval.aider_map", "cmd_aider_map"),
+           ("rivals", "pca.board.rivals", "cmd_rivals"), ("oracle", "pca.eval.oracle", "cmd_oracle"),
+           ("sites", "pca.eval.sites", "cmd_sites"), ("candidates", "pca.eval.candidates", "cmd_candidates"),
+           ("selection", "pca.eval.selection", "cmd_selection"), ("intent", "pca.eval.intent_bench", "cmd_intent"),
+           ("pure", "pca.eval.pure_bench", "cmd_pure"), ("fim", "pca.eval.fim", "cmd_fim")]
+
+
+@pytest.mark.parametrize(("sub", "module", "fn"), SCORERS)
+def test_only_eval_run_scores_the_held_out_half(sub, module, fn, monkeypatch):
+    """PLAN 5.4: the held-out half is scored once, by `pca eval run --held-out-once`. The guard was in
+    cmd_run alone, so `pca eval recall --split held-out` scored it and check_env failed afterwards."""
+    calls = []
+    monkeypatch.setattr(f"{module}.{fn}", lambda a, log, *rest, **kw: (calls.append(a.split), ({}, 0))[1])
+    out, code = commands.handle(Namespace(eval_command=sub, split="held-out"), lambda m: None)
+    assert code == commands.EXIT_ERROR and calls == []
+    assert out["error"] == (f"the held-out half is scored once, by `pca eval run --split held-out "
+                            f"--held-out-once` (PLAN 5.4): `pca eval {sub}` does not score it")
+    assert commands.handle(Namespace(eval_command=sub, split="dev"), lambda m: None) == ({}, 0)
+    assert calls == ["dev"]
+
+
+def test_run_and_harvest_still_take_the_held_out_split(monkeypatch):
+    """run is the one scorer of the held-out half; harvest's --split says where new items go."""
+    for name in ("cmd_run", "cmd_harvest"):
+        monkeypatch.setattr(commands, name, lambda a, log, _n=name: ({"called": _n}, 0))
+    assert commands.handle(Namespace(eval_command="run", split="held-out"), lambda m: None) == \
+        ({"called": "cmd_run"}, 0)
+    assert commands.handle(Namespace(eval_command="harvest", split="held-out"), lambda m: None) == \
+        ({"called": "cmd_harvest"}, 0)

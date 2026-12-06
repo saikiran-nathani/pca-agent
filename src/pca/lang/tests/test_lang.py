@@ -76,6 +76,34 @@ def _touch(root: Path, *rels: str) -> None:
 )
 def test_detect(tmp_path: Path, files: tuple[str, ...], expected: str) -> None:
     _touch(tmp_path, *files)
+    if "pyproject.toml" in files:  # a pyproject.toml marks Python only when it declares a project
+        (tmp_path / "pyproject.toml").write_text('[project]\nname = "p"\n')
+    assert detect(str(tmp_path)) == expected
+
+
+@pytest.mark.parametrize(
+    ("pyproject", "beside", "expected"),
+    [
+        ('[tool.ruff]\nline-length = 100\n', ("package.json",), "typescript"),
+        ('[tool.black]\nline-length = 88\n', ("Cargo.toml",), "rust"),
+        ("", ("package.json",), "typescript"),
+        ('[tool.flit.sdist]\ninclude = ["x"]\n', ("package.json",), "typescript"),
+        ('[tool.ruff]\n', ("package.json", "setup.cfg"), "python"),
+        ('[tool.ruff]\n', ("package.json", "setup.py"), "python"),
+        ('[tool.ruff]\n', (), "python"),
+        ('[project]\nname = "p"\n', ("package.json",), "python"),
+        ('[tool.poetry]\nname = "p"\n', ("package.json",), "python"),
+        ('[tool.flit.metadata]\nmodule = "p"\n', ("package.json",), "python"),
+        ("[unclosed\n", ("package.json",), "python"),
+    ],
+)
+def test_detect_reads_the_pyproject(
+    tmp_path: Path, pyproject: str, beside: tuple[str, ...], expected: str
+) -> None:
+    """FX2 (review 4c): a JavaScript or Rust repository that keeps a tool-only pyproject.toml is not
+    Python; one that declares a project, or sits beside setup.py or setup.cfg, still is."""
+    _touch(tmp_path, *beside)
+    (tmp_path / "pyproject.toml").write_text(pyproject)
     assert detect(str(tmp_path)) == expected
 
 

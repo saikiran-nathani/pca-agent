@@ -230,3 +230,41 @@ def test_gateway_over_anthropic_is_remote(tmp_path):
     gw.chat([{"role": "user", "content": "key AKIAABCDEFGHIJKLMNOP"}])
     assert "AKIA" not in json.dumps(seen[0]) and gw.usage.redactions == 1
     assert gw.usage.tokens_sent_off_machine == 11
+
+
+def test_a_backend_that_cannot_pin_temperature_is_never_cached(tmp_path):
+    f = Fake()
+    f.pins_temperature = False
+    g = Gateway(f, cache_dir=str(tmp_path))
+    g.chat(MSG)
+    g.chat(MSG, temperature=0.0, seed=0)
+    g.fim("a", "b")
+    g.fim("a", "b")
+    assert len(f.calls) == 4 and files(tmp_path) == [] and g.usage.cache_hits == 0
+
+
+def test_a_backend_that_says_nothing_is_cached_as_before(tmp_path):
+    f = Fake()
+    assert not hasattr(f, "pins_temperature")
+    g = Gateway(f, cache_dir=str(tmp_path))
+    g.chat(MSG)
+    g.chat(MSG)
+    assert len(f.calls) == 1 and g.usage.cache_hits == 1
+
+
+def test_a_claude_cli_gateway_asks_the_cli_every_time(tmp_path):
+    from types import SimpleNamespace
+
+    from pca.model.claude_cli import ClaudeCliClient
+    runs = []
+    out = json.dumps({"result": "hi", "is_error": False, "stop_reason": "end_turn",
+                      "usage": {"input_tokens": 1, "output_tokens": 1}, "total_cost_usd": 0.0})
+
+    def run(argv, **kw):
+        runs.append(argv)
+        return SimpleNamespace(returncode=0, stdout=out, stderr="")
+
+    g = Gateway(ClaudeCliClient("m", run=run), cache_dir=str(tmp_path))
+    g.chat(MSG)
+    g.chat(MSG)
+    assert len(runs) == 2 and files(tmp_path) == []

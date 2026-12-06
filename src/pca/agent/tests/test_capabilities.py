@@ -132,7 +132,7 @@ def test_python_repositories_pass_the_guard(tmp_path):
     for d in (py, bare, both):
         d.mkdir()
     (py / "pyproject.toml").write_text("")
-    (both / "pyproject.toml").write_text("")
+    (both / "pyproject.toml").write_text('[project]\nname = "p"\n')  # declares a project (FX2)
     (both / "package.json").write_text("{}")
     for d in (py, bare, both):
         assert E._python_only(str(d), "x") is None

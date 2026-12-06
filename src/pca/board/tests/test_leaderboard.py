@@ -233,7 +233,7 @@ def test_kill_column():
         for i, s in enumerate([True, False, None])
     ]
     recs = [row(agent="goose", model=M30), *kills]
-    assert lb.cells(recs)[(M30, "goose")]["kill"] == "yes 1/2"
+    assert lb.cells(recs)[(M30, "goose")]["kill"] == "partly 1/2"
     assert lb.cells([row(agent="goose", model=M30)])[(M30, "goose")]["kill"] == "not measured"
 
 
@@ -311,3 +311,54 @@ def test_the_held_out_section_and_a_dev_only_ladder_comparison():
     text = lb.render(recs, generated="now")
     assert "| `qwen3-coder:30b` alone | 0/1 |" in text  # dev only, newest run per item
     assert "| mm | 1/2 | 10.0 s |" in text and "| **all** | **1/2** |" in text
+
+
+def _kill(i, survived):
+    return {"kind": "rival-kill", "ts": f"k{i}", "agent": "opencode", "model": M30, "item": f"i{i}",
+            "survived": survived}
+
+
+def test_the_kill_cell_says_no_when_nothing_survived():
+    """results/leaderboard.md showed OpenCode as "yes 0/1": the cell said yes whatever the count was."""
+    base = [row(agent="opencode", model=M30)]
+    assert lb.cells([*base, _kill(0, False)])[(M30, "opencode")]["kill"] == "no 0/1"
+    assert lb.cells([*base, _kill(0, True), _kill(1, True)])[(M30, "opencode")]["kill"] == "yes 2/2"
+    assert lb.cells([*base, _kill(0, True), _kill(1, False)])[(M30, "opencode")]["kill"] == "partly 1/2"
+
+
+def test_missing_cells_follow_the_sets_grid():
+    """5a: v1 expects MODELS x AGENTS; a new language's set expects qwen3-coder:30b x AGENTS (PLAN 8.6)."""
+    recs = [row(model=M30, agent=a, item=f"i{i}") for a in lb.AGENTS for i in range(2)]
+    cs = lb.cells(recs, 2)
+    assert lb.missing_cells(cs, "v2-ts") == []
+    assert lb.missing_cells(cs, "v2-rust") == []
+    v1 = lb.missing_cells(cs, "v1")
+    assert len(v1) == 8 and "pca at qwen2.5-coder:1.5b" in v1 and "cline at qwen2.5-coder:7b" in v1
+    assert lb.missing_cells(cs) == v1  # no set named: v1, as before
+    assert lb.missing_cells(lb.cells(recs[:-1], 2), "v2-ts") == ["cline at qwen3-coder:30b"]  # incomplete
+    notes = lb.render(recs, generated="T", expected_items=2, set_name="v2-ts").split("## Notes")[1]
+    assert "Cells not run" not in notes
+
+
+def test_a_cell_mixing_code_versions_or_images_is_named_in_the_notes():
+    """5c: the newest row of each item wins, so one cell can mix code versions and images. No row is
+    dropped; the notes name each distinct value, with its row count."""
+    recs = [
+        row(model=M30, agent="goose", item="a", code="aaaa11112222", image_key="pca-node-env:1"),
+        row(model=M30, agent="goose", item="b", code="bbbb33334444", image_key="pca-node-env:1"),
+        row(model=M30, agent="goose", item="c", code="bbbb33334444", image_key="pca-node-env:2"),
+        row(model=M30, agent="cline", item="a", code="aaaa11112222", image_key="pca-node-env:1"),
+        row(model=M30, agent="cline", item="b", code="aaaa11112222"),
+    ]
+    cs = lb.cells(recs, 3)
+    assert cs[(M30, "goose")]["items"] == 3  # nothing dropped
+    assert cs[(M30, "goose")]["mixed"] == [
+        "code aaaa11112222 (1), bbbb33334444 (2)", "image pca-node-env:1 (2), pca-node-env:2 (1)"]
+    assert cs[(M30, "cline")]["mixed"] == ["image pca-node-env:1 (1), unrecorded (1)"]
+    notes = lb.render(recs, generated="T", expected_items=3).split("## Notes")[1]
+    assert ("- Cells whose rows mix code versions or images (each item's newest row counts; none is dropped): "
+            "goose at `qwen3-coder:30b`: code aaaa11112222 (1), bbbb33334444 (2) and image pca-node-env:1 (2), "
+            "pca-node-env:2 (1); cline at `qwen3-coder:30b`: image pca-node-env:1 (1), unrecorded (1).") in notes
+    same = [row(item="a", code="c1"), row(item="b", code="c1")]  # one code, no image anywhere: no note
+    assert lb.cells(same, 2)[(M7, "pca")]["mixed"] == []
+    assert "mix code versions" not in lb.render(same, generated="T", expected_items=2)

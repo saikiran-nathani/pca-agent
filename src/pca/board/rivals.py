@@ -318,9 +318,21 @@ def _score(checkout: Path, selector: list[str], patch: str, verifier=None) -> tu
     """score_patch's score, and the evidence it rests on (D2, D3). Where the item's tests pass with
     the patch, they run once more without it, so `before` and `after` are this check's own outcomes,
     read by pca.agent.loop._evidence exactly as the loop reads its own. The evidence is {} where the
-    item's tests did not pass with the patch: nothing there can count, so no run is spent on it."""
+    item's tests did not pass with the patch: nothing there can count, so no run is spent on it.
+
+    The loop's rules decide, through the loop's own functions: a target that was skipped or never ran
+    is not a pass (`unverified_targets`), and a regression is any suite test that passed before and does
+    not pass now (`regressions`), carried in the evidence as `regression`."""
     from pca.agent.env import suite_args
-    from pca.agent.loop import _evidence, _failing
+    from pca.agent.loop import (
+        _evidence,
+        recheck_flaky,
+        regressed,
+        regressions,
+        targets_of,
+        unverified_targets,
+    )
+    from pca.lang import for_repo
     if verifier is None:
         from pca.agent.bridge import ContainerVerifier
         verifier = ContainerVerifier(str(checkout))
@@ -330,17 +342,34 @@ def _score(checkout: Path, selector: list[str], patch: str, verifier=None) -> tu
     if sel.status != "pass":
         return {"fixed": False, "selected": sel.status}, {}
     before = verifier(None, selector)
+    lang = for_repo(str(checkout))
+
+    def nodeid(name: str) -> str:
+        return lang.nodeid(name, str(checkout))
+
+    if unverified_targets(targets_of(before, list(selector)), sel, nodeid):  # a skipped target is not a pass (2a)
+        return ({"fixed": False, "selected": "targets not passed"},
+                _evidence("not_fixed", list(selector), before, sel, patch, nodeid))
     suite = suite_args(str(checkout))
     base, after = verifier(None, suite), verifier(patch, suite)
     # The loop's own rule (pca.agent.loop, the whole-suite check): a suite that ended "error" still
-    # lists what failed, and only a test failing with the patch and not without it counts against it.
+    # lists what failed, and a test that passed without the patch and does not pass with it -- failing,
+    # skipped or gone -- counts against it (2c). A newly failing test is rerun once first, and one that
+    # passes is flaky, not a regression (SK 2026-12-05).
+    reg = None
     if after.status not in ("pass", "fail", "error"):
         score = {"fixed": False, "selected": "pass", "suite": after.status}
     else:
-        new = sorted(set(_failing(after)) - set(_failing(base)))
-        score = {"fixed": not new, "selected": "pass", "suite": after.status, "newly_failing": new}
+        reg = recheck_flaky(verifier, patch, base, after, regressions(base, after), nodeid)
+        score = {"fixed": not regressed(reg), "selected": "pass", "suite": after.status,
+                 "newly_failing": reg["failing"]}
+        if reg["flaky"]:
+            score["flaky"] = reg["flaky"]
     status = "fixed" if score["fixed"] else "not_fixed"
-    return score, _evidence(status, list(selector), before, sel, patch)
+    evidence = _evidence(status, list(selector), before, sel, patch, nodeid)
+    if reg is not None:
+        evidence["regression"] = reg
+    return score, evidence
 
 
 def score_patch(checkout: Path, selector: list[str], patch: str, verifier=None) -> dict:

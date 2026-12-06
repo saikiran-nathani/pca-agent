@@ -6,8 +6,10 @@ so the run's merged stdout and stderr is the report (`from_stdout=True`). A node
 `tests/it.rs`) or
 `doctest`, prefixed `MEMBER/` for a workspace member's run (`crates/toml/tests/serde/main.rs`,
 `crates/toml/doctest`); NAME is libtest's test name. Every binary must reach its
-`test result:` line and a nonzero exit must be explained by a failed test (D4); with a selector,
-only exact identity matches are counted (D9).
+`test result:` line and a nonzero exit must be explained by a failed test (D4), command by command:
+a cargo command that exits nonzero without a failed test of its own (a crate that did not compile)
+makes the run a crash even when another command's test failed. With a selector, only exact identity
+matches are counted (D9).
 """
 
 from __future__ import annotations
@@ -79,17 +81,22 @@ _TARGETS = (
     (re.compile(r"^examples/([^/]+)/main\.rs$"), "--example"),
 )
 # Lines the test script echoes into the report, never cargo's: a package marker before each workspace
-# member's command, and one alias per selector target that names a non-target file.
+# member's command, one alias per selector target that names a non-target file, and an exit line
+# (`@@pca-exit RC COMMAND`) after each command that exits nonzero.
 PACKAGE_TAG = "@@pca-package"
 ALIAS_TAG = "@@pca-target"
+EXIT_TAG = "@@pca-exit"
 _PACKAGE_LINE = re.compile(r"^@@pca-package (.+)$")
 _ALIAS_LINE = re.compile(r"^@@pca-target (.+) => (.+)$")
+_EXIT_LINE = re.compile(r"^@@pca-exit (\d+) (.*)$")
 # A file inside a directory target: src/bin/NAME/**, tests/NAME/**, benches/NAME/**, examples/NAME/**.
 _DIR_TARGET = re.compile(r"^(src/bin|tests|benches|examples)/([^/]+)/.+\.rs$")
 _KIND_FLAG = {"src/bin": "--bin", "tests": "--test", "benches": "--bench", "examples": "--example"}
 _NO_BLOCK = "test failed; libtest printed no output block for it"
 # rustc's closing tallies: span-less records that repeat counts, never a diagnostic of their own.
 _TALLY = re.compile(r"^aborting due to |^\d+ warnings? emitted$")
+# read_outcomes' values, mildest first: one identity reported twice keeps its most severe outcome.
+_SEVERITY = {"passed": 0, "skipped": 1, "failed": 2, "errored": 3}
 
 
 class _Case(NamedTuple):
@@ -276,16 +283,25 @@ def _whole(tree: str) -> list[tuple[str, list[str]]]:
     return [(d, ["-p", n]) for d, n in workspace_members(tree)] or [("", [])]
 
 
+def _command_line(argv: list[str]) -> str:
+    """`ARGV || { echo "@@pca-exit $?" 'ARGV'; rc=1; }`: a command that exits nonzero records its own
+    exit code and its text in the report (`$?` there is the command's status), so read_report can
+    tell which command ended without a failed test of its own."""
+    text = shlex.join(argv)
+    return f'{text} || {{ echo "{EXIT_TAG} $?" {shlex.quote(text)}; rc=1; }}'
+
+
 def _script(cmds: list[tuple[str, list[str]]], aliases: dict[str, str] | None = None) -> str:
     """One sh script: stderr merged into stdout, every command run, nonzero if any failed. It first
     echoes `@@pca-target GIVEN => CANONICAL` per alias, then runs each (member, argv), echoing
-    `@@pca-package MEMBER` before it when member is not "" (the root package prints no marker)."""
+    `@@pca-package MEMBER` before it when member is not "" (the root package prints no marker), and
+    `@@pca-exit RC ARGV` after it when it exits nonzero."""
     lines = ["exec 2>&1", "rc=0"]
     lines += [shlex.join(["echo", f"{ALIAS_TAG} {g} => {c}"]) for g, c in (aliases or {}).items()]
     for member, argv in cmds:
         if member:
             lines.append(shlex.join(["echo", f"{PACKAGE_TAG} {member}"]))
-        lines.append(f"{shlex.join(argv)} || rc=1")
+        lines.append(_command_line(argv))
     lines.append("exit $rc")
     return "\n".join(lines) + "\n"
 
@@ -335,15 +351,24 @@ def _failure(test: str, block: list[str] | None) -> Failure:
     return Failure(test=test, kind="failure", message=clip(message, 500), text=clip_tail(text, 2000))
 
 
-def parse_cargo(path: str, aliases: dict[str, str] | None = None) -> list[_Case]:
+def parse_cargo(
+    path: str, aliases: dict[str, str] | None = None, silent: list[str] | None = None
+) -> list[_Case]:
     """Every test line of every binary, in report order. One forward pass over the file.
 
     A `@@pca-package MEMBER` line prefixes the target of every later binary with `MEMBER/`; a
     `@@pca-target GIVEN => CANONICAL` line is stored in `aliases` when given.
 
+    `silent`, when given, receives one description per command that ended without a test outcome
+    of its own: an `@@pca-exit RC ARGV` line with no failed test since the previous exit line (a
+    command that exits 0 has no failed test, so those are exactly this command's), and a
+    `@@pca-package MEMBER` section that holds no binary and no exit line (a report written without
+    exit lines). read_report decides what they mean.
+
     ValueError (a crash, never a zero) when: the file is over CARGO_MAX_BYTES; it has no binary;
-    a binary does not reach its `test result:` line; a summary is unreadable or its passed +
-    failed + ignored differs from the binary's test lines; a result word is unknown.
+    a binary does not reach its `test result:` line (before the next binary, package or exit
+    line, or the end); a summary is unreadable or its passed + failed + ignored differs from the
+    binary's test lines; a result word is unknown.
     """
     size = os.path.getsize(path)  # a missing report raises OSError: a crash
     if size > CARGO_MAX_BYTES:
@@ -356,6 +381,10 @@ def parse_cargo(path: str, aliases: dict[str, str] | None = None) -> list[_Case]
     block: list[str] = []
     binaries = 0
     prefix = ""
+    failed_since_exit = 0  # failed cases since the last @@pca-exit line
+    section: str | None = None  # the open @@pca-package section's member
+    section_seen = False  # that section holds a binary or an exit line
+    found_silent: list[str] = []
     with open(path, encoding="utf-8", errors="replace") as fh:
         for raw in fh:
             line = raw.rstrip("\r\n")
@@ -376,12 +405,25 @@ def parse_cargo(path: str, aliases: dict[str, str] | None = None) -> list[_Case]
                             f"cargo test report {path}: binary {target} has no 'test result:' line "
                             "before the next package (incomplete)"
                         )
-                    prefix = m.group(1) + "/"
+                    if section is not None and not section_seen:
+                        found_silent.append(f"the cargo test command of package {section} ran no test binary")
+                    prefix, section, section_seen = m.group(1) + "/", m.group(1), False
                     continue
                 m = _ALIAS_LINE.match(line)
                 if m is not None:
                     if aliases is not None:
                         aliases[m.group(1)] = m.group(2)
+                    continue
+                m = _EXIT_LINE.match(line)
+                if m is not None:
+                    if target is not None:
+                        raise ValueError(
+                            f"cargo test report {path}: binary {target} has no 'test result:' line "
+                            "before its command exited (incomplete)"
+                        )
+                    if failed_since_exit == 0:
+                        found_silent.append(f"`{m.group(2)}` exited {m.group(1)} with no failed test of its own")
+                    failed_since_exit, section_seen = 0, True
                     continue
             m = _HEADER.match(line)
             if m is not None:
@@ -392,6 +434,7 @@ def parse_cargo(path: str, aliases: dict[str, str] | None = None) -> list[_Case]
                     )
                 target, state, mine, blocks = prefix + (m.group(1) or "doctest"), "run", [], {}
                 binaries += 1
+                section_seen = True
                 continue
             if target is None:
                 continue
@@ -409,6 +452,7 @@ def parse_cargo(path: str, aliases: dict[str, str] | None = None) -> list[_Case]
                     test = f"{target}::{name}"
                     failure = _failure(test, blocks.get(name)) if outcome == "failed" else None
                     cases.append(_Case(target, name, outcome, failure))
+                    failed_since_exit += outcome == "failed"
                 target, state = None, "out"
                 continue
             if state == "run" and line.startswith("test ") and " ... " in line:
@@ -431,8 +475,12 @@ def parse_cargo(path: str, aliases: dict[str, str] | None = None) -> list[_Case]
                     state = "block"
     if target is not None:
         raise ValueError(f"cargo test report {path}: binary {target} has no 'test result:' line (incomplete)")
+    if section is not None and not section_seen:
+        found_silent.append(f"the cargo test command of package {section} ran no test binary")
     if binaries == 0:
         raise ValueError(f"cargo test report {path} has no test binary")
+    if silent is not None:
+        silent += found_silent
     return cases
 
 
@@ -456,13 +504,18 @@ def _tree_rel(path: str, tree: str) -> str:
     return path
 
 
+def _primary(msg: dict[str, Any]) -> dict[str, Any]:
+    """The span with is_primary true, or {} when there is none."""
+    spans = msg.get("spans")
+    if not isinstance(spans, list):
+        return {}
+    return next((s for s in spans if isinstance(s, dict) and s.get("is_primary") is True), {})
+
+
 def _diagnostic(msg: dict[str, Any], tree: str) -> dict[str, Any]:
     """{file, line, code, message} from a compiler-message's `message`: file and line from the
     span with is_primary true ("" and 0 when there is none), code from code.code ("" when null)."""
-    spans = msg.get("spans")
-    primary: dict[str, Any] = {}
-    if isinstance(spans, list):
-        primary = next((s for s in spans if isinstance(s, dict) and s.get("is_primary") is True), {})
+    primary = _primary(msg)
     file = primary.get("file_name")
     line = primary.get("line_start")
     code = msg.get("code")
@@ -483,12 +536,13 @@ def parse_cargo_messages(text: str, tree: str) -> tuple[list[dict[str, Any]], li
     `help`, rustc's span-less tallies, other reasons and non-JSON lines are ignored. A
     compiler-message whose `message` is not an object with a string `level` raises ValueError.
     A diagnostic two compiled units emit is counted once: `--all-targets` builds the lib and its
-    unit-test harness, and both report the same message, so an entry equal to one already in its
-    list is dropped, and first-seen order is kept.
+    unit-test harness, and both report the same message at the same primary span, so an entry
+    whose kind, file, line, primary column, code and message equal one already seen is dropped,
+    and first-seen order is kept. Two diagnostics on one line at different columns are both kept.
     """
     issues: list[dict[str, Any]] = []
     warnings: list[dict[str, Any]] = []
-    seen: set[tuple[str, str, int, str, str]] = set()
+    seen: set[tuple[str, str, int, Any, str, str]] = set()
     for raw in text.splitlines():
         line = raw.strip()
         if not line.startswith("{"):
@@ -512,7 +566,7 @@ def parse_cargo_messages(text: str, tree: str) -> tuple[list[dict[str, Any]], li
         if not msg.get("spans") and _TALLY.match(str(msg.get("message", ""))):
             continue
         diag = _diagnostic(msg, tree)
-        key = (kind, diag["file"], diag["line"], diag["code"], diag["message"])
+        key = (kind, diag["file"], diag["line"], _primary(msg).get("column_start"), diag["code"], diag["message"])
         if key in seen:
             continue
         seen.add(key)
@@ -547,10 +601,13 @@ def _hit(case: _Case, target: str | None, name: str | None) -> bool:
 
 def _tally(
     cases: list[_Case], selector: list[str], aliases: dict[str, str] | None = None
-) -> tuple[dict[str, int], list[Failure]]:
-    """Counts and failures, keeping only exact selector matches (D9). A selector entry that no
-    executed (non-ignored) case answers makes the whole run 0 of 0, which verify reports as no_tests.
-    A target in `aliases` (a non-target file the test command resolved) is matched as its canonical target."""
+) -> tuple[dict[str, int], list[Failure], dict[str, str]]:
+    """Counts, failures and per-test outcomes, keeping only exact selector matches (D9). A selector
+    entry that no executed (non-ignored) case answers makes the whole run 0 of 0 with no outcomes,
+    which verify reports as no_tests. A target in `aliases` (a non-target file the test command
+    resolved) is matched as its canonical target. Outcomes map each counted case's `TARGET::NAME`
+    (the string its Failure.test carries) to passed, failed or skipped; an identity counted twice
+    keeps its most severe outcome."""
     if selector:
         known = aliases or {}
         entries = [(None if t is None else known.get(t, t), n) for t, n in map(split_id, selector)]
@@ -558,16 +615,20 @@ def _tally(
         ran = [c for c in cases if c.outcome != "skipped"]
         for t, n in entries:
             if not any(_hit(c, t, n) for c in ran):
-                return {"total": 0, "failed": 0, "errored": 0, "skipped": 0, "passed": 0}, []
+                return {"total": 0, "failed": 0, "errored": 0, "skipped": 0, "passed": 0}, [], {}
     counts = {"total": len(cases), "failed": 0, "errored": 0, "skipped": 0}
     failures: list[Failure] = []
+    outcomes: dict[str, str] = {}
     for c in cases:
         if c.outcome != "passed":
             counts[c.outcome] += 1
         if c.failure is not None:
             failures.append(c.failure)
+        test = f"{c.target}::{c.name}"
+        if test not in outcomes or _SEVERITY[c.outcome] > _SEVERITY[outcomes[test]]:
+            outcomes[test] = c.outcome
     counts["passed"] = counts["total"] - counts["failed"] - counts["errored"] - counts["skipped"]
-    return counts, failures
+    return counts, failures, outcomes
 
 
 class RustAdapter(Adapter):
@@ -653,12 +714,36 @@ class RustAdapter(Adapter):
     def read_report(
         self, path: str, selector: list[str] | None = None, exit_code: int | None = None
     ) -> tuple[dict[str, int], list[Failure]]:
+        counts, failures, _ = self._read(path, selector, exit_code)
+        return counts, failures
+
+    def read_outcomes(
+        self, path: str, selector: list[str] | None = None, exit_code: int | None = None
+    ) -> dict[str, str]:
+        """`Report.outcomes` (verify finds this method with getattr): each counted test's
+        `TARGET::NAME`, the string its Failure.test carries, -> passed | failed | skipped, under
+        read_report's selector rule; {} when the selector matched nothing. Raises what read_report
+        raises."""
+        return self._read(path, selector, exit_code)[2]
+
+    def _read(
+        self, path: str, selector: list[str] | None, exit_code: int | None
+    ) -> tuple[dict[str, int], list[Failure], dict[str, str]]:
+        """Counts, failures and outcomes from one read of the report."""
         aliases: dict[str, str] = {}
-        cases = parse_cargo(path, aliases)
+        silent: list[str] = []
+        cases = parse_cargo(path, aliases, silent)
         if exit_code not in (None, 0) and not any(c.outcome == "failed" for c in cases):
             raise ValueError(
                 f"cargo test exited {exit_code} but {path} counts no failed test: a build error "
                 "or a crashed binary, so the run is a harness failure"
+            )
+        if exit_code not in (None, 0) and silent:
+            raise ValueError(
+                f"cargo test exited {exit_code} and {path} has a command without a test outcome of "
+                f"its own: {'; '.join(silent)}. A crate that did not compile, or a crashed binary, "
+                "hides its tests, so the run is a harness failure even though another command "
+                "reported a failing test"
             )
         return _tally(cases, selector or [], aliases)
 

@@ -3,7 +3,9 @@
 Stdlib-only at import time. The runner comes from package.json's scripts.test (D22); Vitest and
 Jest run, mocha and node's built-in runner are detected and refused (D21). PCA's node id is
 `FILE::A > B > title` for both runners (D25), and read_report counts only the cases whose file and
-name exactly match the selector (D9).
+name exactly match the selector (D9). The rebuilt command keeps the project's own settings from the
+script's last invocation of its runner: leading TZ, LANG, LC_ALL and NODE_OPTIONS assignments, and
+the --project and --typecheck flags (--config was always kept).
 """
 
 from __future__ import annotations
@@ -46,6 +48,14 @@ JEST_MAX_BYTES = 12 * 1024 * 1024
 SUPPORTED = ("vitest", "jest")
 _LOOKED_FOR = "vitest, jest, mocha, node --test"
 
+# The test script's leading `VAR=value` assignments that reach the rebuilt command; every other one
+# is dropped, as are runner flags other than --config, --project and --typecheck.
+PASSED_ENV = ("TZ", "LANG", "LC_ALL", "NODE_OPTIONS")
+# A script that expands to more runner invocations than this is refused, not expanded.
+MAX_INVOCATIONS = 1000
+# read_outcomes' values, mildest first: one identity reported twice keeps its most severe outcome.
+_SEVERITY = {"passed": 0, "skipped": 1, "failed": 2, "errored": 3}
+
 TEST_PATH = re.compile(r"(^|/)(__tests__|tests?)/|(^|/)[^/]*\.(test|spec)\.[^/]+$")
 
 # V8:  at fn (/abs/file.ts:3:9)  |  at /abs/file.ts:3:9  |  at async fn (file:///abs/file.mjs:3:9)
@@ -87,6 +97,16 @@ _TSC_GLOBAL = re.compile(r"^error (?P<code>TS\d+): (?P<message>.*)$")
 class Runner(NamedTuple):
     name: str  # vitest | jest | mocha | node:test
     config: str | None = None  # the value of --config or -c in the test command
+    flags: tuple[str, ...] = ()  # its --project / --typecheck words, as written
+    env: tuple[tuple[str, str], ...] = ()  # its PASSED_ENV assignments, script order, last wins
+    warnings: tuple[str, ...] = ()  # the script's settings the rebuilt command does not reproduce
+
+
+class _Run(NamedTuple):
+    """One runner invocation the test script makes."""
+
+    runner: Runner  # name, config and flags
+    env: dict[str, str]  # every leading VAR=value in effect for it, the innermost script's last
 
 
 class RunnerError(ValueError):
@@ -108,6 +128,7 @@ class _Case(NamedTuple):
     name: str  # "A > B > title"; "" for a file that failed to run
     outcome: str  # passed | failed | errored | skipped
     failure: Failure | None
+    test: str  # the report name: the string Failure.test carries for this case
 
 
 # ------------------------------------------------------------------------------ the runner
@@ -123,6 +144,27 @@ def _config(args: list[str]) -> str | None:
     return None
 
 
+def _flags(args: list[str]) -> tuple[str, ...]:
+    """The runner flags that pass through, in order: `--project X`, `--project=X`, `--typecheck`,
+    `--typecheck.only` and any one-word `--typecheck...=VALUE`."""
+    out: list[str] = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg == "--project" and i + 1 < len(args):
+            out += [arg, args[i + 1]]
+            i += 2
+            continue
+        if (
+            arg.startswith("--project=")
+            or arg in ("--typecheck", "--typecheck.only")
+            or (arg.startswith("--typecheck") and "=" in arg)
+        ):
+            out.append(arg)
+        i += 1
+    return tuple(out)
+
+
 def _runner_in(words: list[str]) -> Runner | None:
     """The test runner one shell command starts, from its words; None when it starts none."""
     if os.path.basename(words[0]) == "node" and "--test" in words[1:]:
@@ -130,7 +172,7 @@ def _runner_in(words: list[str]) -> Runner | None:
     for i, word in enumerate(words):
         name = _BIN_NAMES.get(word.rsplit("/", 1)[-1])
         if name is not None:
-            return Runner(name, _config(words[i + 1 :]))
+            return Runner(name, _config(words[i + 1 :]), _flags(words[i + 1 :]))
     return None
 
 
@@ -148,34 +190,79 @@ def _script_ref(words: list[str]) -> str | None:
     return None if words[0] == "npm" else rest[0]
 
 
-def _scan(cmd: str, scripts: dict[str, Any], seen: set[str]) -> list[Runner]:
-    """Every runner `cmd` starts, following npm/yarn/pnpm script references once each."""
+def _scan(
+    cmd: str, scripts: dict[str, Any], stack: frozenset[str], memo: dict[str, list[_Run]]
+) -> list[_Run]:
+    """Every runner invocation `cmd` makes, in order, each with the leading assignments in effect
+    for it. npm/yarn/pnpm script references are followed: one already being expanded (in `stack`)
+    is skipped, so a cycle ends; a script expanded before is replayed from `memo` under the new
+    reference's assignments (an assignment inside the script wins over the reference's, as in sh).
+    More than MAX_INVOCATIONS invocations is a RunnerError."""
     lexer = shlex.shlex(cmd, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
     try:
         words = list(lexer)
     except ValueError as exc:
         raise RunnerError(f"cannot parse the test command {cmd!r}: {exc}") from None
-    found: list[Runner] = []
+    found: list[_Run] = []
     segment: list[str] = []
     for word in [*words, ";"]:
         if not word or not set(word) <= _SHELL_PUNCT:
             segment.append(word)
             continue
+        own: dict[str, str] = {}
         while segment and _ENV_ASSIGN.match(segment[0]):
-            segment.pop(0)
+            key, _, value = segment.pop(0).partition("=")
+            own[key] = value
         if segment:
             ref = _script_ref(segment)
             if ref is not None and isinstance(scripts.get(ref), str):
-                if ref not in seen:
-                    seen.add(ref)
-                    found += _scan(scripts[ref], scripts, seen)
+                if ref not in stack:
+                    if ref not in memo:
+                        memo[ref] = _scan(scripts[ref], scripts, stack | {ref}, memo)
+                    found += [r._replace(env={**own, **r.env}) for r in memo[ref]]
             else:
                 hit = _runner_in(segment)
                 if hit is not None:
-                    found.append(hit)
+                    found.append(_Run(hit, own))
+        if len(found) > MAX_INVOCATIONS:
+            raise RunnerError(
+                f"the test command {cmd!r} expands to more than {MAX_INVOCATIONS} runner invocations"
+            )
         segment = []
     return found
+
+
+def _settings(run: _Run) -> list[str]:
+    """The invocation's passed settings as words: `VAR=value` per PASSED_ENV assignment, then flags."""
+    env = [f"{k}={v}" for k, v in run.env.items() if k in PASSED_ENV]
+    return [*env, *run.runner.flags]
+
+
+def _selected(runs: list[_Run], source: str) -> Runner:
+    """The script's LAST invocation of its runner, with that invocation's PASSED_ENV assignments
+    and passed flags. One warning names the distinct settings of the earlier invocations that
+    differ from it (the rebuilt command runs once, under the last one's), and one names each passed
+    variable whose value holds `$` or a backquote, which only a shell could expand: it is dropped."""
+    last = runs[-1]
+    env: list[tuple[str, str]] = []
+    notes: list[str] = []
+    for key, value in last.env.items():
+        if key not in PASSED_ENV:
+            continue
+        if "$" in value or "`" in value:
+            notes.append(f"{source}: {key}={value} needs a shell to expand, so the run does not get it")
+        else:
+            env.append((key, value))
+    mine = _settings(last)
+    others = list(dict.fromkeys(" ".join(_settings(r)) or "no settings" for r in runs[:-1]
+                                if _settings(r) != mine))
+    if others:
+        notes.insert(0, (
+            f"{source} runs {last.runner.name} {len(runs)} times; PCA runs it once, with the last "
+            f"invocation's settings ({' '.join(mine) or 'no settings'}), not with: {', '.join(others)}"
+        ))
+    return last.runner._replace(env=tuple(env), warnings=tuple(notes))
 
 
 def _describe(runner: Runner) -> str:
@@ -206,15 +293,16 @@ def resolve_runner(tree: str) -> Runner:
     cmd = scripts.get("test")
     if isinstance(cmd, str) and cmd.strip():
         source = f"scripts.test {cmd!r}"
-        found = list(dict.fromkeys(_scan(cmd, scripts, {"test"})))
+        runs = _scan(cmd, scripts, frozenset({"test"}), {})
+        found = list(dict.fromkeys(Runner(r.runner.name, r.runner.config) for r in runs))
         if not found:
             raise RunnerError(
                 f"{source} runs no test runner PCA recognises (looked for {_LOOKED_FOR})"
             )
         if len(found) > 1:
-            runs = ", ".join(_describe(r) for r in found)
-            raise RunnerError(f"{source} is ambiguous: it runs {runs}; PCA needs exactly one runner")
-        return _supported(found[0], source)
+            names = ", ".join(_describe(r) for r in found)
+            raise RunnerError(f"{source} is ambiguous: it runs {names}; PCA needs exactly one runner")
+        return _supported(_selected(runs, source), source)
     deps: dict[str, Any] = {}
     for key in ("dependencies", "devDependencies"):
         if isinstance(pkg.get(key), dict):
@@ -329,13 +417,14 @@ def _jest_cases(path: str) -> list[_Case]:
             name = _jest_name(test)
             status = test.get("status")
             if status == "passed":
-                cases.append(_Case(file, name, "passed", None))
+                cases.append(_Case(file, name, "passed", None, f"{file}::{name}"))
             elif status == "failed":
                 any_failed = True
                 messages = test.get("failureMessages") or []
-                cases.append(_Case(file, name, "failed", _failure(f"{file}::{name}", "failure", messages)))
+                failure = _failure(f"{file}::{name}", "failure", messages)
+                cases.append(_Case(file, name, "failed", failure, failure.test))
             elif status in _JEST_SKIPPED:
-                cases.append(_Case(file, name, "skipped", None))
+                cases.append(_Case(file, name, "skipped", None, f"{file}::{name}"))
             else:
                 raise ValueError(f"Jest report {path}: unknown status {status!r} for {file}::{name}")
         err = entry.get("testExecError")
@@ -343,7 +432,7 @@ def _jest_cases(path: str) -> list[_Case]:
             err = err if isinstance(err, dict) else {}
             sources = (entry.get("message"), entry.get("failureMessage"), err.get("stack"), err.get("message"))
             text = next((s for s in sources if s), "the file failed to run and Jest gave no message")
-            cases.append(_Case(file, "", "errored", _failure(file, "error", [text])))
+            cases.append(_Case(file, "", "errored", _failure(file, "error", [text]), file))
     return cases
 
 
@@ -362,19 +451,23 @@ def _vitest_cases(path: str) -> list[_Case]:
                     continue
                 message = clip(found.get("message", ""), 500)
                 failure = Failure(test=test, kind=kind, message=message, text=clip_tail(found.text or "", 2000))
-                cases.append(_Case(file, name, outcome, failure))
+                cases.append(_Case(file, name, outcome, failure, test))
                 break
             else:
                 outcome = "skipped" if case.find("skipped") is not None else "passed"
-                cases.append(_Case(file, name, outcome, None))
+                cases.append(_Case(file, name, outcome, None, test))
     return cases
 
 
-def _tally(cases: list[_Case], selector: list[str]) -> tuple[dict[str, int], list[Failure]]:
-    """Counts and failures of `cases`, keeping only exact selector matches (D9).
+def _tally(
+    cases: list[_Case], selector: list[str]
+) -> tuple[dict[str, int], list[Failure], dict[str, str]]:
+    """Counts, failures and per-test outcomes of `cases`, keeping only exact selector matches (D9).
 
-    A selector entry that no executed case answers makes the whole run 0 of 0, which verify
-    reports as no_tests. A file that failed to run (name "") answers every entry for that file.
+    A selector entry that no executed case answers makes the whole run 0 of 0 with no outcomes,
+    which verify reports as no_tests. A file that failed to run (name "") answers every entry for
+    that file. Outcomes map each counted case's report name (`_Case.test`, the string Failure.test
+    carries) to its outcome; a name counted twice keeps its most severe outcome.
     """
     if selector:
         entries = [_split(e) for e in selector]
@@ -391,16 +484,19 @@ def _tally(cases: list[_Case], selector: list[str]) -> tuple[dict[str, int], lis
         broken = {c.file for c in ran if c.name == ""}
         for f, n in entries:
             if not (f in ran_files if n is None else (f, n) in ran_pairs or f in broken):
-                return {"total": 0, "failed": 0, "errored": 0, "skipped": 0, "passed": 0}, []
+                return {"total": 0, "failed": 0, "errored": 0, "skipped": 0, "passed": 0}, [], {}
     counts = {"total": len(cases), "failed": 0, "errored": 0, "skipped": 0}
     failures: list[Failure] = []
+    outcomes: dict[str, str] = {}
     for c in cases:
         if c.outcome != "passed":
             counts[c.outcome] += 1
         if c.failure is not None:
             failures.append(c.failure)
+        if c.test not in outcomes or _SEVERITY[c.outcome] > _SEVERITY[outcomes[c.test]]:
+            outcomes[c.test] = c.outcome
     counts["passed"] = counts["total"] - counts["failed"] - counts["errored"] - counts["skipped"]
-    return counts, failures
+    return counts, failures, outcomes
 
 
 # ------------------------------------------------------------------------- static checks
@@ -559,11 +655,12 @@ class TypeScriptAdapter(Adapter):
         names = list(dict.fromkeys(n for _, n in entries if n is not None))
         by_name = bool(names) and all(n is not None for _, n in entries)
         config = ["--config", runner.config] if runner.config else []
+        flags = list(runner.flags)  # right after the subcommand: a flag always follows them
         exe = os.path.join(tree, "node_modules", ".bin", runner.name)
         if runner.name == "vitest":
             report = os.path.join(report_dir, "vitest.xml")
             argv = [
-                exe, "run", "--reporter=junit", f"--outputFile={report}",
+                exe, "run", *flags, "--reporter=junit", f"--outputFile={report}",
                 "--pool=forks", "--maxWorkers=1", "--no-file-parallelism",  # one worker process
                 *config, *files,
             ]
@@ -571,13 +668,13 @@ class TypeScriptAdapter(Adapter):
         else:
             report = jest_report_path(report_dir, tree)
             argv = [
-                exe, "--ci", "--runInBand", "--json", f"--outputFile={report}",
+                exe, *flags, "--ci", "--runInBand", "--json", f"--outputFile={report}",
                 *config, *(js_regex(f) for f in files),
             ]
             pattern = _anchored([n.replace(" > ", " ") for n in names]) if by_name else ""
         if pattern:
             argv += ["-t", pattern]
-        return TestCommand(argv=argv, env=_env(home), report=report)
+        return TestCommand(argv=argv, env={**_env(home), **dict(runner.env)}, report=report)
 
     def prepare_tree(self, tree: str) -> None:
         """A node_modules of the tree's own: a real directory whose entries link into the image's
@@ -610,15 +707,31 @@ class TypeScriptAdapter(Adapter):
     def read_report(
         self, path: str, selector: list[str] | None = None, exit_code: int | None = None
     ) -> tuple[dict[str, int], list[Failure]]:
+        counts, failures, _ = self._read(path, selector, exit_code)
+        return counts, failures
+
+    def read_outcomes(
+        self, path: str, selector: list[str] | None = None, exit_code: int | None = None
+    ) -> dict[str, str]:
+        """`Report.outcomes` (verify finds this method with getattr): each counted case's report
+        name, the string its Failure.test carries (`FILE::A > B > title`, or `FILE` for a file that
+        failed to run), -> passed | failed | errored | skipped, under read_report's selector rule;
+        {} when the selector matched nothing. Raises what read_report raises."""
+        return self._read(path, selector, exit_code)[2]
+
+    def _read(
+        self, path: str, selector: list[str] | None, exit_code: int | None
+    ) -> tuple[dict[str, int], list[Failure], dict[str, str]]:
+        """Counts, failures and outcomes from one read of the report."""
         cases = _vitest_cases(path) if path.endswith(".xml") else _jest_cases(path)
-        counts, failures = _tally(cases, selector or [])
+        counts, failures, outcomes = _tally(cases, selector or [])
         # A worker that dies mid-run (V8's heap-limit abort) can leave a report that still says
         # every test passed while the runner exits 1 (measured on Vitest, t15-measure.md section 9).
         # A nonzero exit that no counted failure explains is a crash, never a pass.
         if exit_code not in (None, 0) and not counts["failed"] and not counts["errored"]:
             raise ValueError(f"the runner exited {exit_code} but its report counts no failure: "
                              "an unexplained exit, scored as a crash")
-        return counts, failures
+        return counts, failures, outcomes
 
     def test_name(self, line: str) -> str | None:
         """The title of an `it(...)` or `test(...)` call opened on this line (also `.only`/`.skip`)."""

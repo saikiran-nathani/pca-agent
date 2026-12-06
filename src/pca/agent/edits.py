@@ -140,6 +140,16 @@ def _file_lang(path: str, lang: Adapter) -> Adapter | None:
     return a if a is not None and a.syntax_module else None
 
 
+# What a span's folded doc is called, by adapter name: the words pca.agent.loop's instructions use for
+# the same marker (a test pins that they agree). Any other adapter's is Python's.
+DOC_WORDS = {"typescript": "doc comment", "rust": "doc comment"}
+
+
+def doc_word(lang: Adapter) -> str:
+    """What a folded doc is called in `lang`: "doc comment" for TypeScript and Rust, else "docstring"."""
+    return DOC_WORDS.get(lang.name, "docstring")
+
+
 def _syntax_problem(text: str, path: str, a: Adapter | None) -> str:
     """Where `text` stops being valid in `a`'s language, or "" (always "" when `a` is None).
     CPython's compile() is Python's second check and runs only for Python files."""
@@ -266,8 +276,9 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
                 ):
                     new = restored  # the marker was dropped: the original docstring goes back (results/13)
                 else:
-                    return PatchResult(False, detail=f"EDIT {n}: span [{n:02d}] showed its docstring as {ELIDED}. "
-                                                     "Keep that line exactly as it is; PCA restores the docstring.")
+                    doc = doc_word(file_lang or lang)
+                    return PatchResult(False, detail=f"EDIT {n}: span [{n:02d}] showed its {doc} as {ELIDED}. "
+                                                     f"Keep that line exactly as it is; PCA restores the {doc}.")
             lines[c.start - 1:c.end] = new.splitlines(keepends=True)
             ids.append(n)
         after = "".join(lines)

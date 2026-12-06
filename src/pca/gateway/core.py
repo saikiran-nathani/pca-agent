@@ -175,7 +175,10 @@ class Gateway:
             raise
 
     def _run(self, kind, payload, call, max_tokens, temperature, seed, stop, format=None) -> Completion:
-        deterministic = temperature == 0.0 or seed is not None
+        # A backend that cannot pin its sampling (the Claude CLI ignores temperature and seed) is
+        # never cached: a cached answer would replay one sample as if it were the only one.
+        pinned = getattr(self.client, "pins_temperature", True)
+        deterministic = pinned and (temperature == 0.0 or seed is not None)
         key = self._key(kind, payload, max_tokens, temperature, seed, stop, format)
         if self.cache and deterministic:
             hit = self._read(key)

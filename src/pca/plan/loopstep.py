@@ -3,6 +3,11 @@ that `pca promote` accepts. Nothing is written outside the run folder.
 
     fix_with_plan(...)   the plan alone (feature multi-node)
     fix_then_plan(...)   the plain loop first, the plan only when the loop is exhausted (multi-node-fallback)
+
+What a plan saves is what was checked (2e): each step takes every in-file test edit out of its patch on the host,
+as the loop does, before anything measures it, and carries those protected texts forward, so the check node and
+final.diff see the same bytes. A run with a whole-suite check writes RUN/suite-baseline.json as the loop does,
+and `pca promote` reruns the whole suite against it.
 """
 from __future__ import annotations
 
@@ -14,17 +19,27 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from pca.agent.bridge import VerifierUnavailable
+from pca.agent.bridge import VerifierUnavailable, protect_patch
 from pca.agent.edits import _diff, build_patch, parse_creates, parse_edits
 from pca.agent.loop import (
     Attempt,
     FixResult,
     _evidence,
     _failure_text,
+    _read_report,
+    _read_text,
     _write_json,
     build_prompt,
+    describe_flaky,
+    describe_regression,
+    describe_targets,
     fix,
     nodeid_from_junit,
+    recheck_flaky,
+    regressed,
+    regressions,
+    targets_of,
+    unverified_targets,
 )
 from pca.context.spans import build_context, index
 from pca.lang import for_repo
@@ -52,6 +67,23 @@ def overlay_diff(repo: str, files: dict[str, str]) -> str:
 
 def _failing(r) -> list[str]:
     return [f.test for f in r.failures]
+
+
+def _protect(repo: str, pr) -> list[str]:
+    """Take every in-file test edit out of `pr` in place, as the loop does (D8): `pr.patch` becomes the protected
+    patch and `pr.after` its texts, so what the step verifies is what it carries forward. A file whose protected
+    text is the repository's leaves `pr.after`, as `build_patch` leaves out a file it reverts. The findings, one
+    per protected range; [] when the patch touched no in-file test, and `pr` is then unchanged."""
+    guarded = protect_patch(repo, pr.patch)
+    if guarded.findings:
+        pr.patch = guarded.patch
+        for p, text in guarded.texts.items():
+            orig = os.path.join(repo, p)
+            if os.path.exists(orig) and _read_text(orig) == text:
+                pr.after.pop(p, None)
+            else:
+                pr.after[p] = text
+    return guarded.findings
 
 
 # How the loop and a plan node word a prompt that no budget made fit: the one attempt that asked no model.
@@ -104,16 +136,31 @@ def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None,
         rep = verify(patch, selector)
         if not rep.ok:
             return StepResult(False, detail=f"the selected tests do not pass: {rep.passed} of {rep.total} ({rep.status})")
-        if suite is not None and suite_base is not None:
+        if rep.outcomes:  # a target that was skipped or never ran is not a pass (2a); the base run is cached
+            unverified = unverified_targets(targets_of(verify("", selector), selector), rep,
+                                            lambda n: lang.nodeid(n, repo))
+            if unverified:
+                return StepResult(False, detail="the selected tests report pass, but " + describe_targets(unverified))
+        checked = suite is not None and suite_base is not None
+        flaky: list[str] = []
+        if checked:
             full = verify(patch, suite)
-            broke = sorted(set(_failing(full)) - set(_failing(suite_base)))
             if full.status not in ("pass", "fail", "error"):
                 return StepResult(False, detail=f"the whole suite did not complete ({full.status})")
-            if broke:
-                return StepResult(False, detail=f"breaks {len(broke)} test(s) that passed before: {', '.join(broke[:6])}")
+            # A newly failing test is rerun once before it counts (SK 2026-12-05); one that passes is flaky.
+            reg = recheck_flaky(verify, patch, suite_base, full, regressions(suite_base, full),
+                                lambda n: lang.nodeid(n, repo))
+            if regressed(reg):
+                return StepResult(False, detail=f"breaks tests that passed before: {describe_regression(reg)}")
+            flaky = reg["flaky"]
         if reports is not None:
             reports["check"] = rep  # the selected-test report of the patch that passed the check
-        return StepResult(True, {}, 0, "the selected tests pass and the suite does not regress")
+            if flaky:
+                reports["flaky"] = flaky
+        # Only a whole-suite check that ran and lost nothing may say the suite does not regress (1a).
+        detail = ("the selected tests pass and the suite does not regress" if checked
+                  else "the selected tests pass; no whole-suite check ran")
+        return StepResult(True, {}, 0, detail + (f" ({describe_flaky(flaky)})" if flaky else ""))
 
     def budget_spent(node_id: str, tried: int) -> str:
         log(f"{node_id}: the attempt budget is spent ({calls.limit} model calls)")
@@ -160,7 +207,15 @@ def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None,
                 feedback = f"it was refused: {pr.detail}"
                 log(f"{inp.nodes[0].id} attempt {k}: refused")
                 continue
+            protected = _protect(repo, pr)  # 2e: the bytes verified below are the bytes kept and saved
             changed = {p: t for p, t in pr.after.items() if inp.files.get(p) != t}
+            if protected:
+                log(f"{inp.nodes[0].id} attempt {k}: {len(protected)} in-file test range(s) kept as in the repository")
+                if not changed:
+                    feedback = ("it was refused: the patch changed only test code, which is kept as in the repository: "
+                                + "; ".join(protected) + ". Fix the code under test; the tests stay as they are.")
+                    log(f"{inp.nodes[0].id} attempt {k}: refused, only test code changed")
+                    continue
             report = verify(pr.patch, selector)
             log(f"{inp.nodes[0].id} attempt {k}: {report.status}, {report.passed} passing")
             if report.ok:
@@ -303,7 +358,14 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
     if baseline.status not in ("fail", "error"):
         return FixResult("baseline_error", run_dir, [], detail=f"{baseline.status}: {baseline.detail}")
     # `suite` is [] for a project with no addopts to carry: that is the whole suite, not "no check".
-    suite_base = verifier(None, suite) if suite is not None else None
+    suite_base = None
+    if suite is not None:  # kept as the loop keeps it: `pca promote` reruns the whole suite against this file
+        sb_path = os.path.join(run_dir, "suite-baseline.json")
+        if os.path.exists(sb_path):  # a resumed run: the baseline it already measured, not a second run
+            suite_base = _read_report(sb_path)
+        else:
+            suite_base = verifier(None, suite)
+            _write_json(sb_path, suite_base.to_dict())
     suite_note = None
     if suite_base is not None and not usable_suite_base(suite_base):
         suite_note = f"off: baseline {suite_base.status}"
@@ -340,9 +402,12 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
     after = reports.get("check")
     if patch and after is None:  # a plan resumed past its check node: verify the final patch once
         after = verifier(patch, selector)
-    evidence = _evidence(status, selector, baseline, after, patch)
+    lang = for_repo(repo)
+    evidence = _evidence(status, selector, baseline, after, patch, nodeid=lambda n: lang.nodeid(n, repo))
     tier, checked_by = tier_of(evidence), checked_by_of(evidence)
     regression = {"checked": suite_base is not None, "regressed_attempts": []}
+    if reports.get("flaky"):  # the checked patch's suite tests that failed once and passed on their rerun
+        regression["flaky"] = list(reports["flaky"])
     _stamp(run_dir, {"tier": tier, "checked_by": checked_by, "evidence": evidence, "regression": regression})
     return FixResult(status, run_dir, attempts, final_patch=patch, detail=detail, tier=tier,
                      checked_by=checked_by, evidence=evidence, regression=regression)
@@ -364,8 +429,10 @@ def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4,
     not from the loop's best partial patch: that is the plan that was measured.
 
     The run's attempt budget is what the two are allowed alone: `max_attempts + max_nodes * attempts_per_node`
-    model calls, 4 + 6 x 2 = 16 at the defaults. The plan gets what the loop left (12 after an exhausted loop),
-    counted on disk (`CallBudget`), so a resumed run cannot spend it twice. Any other ending of the loop --
+    model calls, 4 + 3 x 2 = 10 at the default FALLBACK_NODES = 3 that every caller passes. The plan gets what
+    the loop left (6 after an exhausted loop), counted on disk (`CallBudget`), so a resumed run cannot spend it
+    twice. The node count and attempts per node are the run's own, written to `plan-settings.json` when the run
+    starts: a resume with another `--plan-nodes` cannot change the budget. Any other ending of the loop --
     fixed, unseeded, out of time, a baseline that does not fail -- is the run's ending: the plan would start
     from the same failure and the same budget of time.
 
@@ -378,6 +445,14 @@ def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4,
     `fallback` come from the run's folders, not from this process, so a resumed run reports what the whole run
     did; `loop_seconds` and `plan_seconds` are this process's."""
     t0 = time.monotonic()
+    os.makedirs(run_dir, exist_ok=True)
+    settings_path = os.path.join(run_dir, "plan-settings.json")
+    if resume and os.path.exists(settings_path):
+        with open(settings_path, encoding="utf-8") as fh:
+            settings = json.load(fh)
+    else:  # the run's own plan settings, fixed as it starts
+        settings = {"max_nodes": max_nodes, "attempts_per_node": attempts_per_node}
+        _write_json(settings_path, settings)
     r = fix(repo, selector, propose, verifier, run_dir, max_attempts=max_attempts, budget=budget, suite=suite,
             resume=resume, log=log)
     if r.status != "exhausted":
@@ -388,7 +463,8 @@ def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4,
     sub = os.path.join(run_dir, "plan")
     fb = st.get("fallback") or {}
     # Fixed when the plan first starts, from the arguments the run started with: a resume cannot change it.
-    left = fb.get("max_calls", st.get("max_attempts", max_attempts) + max_nodes * attempts_per_node - len(r.attempts))
+    left = fb.get("max_calls", st.get("max_attempts", max_attempts)
+                  + settings["max_nodes"] * settings["attempts_per_node"] - len(r.attempts))
     info = {"loop_status": r.status, "loop_attempts": len(r.attempts),
             # one answered model call per attempt, except an attempt refused because no prompt fit the window
             "loop_calls": sum(1 for a in r.attempts if not a.detail.startswith(_WINDOW)),

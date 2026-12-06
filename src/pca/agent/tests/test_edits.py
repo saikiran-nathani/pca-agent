@@ -271,3 +271,57 @@ def test_deleting_a_function_with_a_folded_docstring_is_a_deletion_not_a_refusal
     pr = build_patch(str(tmp_path), ctx.chosen, [(n, "LIMIT = 3")])  # replaced: no def gone, no marker
     assert pr.ok, pr.detail
     assert "def gone" not in pr.after["m.py"] and "Doc." not in pr.after["m.py"] and "LIMIT = 3" in pr.after["m.py"]
+
+
+# -- the folded-doc refusal names the language's comment form (FX7) ------------------------------
+
+_TS_DOC = "/**\n * Doc.\n *\n * a\n * b\n * c\n */\nexport function f(x: number): number {\n  return x - 1\n}\n"
+_RS_DOC = "/// Doc.\n///\n/// a\n/// b\n/// c\n/// d\npub fn f(x: i32) -> i32 {\n    x - 1\n}\n"
+_MARKERS = {"package.json": "{}\n", "Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\n'}
+
+
+@pytest.mark.parametrize(("marker", "path", "src", "rewrite", "module"), [
+    ("package.json", "src/m.ts", _TS_DOC, "export function f(x: number): number {\n  return x + 1\n}",
+     "pca.lang.typescript_syntax"),
+    ("Cargo.toml", "src/lib.rs", _RS_DOC, "pub fn f(x: i32) -> i32 {\n    x + 1\n}", "pca.lang.rust_syntax"),
+])
+def test_the_folded_doc_refusal_names_the_languages_comment_form(tmp_path, monkeypatch, marker, path, src,
+                                                                rewrite, module):
+    import importlib
+
+    from pca.context.spans import ELIDED, Chosen, elide
+    (tmp_path / marker).write_text(_MARKERS[marker])
+    (tmp_path / "src").mkdir()
+    (tmp_path / path).write_text(src)
+    s = next(s for s in index(str(tmp_path)).spans if s.name == "f")
+    folded = elide(s)
+    assert folded is not None
+    chosen = [Chosen(s, 1, "test", folded, s.start, s.end, 1, elided=True)]
+    # Today TypeScript's and Rust's restore_docstring succeed whenever the rewrite still defines the
+    # name, so the refusal is reached only when restoring fails: make it fail.
+    monkeypatch.setattr(importlib.import_module(module), "restore_docstring", lambda *a, **k: None)
+    pr = build_patch(str(tmp_path), chosen, [(1, rewrite)])
+    assert not pr.ok
+    assert pr.detail == (f"EDIT 1: span [01] showed its doc comment as {ELIDED}. "
+                         "Keep that line exactly as it is; PCA restores the doc comment.")
+
+
+def test_the_python_folded_doc_refusal_is_unchanged(tmp_path):
+    from pca.context.spans import ELIDED
+    src = 'def f(x):\n    """Doc.\n\n    a\n    b\n    c\n    d\n    """\n    return x - 1\n'
+    (tmp_path / "m.py").write_text(src)
+    ctx = build_context(index(str(tmp_path)), traceback="m.py:9: AssertionError")
+    n = next(i for i, c in enumerate(ctx.chosen, 1) if c.span.name == "f")
+    pr = build_patch(str(tmp_path), ctx.chosen, [(n, "class f:\n    x = 1")])
+    assert pr.detail == (f"EDIT {n}: span [{n:02d}] showed its docstring as {ELIDED}. "
+                         "Keep that line exactly as it is; PCA restores the docstring.")
+
+
+def test_the_refusal_and_the_prompt_name_the_same_comment_form():
+    from types import SimpleNamespace
+
+    from pca.agent import loop
+    from pca.agent.edits import doc_word
+    for name in ("python", "typescript", "rust"):
+        assert doc_word(SimpleNamespace(name=name)) == loop._WORDING[name].doc
+    assert doc_word(SimpleNamespace(name="go")) == "docstring"

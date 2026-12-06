@@ -119,6 +119,21 @@ def test_measure(repo):
     assert snap() == before
 
 
+@pytest.mark.parametrize("files", [
+    {"a.json": '{"k": 1}\n', "b.py": "def f():\n    return 1\n"},
+    {"package.json": '{"name": "d"}\n', "src/m.ts": "export function hello(): number {\n  return 1;\n}\n"},
+])
+def test_measure_edits_a_parsed_source_file_not_a_config_file(tmp_path, files):
+    # The first indexed path sorts before the source file and is a JSON config file. The one-edit
+    # timing must re-parse a source file: an edited JSON file stops parsing and drops out of the index.
+    r = tmp_path / "repo"
+    for rel, text in files.items():
+        (r / rel).parent.mkdir(parents=True, exist_ok=True)
+        (r / rel).write_text(text)
+    m = measure(str(r))
+    assert m["files"] == 2
+
+
 def test_empty_repo(tmp_path):
     r = tmp_path / "empty"
     r.mkdir()
@@ -228,7 +243,7 @@ def test_old_schema_rebuilt(tmp_path):
     r.mkdir()
     p = ProjectIndex.open(str(r), str(db))
     assert p._conn.execute("SELECT COUNT(*) FROM symbols").fetchone()[0] == 0
-    assert p._conn.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert p._conn.execute("PRAGMA user_version").fetchone()[0] == 4
     p.close()
 
 

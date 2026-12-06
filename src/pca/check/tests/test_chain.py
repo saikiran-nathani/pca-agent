@@ -1,5 +1,8 @@
 import difflib
+import json
 from types import SimpleNamespace
+
+import pytest
 
 from pca.check import chain
 from pca.check.chain import find_flaky, run_static, tamper_findings, validate_new_tests
@@ -181,3 +184,71 @@ def test_type_issues_relative_import_package_file():
     issues, notes = chain.type_issues(before, after)
     assert notes == []
     assert [i.code for i in issues] == ["mypy-assignment"]
+
+
+# -- FX7: the check cache knows the tool's version; a broken quarantine file is an error ----------
+
+F821 = [{"code": "F821", "message": "Undefined name `y`", "location": {"row": 1}}]
+
+
+def _fake_ruff(path, version, issues, log=None):
+    """A ruff stand-in: `--version` prints `version` (or exits 1 when it is None); a check prints `issues`."""
+    head = "exit 1" if version is None else f"echo 'ruff {version}'; exit 0"
+    count = f"echo run >> '{log}'\n" if log else ""
+    path.write_text(f"#!/bin/sh\nif [ \"$1\" = --version ]; then {head}; fi\n{count}cat >/dev/null\n"
+                    f"echo '{json.dumps(issues)}'\nexit {1 if issues else 0}\n")
+    path.chmod(0o755)
+    return str(path)
+
+
+def test_a_cached_ruff_verdict_does_not_survive_a_ruff_upgrade(monkeypatch, tmp_path):
+    cache = chain.CheckCache(tmp_path / "c.sqlite")
+    files = {"a.py": "x = y\n"}
+    old = _fake_ruff(tmp_path / "ruff-old", "0.1.0", [])
+    monkeypatch.setattr(chain, "_find_ruff", lambda: old)
+    assert run_static(files, cache=cache).ok
+    new = _fake_ruff(tmp_path / "ruff-new", "0.2.0", F821)
+    monkeypatch.setattr(chain, "_find_ruff", lambda: new)
+    assert [i.code for i in run_static(files, cache=cache).issues] == ["F821"]
+    # The key is the version, not the path: another binary of the same version reuses the verdict.
+    same = _fake_ruff(tmp_path / "ruff-same", "0.2.0", [])
+    monkeypatch.setattr(chain, "_find_ruff", lambda: same)
+    assert [i.code for i in run_static(files, cache=cache).issues] == ["F821"]
+
+
+def test_a_ruff_that_cannot_say_its_version_is_never_cached(monkeypatch, tmp_path):
+    cache = chain.CheckCache(tmp_path / "c.sqlite")
+    log = tmp_path / "runs.log"
+    mute = _fake_ruff(tmp_path / "ruff-mute", None, [], log=log)
+    monkeypatch.setattr(chain, "_find_ruff", lambda: mute)
+    run_static({"a.py": "x = 1\n"}, cache=cache)
+    run_static({"a.py": "x = 1\n"}, cache=cache)
+    assert log.read_text().count("run") == 2
+
+
+def test_the_mypy_cache_key_moves_with_the_mypy_version(monkeypatch, tmp_path):
+    cache = chain.CheckCache(tmp_path / "c.sqlite")
+    monkeypatch.setattr(chain, "_find_ruff", lambda: None)
+    versions = {"/fake/mypy-old": "mypy 1.0.0", "/fake/mypy-new": "mypy 2.0.0"}
+    monkeypatch.setattr(chain, "_tool_version", lambda binary: versions.get(binary or "", ""))
+    found = {"/fake/mypy-old": [], "/fake/mypy-new": [chain.Issue("a.py", 1, "mypy-assignment", "m")]}
+    kw: dict = {"before": {"a.py": "x: int = 1\n"}, "types": True, "cache": cache}
+    for binary in found:
+        monkeypatch.setattr(chain, "_find_mypy", lambda b=binary: b)
+        monkeypatch.setattr(chain, "type_issues", lambda before, after, b=binary: (found[b], []))
+        assert run_static({"a.py": "x: int = 2\n"}, **kw).issues == found[binary]
+
+
+def test_an_unreadable_quarantine_file_is_an_error_not_an_empty_list(tmp_path):
+    p = tmp_path / "q.json"
+    p.write_text("{not json")
+    q = chain.Quarantine(p)
+    with pytest.raises(chain.QuarantineCorrupt, match=r"q\.json"):
+        q.list()
+    with pytest.raises(chain.QuarantineCorrupt):
+        q.add({"t::a"})
+    assert p.read_text() == "{not json"  # nothing was overwritten
+    p.write_text("[1, 2]")
+    with pytest.raises(chain.QuarantineCorrupt, match="not a JSON object"):
+        _ = "t::a" in q
+    assert chain.Quarantine(tmp_path / "absent.json").list() == {}

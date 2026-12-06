@@ -402,3 +402,57 @@ def test_summarize_rows_reports_what_went_wrong_not_just_the_score():
     assert s["temperatures"] == [None] and s["tokens_missing"] == 0
     rows[0]["proxy"] = {**proxy, "tokens_missing": 2}
     assert R.summarize_rows(rows)[0]["tokens_missing"] == 2  # an undercount is reported, never hidden
+
+
+def test_score_patch_a_skipped_target_is_not_fixed(tmp_path):
+    """2a (review 2026-12-05): the item's tests "pass" because the target was skipped."""
+    skipped = Report(status="pass", applied=True, skipped=1, total=1, outcomes={"t::sel": "skipped"})
+    v = FakeVerifier(skipped, _report("fail", ["old"]), _report("fail", ["old"]))
+    score, evidence = R._score(tmp_path, ["t::sel"], PATCH, verifier=v)
+    assert score == {"fixed": False, "selected": "targets not passed"}
+    assert evidence["after"] == {"t::sel": "skipped"} and evidence["after_from"] == "outcomes"
+
+
+def test_score_patch_suite_tests_that_skip_or_vanish_are_a_regression(tmp_path):
+    """2c (review 2026-12-05): 3/3 passing -> 1 passing + 2 skipped was "nothing new failing"."""
+    v = FakeVerifier(_report("pass"), Report(status="pass", applied=True, passed=3, total=3),
+                     Report(status="pass", applied=True, passed=1, skipped=2, total=3))
+    assert R.score_patch(tmp_path, ["t::sel"], PATCH, verifier=v) == {
+        "fixed": False, "selected": "pass", "suite": "pass", "newly_failing": []}
+    base = Report(status="pass", applied=True, passed=3, total=3, outcomes={"a": "passed", "b": "passed", "c": "passed"})
+    after = Report(status="pass", applied=True, passed=1, skipped=1, total=2, outcomes={"a": "passed", "b": "skipped"})
+    score, evidence = R._score(tmp_path, ["t::sel"], PATCH, verifier=FakeVerifier(_report("pass"), base, after))
+    assert score["fixed"] is False
+    assert (evidence["regression"]["skipped"], evidence["regression"]["missing"]) == (["b"], ["c"])
+
+
+def test_score_patch_reruns_a_newly_failing_suite_test_once(tmp_path):
+    """FX10 (SK 2026-12-05): a suite test that fails once and passes on its rerun is flaky, not a regression."""
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_x.py").write_text("")  # so the identity has a node id to select
+    flaky, flaky_id = "tests.test_x::test_flaky", "tests/test_x.py::test_flaky"
+    base = Report(status="pass", applied=True, passed=2, total=2, outcomes={"a": "passed", flaky: "passed"})
+    after = Report(status="fail", applied=True, passed=1, failed=1, total=2,
+                   failures=[Failure(test=flaky, kind="failure", message="", text="")],
+                   outcomes={"a": "passed", flaky: "failed"})
+
+    def score_with(rerun: str):
+        calls: list = []
+
+        def v(patch, selector):
+            calls.append(list(selector))
+            if selector == ["t::sel"]:
+                return _report("pass")
+            if selector == [flaky_id]:
+                return Report(status="pass" if rerun == "passed" else "fail", applied=True, total=1,
+                              outcomes={flaky: rerun})
+            return after if patch else base
+        score, evidence = R._score(tmp_path, ["t::sel"], PATCH, verifier=v)
+        return score, evidence, calls.count([flaky_id])
+
+    score, evidence, reruns = score_with("passed")
+    assert score == {"fixed": True, "selected": "pass", "suite": "fail", "newly_failing": [], "flaky": [flaky]}
+    assert evidence["regression"]["flaky"] == [flaky] and reruns == 1
+    score, evidence, reruns = score_with("failed")
+    assert score == {"fixed": False, "selected": "pass", "suite": "fail", "newly_failing": [flaky]}
+    assert evidence["regression"]["flaky"] == [] and reruns == 1

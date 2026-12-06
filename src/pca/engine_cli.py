@@ -196,7 +196,8 @@ def cmd_run_plan(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
         client = deps.make_client(a.model, a.url or os.environ.get("PCA_OLLAMA_URL", OLLAMA_URL))
         verifier = deps.make_verifier(repo)
         suite = suite_args(repo)
-        suite_base = verifier(None, suite) if suite else None
+        # [] is the whole suite with no extra arguments, not "no check" (1a): only None turns the check off.
+        suite_base = verifier(None, suite) if suite is not None else None
         if suite_base is not None and not usable_suite_base(suite_base):
             # As the loop does: a suite that cannot run to a verdict cannot anchor a regression check.
             notes.append(f"suite check off: the whole suite's baseline was {suite_base.status}")

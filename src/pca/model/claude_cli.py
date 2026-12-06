@@ -2,8 +2,14 @@
 
 It uses the user's Claude subscription and serves the board's frontier ceiling row.
 `temperature` and `seed` cannot be set through the CLI and are ignored, so the ceiling row
-samples at the service's default. The client has no `base_url` and no `num_ctx`: the gateway
-therefore treats it as remote, and the token budget is used as given.
+samples at the service's default; `pins_temperature = False` says so, and the gateway never
+caches its answers. `max_tokens` is NOT sent: the CLI's only output limit,
+`CLAUDE_CODE_MAX_OUTPUT_TOKENS`, is a hard maximum that fails the whole request when an answer is
+longer (measured live 2026-12-05 with CLI 2.1.322 and a 40-token limit: exit 1, "exceeded the 40
+output token maximum"), where PCA expects a cut answer it can refuse and retry. `caps_output = False`
+says so; the CLI's own default limit applies, as when the ceiling row was measured. The client has no
+`base_url` and no `num_ctx`: the gateway therefore treats it as remote, and the token budget is used
+as given.
 """
 
 from __future__ import annotations
@@ -19,6 +25,9 @@ _JSON_NOTE = "\n\nAnswer with one JSON object and nothing else."
 
 
 class ClaudeCliClient:
+    pins_temperature = False  # the CLI samples at the service's default whatever temperature says
+    caps_output = False  # max_tokens is not sent: the CLI's limit fails the request instead of cutting the answer
+
     def __init__(
         self,
         model: str,

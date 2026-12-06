@@ -113,3 +113,18 @@ def test_errors():
 
 def test_no_base_url():
     assert not hasattr(ClaudeCliClient("m"), "base_url")
+
+
+def test_max_tokens_is_not_sent_because_the_cli_fails_instead_of_cutting(monkeypatch):
+    # Measured live 2026-12-05 (CLI 2.1.322): CLAUDE_CODE_MAX_OUTPUT_TOKENS=40 made the CLI exit 1,
+    # "exceeded the 40 output token maximum", instead of returning a cut answer. So the client sends no
+    # limit, inherits the environment untouched (PATH, HOME, the login), and says it cannot cap output.
+    monkeypatch.setenv("PCA_PROBE_VAR", "kept")
+    f = Fake()
+    ClaudeCliClient("m", run=f).chat(MSGS, max_tokens=123)
+    assert "env" not in f.calls[0][1]  # no override: the CLI inherits the parent's environment as it is
+    assert ClaudeCliClient.caps_output is False
+
+
+def test_the_client_says_it_cannot_pin_temperature():
+    assert ClaudeCliClient("m").pins_temperature is False

@@ -17,11 +17,13 @@ import pytest
 
 from pca import cli
 from pca.agent import bridge, env, loop, testfirst
+from pca.agent import promote as P
 from pca.agent.bridge import ContainerVerifier, VerifierUnavailable
 from pca.agent.tests.conftest import CALC, FIXED_LINE
 from pca.agent.tests.test_cli import FakeClient
 from pca.agent.tests.test_loop import FIX_ANSWER, fingerprint, span_of_total
-from pca.lang import for_repo, tiers
+from pca.context.spans import fence_for
+from pca.lang import for_name, for_repo, tiers
 from pca.sandbox import check_cli, verify_cli
 from pca.sandbox import verify as verify_mod
 from pca.sandbox.verify import Failure, Report
@@ -236,6 +238,27 @@ def test_judge_after_needs_the_same_identities_passing():
     assert ok == [True, False, False, False, False]
 
 
+def test_judge_after_compares_identities_when_the_report_names_them():
+    approved = ["f::test[1]", "f::test[2]"]
+    others = Report("pass", True, passed=2, total=2, outcomes={"f::test[3]": "passed", "f::test[4]": "passed"})
+    same = Report("pass", True, passed=2, total=2, outcomes=dict.fromkeys(approved, "passed"))
+    unnamed = Report("pass", True, passed=2, total=2)
+    v = testfirst.judge_after(others, approved)
+    assert not v.ok and "f::test[1]" in v.detail and "not passed" in v.detail
+    v = testfirst.judge_after(same, approved)
+    assert v.ok and "by the counts" not in v.detail
+    v = testfirst.judge_after(unnamed, approved)
+    assert v.ok and "by the counts" in v.detail
+
+
+def test_the_test_prompt_fences_with_the_shared_table():
+    assert not hasattr(testfirst, "FENCE_LANG")
+    for name in ("python", "typescript", "rust"):
+        adapter = for_name(name)
+        prompt = testfirst.build_test_prompt(TASK, adapter, "runner", None, "", True)
+        assert f"{F}{fence_for(adapter)} block" in prompt, name
+
+
 # -- approval and the fix -------------------------------------------------------------------------
 
 
@@ -264,6 +287,36 @@ def test_approve_then_fix_is_tier_2(repo, tmp_path):
     assert fj["preimages"][NEW] is None and "pkg/calc.py" in fj["preimages"]
     assert tiers.tier_for_state(state_of(run_dir)) == 2
     assert fingerprint(repo) == fp
+
+
+def test_a_fixed_test_first_run_records_what_promote_reruns(repo, tmp_path):
+    run_dir, v = awaiting(repo, tmp_path)
+    testfirst.approve(run_dir)
+    r = testfirst.fix_approved(run_dir, answers(FIX_ANSWER), v, suite=[])
+    assert r.status == "fixed" and r.tier == 2 and r.evidence["after_from"] == "counts"
+    fj = json.loads(Path(run_dir, "final.json").read_text())
+    assert fj["tier"] == 2 and fj["base"] == P.base_sha256(repo)
+    assert fj["checks"] == [
+        {"kind": "tests", "selector": [NEW], "approved": [NEW_ID]},
+        {"kind": "suite", "selector": [], "baseline_failing": [NEW_ID], "baseline_passed": 0,
+         "baseline_outcomes": {}}]
+    calls = []
+
+    def real_repo(outcomes):
+        def verifier(patch, selector):
+            calls.append((patch, list(selector)))
+            if selector == [NEW]:
+                return Report("pass", True, passed=1, total=1, outcomes=outcomes)
+            return Report("pass", True, passed=2, total=2)
+        return verifier
+
+    p = P.promote(run_dir, verifier=real_repo({"tests.test_total_sum::test_other": "passed"}))
+    assert p.status == "reverted" and "not passed" in p.detail and calls == [(None, [NEW])]
+    assert not Path(repo, NEW).exists()
+    calls.clear()
+    p = P.promote(run_dir, verifier=real_repo({NEW_ID: "passed"}))
+    assert p.status == "verified" and calls == [(None, [NEW]), (None, [])]
+    assert Path(repo, NEW).exists() and FIXED_LINE in Path(repo, "pkg/calc.py").read_text()
 
 
 def test_a_test_failing_by_its_own_assertion_seeds_the_loop(repo, tmp_path):
@@ -350,6 +403,67 @@ def test_static_only_without_checks_refuses(repo, tmp_path):
     r = testfirst.static_only(repo, "total of the item prices", propose, v.check, str(tmp_path / "run"))
     assert r.status == "no_static_checks" and r.tier == 4
     assert propose.prompts == []
+
+
+RUST_SRC = ("pub fn total(items: &[i32]) -> i32 {\n    items.iter().sum::<i32>() - 1\n}\n\n#[cfg(test)]\n"
+            "mod tests {\n    #[test]\n    fn sums() {\n        assert_eq!(super::total(&[2, 3]), 4);\n    }\n}\n")
+RUST_CODE_EDIT = RUST_SRC.replace(" - 1\n", "\n")
+RUST_TEST_EDIT = "assert_eq!(super::total(&[2, 3]), 5)"
+
+
+def with_rust_section(monkeypatch, repo, *, new_rust: str, keep_python: bool = True):
+    """build_patch, plus an edit to src/lib.rs (a Rust file with an in-file test module) in the same patch."""
+    Path(repo, "src").mkdir()
+    Path(repo, "src/lib.rs").write_text(RUST_SRC)
+    real = testfirst.build_patch
+
+    def build(*args, **kw):
+        pr = real(*args, **kw)
+        rust = "".join(difflib.unified_diff(RUST_SRC.splitlines(True), new_rust.splitlines(True),
+                                            "a/src/lib.rs", "b/src/lib.rs"))
+        pr.patch = (pr.patch if keep_python else "") + rust
+        pr.preimages = {**(pr.preimages if keep_python else {}),
+                        "src/lib.rs": hashlib.sha256(RUST_SRC.encode()).hexdigest()}
+        return pr
+    monkeypatch.setattr(testfirst, "build_patch", build)
+
+
+def test_static_only_saves_the_protected_patch_it_checked(repo, tmp_path, monkeypatch):
+    with_rust_section(monkeypatch, repo, new_rust=RUST_CODE_EDIT.replace("total(&[2, 3]), 4)", "total(&[2, 3]), 5)"))
+    run_dir = str(tmp_path / "run")
+    v = TFVerifier(FAIL_NEW, checks=[check_report("pass"), check_report("pass")])
+    r = testfirst.static_only(repo, "total of the item prices", answers(FIX_ANSWER), v.check, run_dir)
+    assert r.status == "fixed" and r.tier == 3
+    final = Path(run_dir, "final.diff").read_text()
+    assert v.check_calls[-1] == final == r.final_patch  # what was checked is what is saved
+    assert RUST_TEST_EDIT not in final and "-    items.iter().sum::<i32>() - 1" in final and "+" + FIXED_LINE in final
+    fj = json.loads(Path(run_dir, "final.json").read_text())
+    assert fj["patch_sha256"] == hashlib.sha256(final.encode()).hexdigest()
+    assert fj["tier"] == 3 and fj["base"] == P.base_sha256(repo)
+    assert fj["checks"] == [{"kind": "static", "names": ["tsc"]}]
+
+
+def test_static_only_refuses_a_patch_that_only_edits_in_file_tests(repo, tmp_path, monkeypatch):
+    with_rust_section(monkeypatch, repo, new_rust=RUST_SRC.replace("total(&[2, 3]), 4)", "total(&[2, 3]), 5)"),
+                      keep_python=False)
+    v = TFVerifier(FAIL_NEW, checks=[check_report("pass")])
+    r = testfirst.static_only(repo, "total of the item prices", answers(FIX_ANSWER), v.check,
+                              str(tmp_path / "run"), max_attempts=1)
+    assert r.status == "exhausted" and r.attempts[0].status == "refused"
+    assert "test inside a source file" in r.attempts[0].detail and v.check_calls == [None]
+
+
+def test_a_static_only_promotion_reruns_the_static_checks_not_the_tests(repo, tmp_path):
+    run_dir = str(tmp_path / "run")
+    v = TFVerifier(FAIL_NEW, checks=[check_report("pass"), check_report("pass")])
+    assert testfirst.static_only(repo, "total of the item prices", answers(FIX_ANSWER), v.check, run_dir).ok
+    real = TFVerifier(FAIL_NEW, checks=[check_report("pass", names=("ruff",))])
+    p = P.promote(run_dir, verifier=real)
+    assert p.status == "reverted" and "did not run: tsc" in p.detail and real.calls == []
+    real = TFVerifier(FAIL_NEW, checks=[check_report("pass", names=("tsc", "ruff"))])
+    p = P.promote(run_dir, verifier=real)
+    assert p.status == "verified" and real.calls == [] and real.check_calls == [None]
+    assert FIXED_LINE in Path(repo, "pkg/calc.py").read_text()
 
 
 # -- verify's helpers, the container entry and the bridge -----------------------------------------
@@ -543,6 +657,23 @@ def test_cli_static_only_stores_tier_3_or_refuses(repo):
                     deps_with([FIX_ANSWER], v))
     d = json.loads(out)
     assert code == 1 and d["status"] == "no_static_checks" and d["tier_label"] == "unverified"
+
+
+def test_cli_resume_of_a_static_only_run_stays_static_only(repo):
+    v = TFVerifier(FAIL_NEW, checks=[check_report("pass")] * 4)
+    d = json.loads(run(["fix", "--task", "total of the item prices", "--static-only", "--repo", repo, "--json"],
+                       deps_with([FIX_ANSWER], v))[1])
+    run_dir = d["run_dir"]
+    code, out = run(["fix", "--repo", repo, "--resume", run_dir, "--json"], deps_with([FIX_ANSWER], v))
+    d = json.loads(out)
+    assert code == 0 and d["status"] == "fixed" and d["tier"] == 3 and d["mode"] == "static-only"
+    assert len(v.check_calls) == 2 and v.calls == []  # the finished run as it was: nothing ran again
+    st = state_of(run_dir)
+    st["status"] = "running"  # interrupted
+    Path(run_dir, "state.json").write_text(json.dumps(st))
+    code, out = run(["fix", "--repo", repo, "--resume", run_dir, "--json"], deps_with([FIX_ANSWER], v))
+    d = json.loads(out)
+    assert code == 0 and d["status"] == "fixed" and d["tier"] == 3 and len(v.check_calls) == 4 and v.calls == []
 
 
 def test_cli_env_check_dispatches_to_node_env(tmp_path, monkeypatch):

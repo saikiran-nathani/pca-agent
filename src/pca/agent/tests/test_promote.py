@@ -17,7 +17,7 @@ from pca.agent.edits import _diff
 from pca.agent.loop import fix
 from pca.agent.tests.conftest import FIXED_LINE, SELECTOR
 from pca.agent.tests.test_loop import FIX_ANSWER, FakeVerifier, scripted
-from pca.sandbox.verify import Report
+from pca.sandbox.verify import Failure, Report
 
 PASS = Report(status="pass", applied=True, passed=1, total=1, fraction=1.0)
 FAIL = Report(status="fail", applied=True, failed=1, total=1, detail="still red")
@@ -373,3 +373,116 @@ def test_pca_recover_restores_what_a_reverify_that_could_not_run_left(tmp_path):
     assert code == 2 and f"pca recover {run}" in out["error"]
     code, out = cli_run(["recover", run, "--json"], cli.Deps())
     assert code == 0 and out["status"] == "recovered" and tree(repo) == before
+
+
+# -- the record of what was checked (2e) ----------------------------------------------------------
+
+def recorded(run, **fields):
+    """Add fields to a run's final.json (the record testfirst writes: tier, base, checks)."""
+    path = Path(run, "final.json")
+    path.write_text(json.dumps({**json.loads(path.read_text()), **fields}))
+
+
+def calls_to(answers: dict):
+    """A verifier answering by selector, and the list of its calls."""
+    calls = []
+
+    def verifier(patch, sel):
+        calls.append((patch, list(sel)))
+        return answers[tuple(sel)]
+    return verifier, calls
+
+
+SUITE = {"kind": "suite", "selector": [], "baseline_failing": ["t::old"], "baseline_passed": 2,
+         "baseline_outcomes": {}}
+OLD = Failure(test="t::old", kind="failure", message="", text="")
+
+
+def test_promote_refuses_when_the_base_moved(tmp_path):
+    repo, run = handmade_run(tmp_path, THREE)
+    recorded(run, base=P.base_sha256(repo))
+    Path(repo, "c.py").write_text("c = 1\n")  # a file the diff does not touch
+    before = tree(repo)
+    r = P.promote(run, verifier=passes)
+    assert r.status == "refused" and "moved since the patch was checked" in r.detail and tree(repo) == before
+    Path(repo, "c.py").unlink()
+    assert P.promote(run, verifier=passes).status == "verified"
+
+
+def test_promote_reruns_the_selection_and_the_whole_suite_against_its_baseline(tmp_path):
+    repo, run = handmade_run(tmp_path, THREE)
+    recorded(run, checks=[{"kind": "tests", "selector": ["t.py"]}, SUITE])
+    before = tree(repo)
+    fewer = Report(status="fail", applied=True, passed=1, failed=1, total=2, failures=[OLD])
+    v, calls = calls_to({("t.py",): PASS, (): fewer})
+    r = P.promote(run, verifier=v)
+    assert r.status == "reverted" and "1 fewer passing (2 before, 1 now)" in r.detail and tree(repo) == before
+    assert calls == [(None, ["t.py"]), (None, [])]
+    same = Report(status="fail", applied=True, passed=2, failed=1, total=3, failures=[OLD])
+    v, calls = calls_to({("t.py",): PASS, (): same})
+    assert P.promote(run, verifier=v).status == "verified" and calls == [(None, ["t.py"]), (None, [])]
+
+
+def test_the_suite_check_compares_identities_when_both_sides_name_them(tmp_path):
+    repo, run = handmade_run(tmp_path, THREE)
+    suite = {**SUITE, "baseline_failing": [], "baseline_outcomes": {"t::a": "passed", "t::b": "passed"}}
+    recorded(run, checks=[suite])
+    before = tree(repo)
+    skipped = Report(status="pass", applied=True, passed=2, skipped=1, total=3,
+                     outcomes={"t::a": "passed", "t::b": "skipped", "t::c": "passed"})
+    v, _ = calls_to({(): skipped})
+    r = P.promote(run, verifier=v)
+    assert r.status == "reverted" and "1 now skipped: t::b" in r.detail and tree(repo) == before
+
+
+def test_the_suite_check_refuses_a_new_failing_test_absent_from_the_baseline(tmp_path):
+    repo, run = handmade_run(tmp_path, THREE)
+    suite = {**SUITE, "baseline_failing": [], "baseline_outcomes": {"t::a": "passed"}}
+    recorded(run, checks=[suite])
+    before = tree(repo)
+    new = Failure(test="t::new", kind="failure", message="", text="")
+    rep = Report(status="fail", applied=True, passed=1, failed=1, total=2, failures=[new],
+                 outcomes={"t::a": "passed", "t::new": "failed"})
+    v, _ = calls_to({(): rep})
+    r = P.promote(run, verifier=v)
+    assert r.status == "reverted" and "1 newly failing: t::new" in r.detail and tree(repo) == before
+
+
+def test_a_loop_run_with_a_suite_baseline_reruns_the_whole_suite(repo, baseline, tmp_path):
+    run = fixed_run(repo, baseline, tmp_path)
+    Path(run, "suite-baseline.json").write_text(json.dumps(
+        Report(status="pass", applied=True, passed=3, total=3).to_dict()))
+    v, calls = calls_to({tuple(SELECTOR): PASS, (): Report(status="pass", applied=True, passed=3, total=3)})
+    assert P.promote(run, verifier=v).status == "verified"
+    assert calls == [(None, SELECTOR), (None, [])]
+
+
+def test_a_static_record_needs_a_verifier_that_can_run_static_checks(tmp_path):
+    repo, run = handmade_run(tmp_path, THREE)
+    recorded(run, tier=3, checks=[{"kind": "static", "names": ["ruff"]}])
+    before = tree(repo)
+    r = P.promote(run, verifier=passes)  # a plain function: no .check
+    assert r.status == "refused" and "static checks only" in r.detail and tree(repo) == before
+
+
+def test_the_suite_check_reruns_a_newly_failing_test_once_before_reverting(tmp_path):
+    """FX10 (SK 2026-12-05): a suite test that fails once and passes on its rerun is flaky, not a regression."""
+    repo, run = handmade_run(tmp_path, THREE)
+    Path(repo, "tests").mkdir()
+    Path(repo, "tests", "test_x.py").write_text("")  # so the identity has a node id to select
+    flaky, flaky_id = "tests.test_x::test_flaky", "tests/test_x.py::test_flaky"
+    recorded(run, checks=[{**SUITE, "baseline_failing": [], "baseline_outcomes": {"t::a": "passed", flaky: "passed"}}])
+    rep = Report(status="fail", applied=True, passed=1, failed=1, total=2,
+                 failures=[Failure(test=flaky, kind="failure", message="", text="")],
+                 outcomes={"t::a": "passed", flaky: "failed"})
+    again = Report(status="fail", applied=True, failed=1, total=1, outcomes={flaky: "failed"})
+    v, calls = calls_to({(): rep, (flaky_id,): again})
+    r = P.promote(run, verifier=v)
+    assert r.status == "reverted" and f"1 newly failing: {flaky}" in r.detail
+    assert calls == [(None, []), (None, [flaky_id])]
+    passed = Report(status="pass", applied=True, passed=1, total=1, outcomes={flaky: "passed"})
+    v, calls = calls_to({(): rep, (flaky_id,): passed})
+    r = P.promote(run, verifier=v)
+    assert r.status == "verified" and f"1 flaky (passed on a rerun): {flaky}" in r.detail
+    assert calls == [(None, []), (None, [flaky_id])]
+    assert journal(run)["verify"][0]["flaky"] == [flaky]

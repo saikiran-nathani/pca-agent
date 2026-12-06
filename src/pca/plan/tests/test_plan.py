@@ -254,3 +254,28 @@ def test_a_fatal_error_stops_the_run_instead_of_counting_as_a_failed_step(tmp_pa
     st = replay(Journal(tmp_path / "j.jsonl").events())
     assert st.failures == {} and st.in_flight == {1}  # dispatched, never completed: re-run on resume
     assert run_plan(p, bench.fake_step(0, 0), tmp_path / "j.jsonl").status == "finished"
+
+
+def _two_parsers(tmp_path, a_src):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "a.py").write_text(a_src)
+    (tmp_path / "pkg" / "b.py").write_text("def parse(s):\n    return s.upper()\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_a.py").write_text(
+        'from pkg import b\nfrom pkg.a import load\n\n\ndef test_load():\n    assert load(" x ") == b.parse("x") + "!"\n')
+    tb = 'tests/test_a.py:6: in test_load\n    assert load(" x ") == b.parse("x") + "!"\nE   AssertionError'
+    p = plan_fix(index(str(tmp_path)), selector=["tests/test_a.py"], nodeid="tests/test_a.py::test_load",
+                 traceback=tb)
+    return {(n.path, n.symbol): n for n in p.nodes if n.kind == "edit"}
+
+
+def test_a_call_to_a_name_the_callers_file_defines_waits_only_for_that_files_definition(tmp_path):
+    # a.load calls a.parse; b.parse shares the short name and must not become load's callee (FX7).
+    nodes = _two_parsers(tmp_path, 'def parse(s):\n    return s.strip()\n\n\ndef load(s):\n    return parse(s) + "!"\n')
+    assert set(nodes) == {("pkg/a.py", "load"), ("pkg/a.py", "parse"), ("pkg/b.py", "parse")}
+    assert nodes[("pkg/a.py", "load")].deps == (nodes[("pkg/a.py", "parse")].id,)
+
+
+def test_a_call_to_a_name_the_callers_file_does_not_define_still_waits_across_files(tmp_path):
+    nodes = _two_parsers(tmp_path, 'from pkg.b import parse\n\n\ndef load(s):\n    return parse(s) + "!"\n')
+    assert nodes[("pkg/a.py", "load")].deps == (nodes[("pkg/b.py", "parse")].id,)

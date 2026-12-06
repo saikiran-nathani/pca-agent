@@ -314,3 +314,16 @@ def test_the_phase_3_report_reads_v1_records_only(tmp_path, monkeypatch):
     store.record("probe", "y", {}, store=path)
     out, code = store.cmd_report(None, lambda m: None)
     assert code == 0 and out["records"] == 1 and (tmp_path / "report.md").read_text() == "1 records\n"
+
+
+def test_a_new_language_board_is_complete_with_the_30b_row_alone(sets):
+    """5a: the v2-ts board ran every agent at 30B on both dev items (PLAN 8.6); it used to report the
+    eight 1.5B and 7B cells as missing and exit 1."""
+    v2 = {"set": "v2-ts", "dataset": "v2-ts", "model": "qwen3-coder:30b"}
+    recs = [_board_row(i, agent=a, **v2) for a in lb.AGENTS for i in ("ts-1", "ts-2")]
+    src = sets / "s.jsonl"
+    src.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    out = sets / "board.md"
+    res, code = lb.cmd_leaderboard(Namespace(set="v2-ts"), lambda m: None, out_path=out, store_path=src)
+    assert (res["missing"], code) == ([], 0)
+    assert "Cells not run" not in out.read_text()

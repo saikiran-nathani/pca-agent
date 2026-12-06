@@ -14,15 +14,22 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import json
 import os
 import textwrap
 
 import pytest
 
+import pca.sandbox.verify as verify_module
+from pca.agent.bridge import report_from_dict
+from pca.lang.base import TestCommand
 from pca.sandbox.verify import (
     NotContained,
     Report,
+    _outcomes,
+    _parse_junit,
     containment,
+    junit_outcomes,
     require_containment,
     verify,
 )
@@ -320,3 +327,133 @@ def test_a_patch_that_creates_a_module_is_applied_and_tested(tmp_path):
     assert after.status == "pass", (after.status, after.detail, after.stdout[-300:])
     assert after.touched == ["newmod.py"] and not after.touched_tests
     assert not (root / "newmod.py").exists()  # the caller's tree is never written
+
+
+# ------------------------------------------------------------------ per-test outcomes (FX1)
+
+JUNIT_FIVE_KINDS = """<?xml version="1.0" encoding="utf-8"?>
+<testsuites><testsuite name="pytest">
+  <testcase classname="tests.test_a" name="test_ok"/>
+  <testcase classname="tests.test_a" name="test_bad"><failure message="boom">tb</failure></testcase>
+  <testcase classname="tests.test_a" name="test_broken"><error message="fixture">tb</error></testcase>
+  <testcase classname="tests.test_a" name="test_later"><skipped message="later"/></testcase>
+  <testcase classname="tests.test_a" name="test_both"><failure message="f">tb</failure><error message="e">tb</error></testcase>
+  <testcase classname="tests.test_a" name="test_twice"/>
+  <testcase classname="tests.test_a" name="test_twice"><failure message="second">tb</failure></testcase>
+  <testcase classname="" name="test_bare"/>
+</testsuite></testsuites>
+"""
+
+
+def test_junit_outcomes_name_every_testcase_with_the_failure_identities(tmp_path):
+    # Host-side: pure parsing. The keys are the strings Failure.test carries, so a consumer can join
+    # outcomes and failures without translating either.
+    path = tmp_path / "report.xml"
+    path.write_text(JUNIT_FIVE_KINDS)
+    assert junit_outcomes(str(path)) == {
+        "tests.test_a::test_ok": "passed",
+        "tests.test_a::test_bad": "failed",
+        "tests.test_a::test_broken": "errored",
+        "tests.test_a::test_later": "skipped",
+        "tests.test_a::test_both": "failed",  # parse_junit counts a failure first, and so does this
+        "tests.test_a::test_twice": "failed",  # a duplicate keeps its most severe outcome
+        "test_bare": "passed",
+    }
+    _counts, failures = _parse_junit(str(path))
+    bad = {k for k, v in junit_outcomes(str(path)).items() if v in ("failed", "errored")}
+    assert bad == {f.test for f in failures}
+
+
+class _Adapter:
+    def __init__(self, name, reader=None):
+        self.name = name
+        self.calls = []
+        if reader is not None:
+            def read_outcomes(path, selector=None, exit_code=None):
+                self.calls.append((path, selector, exit_code))
+                return reader
+            self.read_outcomes = read_outcomes
+
+
+def test_outcomes_come_from_the_adapter_hook_and_are_checked(tmp_path):
+    # Host-side: the contract FX2's adapters fill. No hook and not Python -> no outcomes, never a guess.
+    cmd = TestCommand(argv=["true"], env={}, report=str(tmp_path / "out.txt"))
+    hooked = _Adapter("rust", {"src/lib.rs::t": "passed"})
+    assert _outcomes(hooked, cmd, ["src/lib.rs::t"], 0) == {"src/lib.rs::t": "passed"}
+    assert hooked.calls == [(cmd.report, ["src/lib.rs::t"], 0)]
+    assert _outcomes(_Adapter("rust"), cmd, [], 0) == {}
+    with pytest.raises(ValueError, match="unknown test outcomes"):
+        _outcomes(_Adapter("rust", {"src/lib.rs::t": "ok"}), cmd, [], 0)
+
+
+def test_a_report_round_trips_its_outcomes():
+    # Host-side: to_dict -> JSON -> bridge.report_from_dict is how a report crosses the container wall.
+    report = Report(status="fail", applied=True, outcomes={"t::a": "failed", "t::b": "passed"})
+    back = report_from_dict(json.loads(json.dumps(report.to_dict())))
+    assert back.outcomes == {"t::a": "failed", "t::b": "passed"}
+    old = report.to_dict()
+    del old["outcomes"]  # a report.json written before the field existed
+    assert report_from_dict(old).outcomes == {}
+    assert Report(status="pass", applied=True).outcomes == {}
+
+
+def _fake_run(xml: str | None, rc: int):
+    """Stands in for _run_tests: writes `xml` where the command's report goes (or nothing)."""
+    def run(cmd, tree, scratch, wall_s, cpu_s, mem_mb, fsize_mb):
+        if xml is not None:
+            with open(cmd.report, "w") as fh:
+                fh.write(xml)
+        return "", "", rc, False, False
+    return run
+
+
+def test_verify_fills_outcomes_from_the_junit_report(monkeypatch, repo):
+    # Host-side: no command runs; the fake writes the report pytest would have written.
+    monkeypatch.setattr(verify_module, "require_containment", lambda: None)
+    xml = ('<testsuites><testsuite name="pytest">'
+           '<testcase classname="test_mathy" name="test_add"><failure message="x">tb</failure></testcase>'
+           '<testcase classname="test_mathy" name="test_add_zero"/>'
+           "</testsuite></testsuites>")
+    monkeypatch.setattr(verify_module, "_run_tests", _fake_run(xml, 1))
+    report = verify(None, repo, "test_mathy.py", lang="python")
+    assert report.status == "fail", (report.status, report.detail)
+    assert (report.passed, report.failed, report.total) == (1, 1, 2)
+    assert report.outcomes == {"test_mathy::test_add": "failed", "test_mathy::test_add_zero": "passed"}
+    assert report.to_dict()["outcomes"] == report.outcomes
+
+
+def test_a_missing_report_names_the_test_command_not_pytest(monkeypatch, repo):
+    # Host-side. verify.py:540 said "pytest exited" for every runner; the status stays crash.
+    monkeypatch.setattr(verify_module, "require_containment", lambda: None)
+    monkeypatch.setattr(verify_module, "_run_tests", _fake_run(None, 3))
+    report = verify(None, repo, "test_mathy.py", lang="python")
+    assert report.status == "crash", (report.status, report.detail)
+    assert "the test command exited 3" in report.detail
+    assert "pytest exited" not in report.detail
+    assert "python adapter" in report.detail and "FileNotFoundError" in report.detail
+    assert report.outcomes == {}
+
+
+@needs_container
+def test_outcomes_name_every_executed_test(repo, tmp_path):
+    """A real pytest run: one failed, one passed, one skipped, keyed as Failure.test is."""
+    (tmp_path / "test_skipped.py").write_text(
+        "import pytest\n\n\n@pytest.mark.skip(reason='x')\ndef test_x():\n    assert False\n")
+    report = verify(None, repo, ["test_mathy.py", "test_skipped.py"])
+    assert report.status == "fail", (report.status, report.detail)
+    assert {k.split("::")[-1]: v for k, v in report.outcomes.items()} == {
+        "test_add": "failed", "test_add_zero": "passed", "test_x": "skipped"}
+    assert {k for k, v in report.outcomes.items() if v == "failed"} == {f.test for f in report.failures}
+    assert len(report.outcomes) == report.total
+
+
+@needs_container
+def test_a_runner_that_dies_before_its_report_is_a_crash_named_runner_neutrally(repo):
+    """pytest killed mid-run writes no JUnit file: crash, and the detail does not say "pytest exited"."""
+    with open(os.path.join(repo, "test_die.py"), "w") as fh:
+        fh.write("import os\n\n\ndef test_die():\n    os._exit(3)\n")
+    report = verify(None, repo, "test_die.py")
+    assert report.status == "crash", (report.status, report.detail)
+    assert report.exit_code == 3
+    assert "the test command exited 3" in report.detail and "pytest exited" not in report.detail
+    assert report.outcomes == {}

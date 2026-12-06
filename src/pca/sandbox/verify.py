@@ -166,6 +166,9 @@ class Report:
     duration_ms: int = 0
     exit_code: int | None = None
     detail: str = ""
+    # Each executed test's identity (the string `failures[*].test` uses) -> one of OUTCOMES. Empty when
+    # the adapter reports no per-test identities; a consumer then falls back to the counts.
+    outcomes: dict[str, str] = field(default_factory=dict)
 
     @property
     def ok(self) -> bool:
@@ -248,6 +251,59 @@ def _env(home: str, tree: str) -> dict[str, str]:
 # test_verify.py import these names from here.
 _clip_tail = clip_tail
 _parse_junit = parse_junit
+
+# What `Report.outcomes` maps each test to, mildest first. When one identity appears in more than one
+# testcase, the most severe outcome is kept, so a duplicate can never hide a failure.
+OUTCOMES = ("passed", "skipped", "failed", "errored")
+_SEVERITY = {outcome: rank for rank, outcome in enumerate(OUTCOMES)}
+
+
+def junit_outcomes(path: str) -> dict[str, str]:
+    """Each JUnit testcase's identity -> passed | failed | errored | skipped.
+
+    Read exactly as `parse_junit` reads the same file: the identity is `classname::name` stripped of
+    colons (the string a `Failure.test` carries), and a case with a <failure> is failed even if it
+    also has an <error>, as `parse_junit` counts it.
+    """
+    root = ET.parse(path).getroot()
+    suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
+    out: dict[str, str] = {}
+    for suite in suites:
+        for case in suite.iter("testcase"):
+            name = f"{case.get('classname', '')}::{case.get('name', '')}".strip(":")
+            if case.find("failure") is not None:
+                outcome = "failed"
+            elif case.find("error") is not None:
+                outcome = "errored"
+            elif case.find("skipped") is not None:
+                outcome = "skipped"
+            else:
+                outcome = "passed"
+            if name not in out or _SEVERITY[outcome] > _SEVERITY[out[name]]:
+                out[name] = outcome
+    return out
+
+
+def _outcomes(adapter: Adapter, cmd: TestCommand, selector: list[str], rc: int | None) -> dict[str, str]:
+    """The run's per-test outcomes, from the adapter's own `read_outcomes` when it has one.
+
+    The contract an adapter fills: `read_outcomes(path, selector=..., exit_code=...) -> dict[str, str]`,
+    keyed by the same identities its `read_report` puts in `Failure.test`, every value one of
+    OUTCOMES. Python's adapter has none; its report is the JUnit XML `parse_junit` reads, so it is read
+    here. Any other adapter without the method reports none: an empty dict, never a guess.
+    """
+    reader = getattr(adapter, "read_outcomes", None)
+    if reader is not None:
+        out = dict(reader(cmd.report, selector=selector, exit_code=rc))
+    elif adapter.name == "python":
+        out = junit_outcomes(cmd.report)
+    else:
+        return {}
+    bad = sorted({v for v in out.values() if v not in _SEVERITY})
+    if bad:
+        raise ValueError(f"the {adapter.name} adapter reported unknown test outcomes {bad}")
+    return out
+
 
 # Where a stdout-report run's stderr goes (D15). Its stdout goes straight into the command's report file.
 STDERR_FILE = "stderr.log"
@@ -534,12 +590,14 @@ def verify(
 
         try:
             counts, failures = adapter.read_report(cmd.report, selector=selector, exit_code=rc)
+            outcomes = _outcomes(adapter, cmd, selector, rc)
         except (OSError, ValueError, ET.ParseError) as exc:
             report.status = "crash"
             report.detail = (
-                f"no usable junit report ({type(exc).__name__}); pytest exited {rc}. "
-                "Counts are read from the XML and never from the exit code, so a missing file "
-                "is a harness failure, not a score."
+                f"no usable test report from the {adapter.name} adapter ({type(exc).__name__}: "
+                f"{_clip(str(exc), 500)}); the test command exited {rc}. Counts are read from the "
+                "report and never from the exit code, so a missing or unreadable report is a "
+                "harness failure, not a score."
             )
             return report
 
@@ -549,6 +607,7 @@ def verify(
         report.skipped = counts["skipped"]
         report.total = counts["total"]
         report.failures = failures
+        report.outcomes = outcomes
 
         countable = report.total - report.skipped
         report.fraction = report.passed / countable if countable else 0.0

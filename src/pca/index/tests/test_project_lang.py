@@ -3,11 +3,15 @@ adapter's rows, and the 'lang' meta row with the D17 reopen rule."""
 
 from __future__ import annotations
 
+import argparse
 import shutil
 import sqlite3
 import subprocess
 from types import ModuleType
 
+import pytest
+
+from pca import engine_cli
 from pca.index import project
 from pca.index.project import ProjectIndex
 from pca.lang import REGISTRY, Adapter
@@ -219,7 +223,7 @@ def test_legacy_v3_index_kept_for_python(tmp_path):
     p.close()
     assert _rows(db, "SELECT path, sha FROM files") == [("pkg/core.py", "stale")]
     assert _meta(db) == {"head": "abc", "lang": "python"}
-    assert _rows(db, "PRAGMA user_version") == [(3,)]
+    assert _rows(db, "PRAGMA user_version") == [(4,)]
 
 
 def test_legacy_v3_index_rebuilt_for_other_adapter(tmp_path, monkeypatch):
@@ -232,7 +236,7 @@ def test_legacy_v3_index_rebuilt_for_other_adapter(tmp_path, monkeypatch):
     p.close()
     assert _rows(db, "SELECT path, sha FROM files") == []
     assert _meta(db) == {"lang": "typescript"}
-    assert _rows(db, "PRAGMA user_version") == [(3,)]
+    assert _rows(db, "PRAGMA user_version") == [(4,)]
 
 
 def test_adapter_change_rebuilds_and_same_adapter_keeps(tmp_path, monkeypatch):
@@ -261,3 +265,48 @@ def test_python_helpers_left_project():
     for name in ("_analyse", "_import_rows", "_module_name", "_resolve_relative", "_PARSER"):
         assert not hasattr(project, name), name
     assert project.split_words("HTTPServer") == "http server"
+
+
+# --- FX6 (4a): the persistent index parses each file with the detected adapter's syntax -------
+
+_HELLO = {
+    "python": ({"pyproject.toml": '[project]\nname = "d"\n', "pkg/m.py": "def hello():\n    return 1\n"},
+               ("pkg/m.py", 1, 2)),
+    "typescript": ({"package.json": '{"name": "d"}\n',
+                    "src/m.ts": "export function hello(): number {\n  return 1;\n}\n"},
+                   ("src/m.ts", 1, 3)),
+    "rust": ({"Cargo.toml": '[package]\nname = "d"\nversion = "0.1.0"\n',
+              "src/lib.rs": "pub fn hello() -> i32 {\n    1\n}\n"},
+             ("src/lib.rs", 1, 3)),
+}
+
+
+@pytest.mark.parametrize("lang", sorted(_HELLO))
+def test_index_symbol_finds_a_named_function_in_every_language(tmp_path, lang):
+    files, (path, start, end) = _HELLO[lang]
+    r = tmp_path / lang
+    _write(r, files)
+    a = argparse.Namespace(repo=str(r), k=8, measure=False, db=str(tmp_path / "i.sqlite"),
+                           search="", symbol="hello", callers="")
+    out, code = engine_cli.cmd_index(a, None, None)
+    assert code == 0
+    assert [(s["path"], s["kind"], s["name"], s["start"], s["end"]) for s in out["results"]] == [
+        (path, "function", "hello", start, end)
+    ]
+
+
+def test_v3_index_of_another_language_with_a_lang_row_is_rebuilt(tmp_path):
+    files, _ = _HELLO["typescript"]
+    r = tmp_path / "ts"
+    _write(r, files)
+    db = str(tmp_path / "idx.sqlite")
+    _legacy_db(db)
+    conn = sqlite3.connect(db)
+    conn.execute("INSERT INTO meta VALUES ('lang', 'typescript')")  # as phase 8 wrote it before FX6
+    conn.commit()
+    conn.close()
+    p = ProjectIndex.open(str(r), db)
+    p.close()
+    assert _rows(db, "SELECT path, sha FROM files") == []
+    assert _meta(db) == {"lang": "typescript"}
+    assert _rows(db, "PRAGMA user_version") == [(4,)]

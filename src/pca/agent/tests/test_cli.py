@@ -335,6 +335,29 @@ def test_the_ladder_climbs_only_when_a_rung_spends_every_attempt(repo, baseline)
     assert code == 0 and json.loads(out)["ladder"]["fixed_by"] == "big" and made == ["big"]
 
 
+def test_a_mixed_ladder_reports_only_the_remote_tokens_as_sent(repo, baseline):
+    """5d: a local rung's tokens never left the machine, so they are not counted as sent."""
+    from pca.agent.tests.test_loop import WRONG_ANSWER
+
+    class Remote(FakeClient):
+        base_url = "https://api.example.com"
+
+    made = {}
+
+    def make_client(m, u):
+        made[m] = FakeClient([WRONG_ANSWER]) if m == "small" else Remote([FIX_ANSWER])
+        return made[m]
+
+    d = cli.Deps(make_client=make_client, make_verifier=lambda r: FakeVerifier(baseline), now=lambda: "mix")
+    code, out = run(["fix", *SELECTOR, "--repo", repo, "--model", "small", "--ladder", "big",
+                     "--max-attempts", "2", "--json"], d)
+    res = json.loads(out)
+    small, big = made["small"].calls, made["big"].calls
+    assert code == 0 and res["ladder"]["fixed_by"] == "big" and small >= 2 and big >= 1
+    assert res["tokens"]["calls"] == small + big and res["tokens"]["prompt"] == 100 * (small + big)
+    assert res["tokens_sent_off_machine"] == 120 * big
+
+
 def test_the_ladder_refuses_the_plain_loop_and_a_repeated_model(repo, baseline):
     d = deps_for(baseline, [FIX_ANSWER])
     code, out = run(["fix", *SELECTOR, "--repo", repo, "--model", "a", "--ladder", "b", "--plan-nodes", "0",

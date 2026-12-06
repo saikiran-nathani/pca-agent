@@ -374,6 +374,12 @@ def cmd_runner(a: argparse.Namespace, log) -> tuple[dict, int]:
 
 
 def handle(a: argparse.Namespace, log) -> tuple[dict, int]:
+    # PLAN 5.4: the held-out half is scored once, by `pca eval run --held-out-once` (cmd_run guards that
+    # run). Every other scorer that takes --split is refused it here, before it loads an item, so no
+    # record of another kind lands on a held-out item. harvest's --split only says where new items go.
+    if getattr(a, "split", None) == "held-out" and a.eval_command not in ("run", "harvest"):
+        return {"error": "the held-out half is scored once, by `pca eval run --split held-out --held-out-once` "
+                         f"(PLAN 5.4): `pca eval {a.eval_command}` does not score it"}, EXIT_ERROR
     if a.eval_command == "harvest":
         return cmd_harvest(a, log)
     if a.eval_command == "recall":

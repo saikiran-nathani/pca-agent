@@ -18,8 +18,9 @@ ways shows the pattern only when all five are listed.
 
 **"Fixed" means the whole suite, not only the selected tests.** With `suite` set, the project's
 whole suite runs once at the baseline (its pre-existing failures recorded) and again whenever a
-patch makes the selected tests pass. A test that passed before and fails now makes the attempt
-`regressed`: discarded, and named in the next prompt. Without this, qwen3-coder:30b's patch for
+patch makes the selected tests pass. A test that passed before and does not pass now (it fails, is
+skipped, or is gone) makes the attempt `regressed`: discarded, and named in the next prompt
+(`regressions`). Without this, qwen3-coder:30b's patch for
 humanize #392 was reported `fixed` while breaking an existing `intcomma` test (results/11).
 
 **Nothing is written to the repository.** The winning diff lands in `run_dir/final.diff`; 2.4
@@ -57,6 +58,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
@@ -199,20 +201,145 @@ def _counted(r: Report) -> int:
     return max(r.total - r.skipped, 0)
 
 
-def _evidence(status: str, selector: list[str], baseline: Report, after: Report | None, patch: str) -> dict:
+def targets_of(baseline: Report, selector: list[str]) -> list[str]:
+    """The tests a fix has to turn green: the baseline's failing identities, else the selector."""
+    return list(dict.fromkeys(f.test for f in baseline.failures)) or list(selector)
+
+
+def _outcomes(after: Report, nodeid: Callable[[str], str] | None) -> dict[str, str]:
+    """`after.outcomes`, keyed by report name (as `Failure.test`), plus the same outcomes under each name's
+    node id when `nodeid` is given: a target taken from the selector is a node id, not a report name."""
+    out = dict(after.outcomes)
+    if nodeid is not None:
+        for name, outcome in after.outcomes.items():
+            if (nid := nodeid(name)) and nid not in out:
+                out[nid] = outcome
+    return out
+
+
+def unverified_targets(target: list[str], after: Report,
+                       nodeid: Callable[[str], str] | None = None) -> dict[str, str]:
+    """Each target whose own outcome in `after` is not "passed", mapped to what it was ("failed",
+    "errored", "skipped", or "missing" when the run did not report it). Empty when `after` carries no
+    per-test outcomes: then the aggregate is all there is, and the caller says so (2a)."""
+    if not after.outcomes:
+        return {}
+    outcomes = _outcomes(after, nodeid)
+    return {t: outcomes.get(t, "missing") for t in target if outcomes.get(t) != "passed"}
+
+
+def describe_targets(unverified: dict[str, str]) -> str:
+    names = [f"{t} ({o})" for t, o in unverified.items()]
+    return f"{len(names)} target test(s) did not pass: " + ", ".join(names[:6])
+
+
+def _stem(test_id: str) -> str:
+    """A parametrized test's identity without its parameter part: 'm::t[1-2]' -> 'm::t'. Ids without a trailing
+    `[...]` are their own stem."""
+    i = test_id.find("[")
+    return test_id[:i] if i > 0 and test_id.endswith("]") else test_id
+
+
+def regressions(base: Report, after: Report) -> dict:
+    """What a patch lost in the whole suite (2c). With per-test outcomes on both sides, every test that was
+    "passed" in `base` and is not "passed" in `after`, by what it became -- "failing" (failed or errored),
+    "skipped", or "missing" -- plus any identity failing now that did not fail before. Without outcomes on
+    either side: the identities failing now and not before, and how many fewer tests passed. An absent id is
+    missing only when its test function passes fewer times (parametrized ids may change between runs)."""
+    new_failing = set(_failing(after)) - set(_failing(base))
+    reg = {"failing": [], "skipped": [], "missing": [], "flaky": [], "fewer_passed": 0,
+           "passed_before": base.passed, "passed_after": after.passed,
+           "per_test": bool(base.outcomes and after.outcomes)}
+    if reg["per_test"]:
+        lost = [t for t, o in base.outcomes.items() if o == "passed" and after.outcomes.get(t) != "passed"]
+        reg["failing"] = sorted(new_failing | {t for t in lost if after.outcomes.get(t) in ("failed", "errored")})
+        reg["skipped"] = sorted(t for t in lost if after.outcomes.get(t) == "skipped")
+        # A parametrized test can change ids between runs (a timestamp or a random value in the id, measured on
+        # marshmallow) with nothing lost: count passed instances per test function, and call an absent id missing
+        # only when its function passes fewer times than before.
+        passed_before = Counter(_stem(t) for t, o in base.outcomes.items() if o == "passed")
+        passed_after = Counter(_stem(t) for t, o in after.outcomes.items() if o == "passed")
+        short = {s for s, n in passed_before.items() if passed_after.get(s, 0) < n}
+        reg["missing"] = sorted(t for t in lost if t not in after.outcomes and _stem(t) in short)
+    else:
+        reg["failing"] = sorted(new_failing)
+        reg["fewer_passed"] = max(base.passed - after.passed, 0)
+    return reg
+
+
+def recheck_flaky(verifier: Verifier, patch: str | None, base: Report, after: Report, reg: dict,
+                  nodeid: Callable[[str], str]) -> dict:
+    """A newly failing suite test is rerun once before it counts as a regression (SK, 2026-12-05: fd's
+    `tests/tests.rs::test_exec_nulls` failed in one baseline run and passed in another).
+
+    Reruns, in ONE `verifier(patch, selector)` call on the patched tree, the identities in `reg["failing"]` that
+    were not failing in `base`, each selected by its node id. Each one whose own rerun outcome is "passed" moves
+    from `reg["failing"]` to `reg["flaky"]`; everything else stays a regression. An identity without a node id,
+    or without an outcome in the rerun, stays a regression. No call is made when nothing is newly failing, when
+    `after` has no per-test outcomes (a rerun could not show a pass either), or when `after` did not reach a
+    verdict. Skipped and missing identities are never rerun. Updates `reg` in place and returns it."""
+    reg.setdefault("flaky", [])
+    before = set(_failing(base)) | {t for t, o in base.outcomes.items() if o in ("failed", "errored")}
+    newly = [t for t in reg["failing"] if t not in before]
+    if not newly or not after.outcomes or after.status not in ("pass", "fail", "error"):
+        return reg
+    ids = {t: nodeid(t) for t in newly}
+    selector = list(dict.fromkeys(i for i in ids.values() if i))
+    if not selector:
+        return reg
+    rerun = verifier(patch, selector)
+    flaky = {t for t in newly if ids[t] and rerun.outcomes.get(t) == "passed"}
+    reg["failing"] = [t for t in reg["failing"] if t not in flaky]
+    reg["flaky"] = sorted(set(reg["flaky"]) | flaky)
+    return reg
+
+
+def regressed(reg: dict) -> bool:
+    """Whether `reg` holds a regression. `flaky` (passed on a rerun) never counts."""
+    return bool(reg["failing"] or reg["skipped"] or reg["missing"] or reg["fewer_passed"])
+
+
+def describe_flaky(flaky: list[str]) -> str:
+    """'2 flaky (passed on a rerun): a, b', or '' when there are none."""
+    return f"{len(flaky)} flaky (passed on a rerun): {', '.join(flaky[:6])}" if flaky else ""
+
+
+def describe_regression(reg: dict) -> str:
+    """'1 newly failing: a; 2 now skipped: b, c; 1 missing: d', or '2 fewer passing (3 before, 1 now)', then
+    '1 flaky (passed on a rerun): e' when a rerun forgave one. Non-empty does not mean regressed: ask
+    `regressed(reg)`."""
+    parts = [f"{len(reg[key])} {word}: {', '.join(reg[key][:6])}"
+             for key, word in (("failing", "newly failing"), ("skipped", "now skipped"), ("missing", "missing"))
+             if reg[key]]
+    if reg["fewer_passed"]:
+        parts.append(f"{reg['fewer_passed']} fewer passing ({reg['passed_before']} before, {reg['passed_after']} now)")
+    if flaky := describe_flaky(reg.get("flaky") or []):
+        parts.append(flaky)
+    return "; ".join(parts)
+
+
+def _evidence(status: str, selector: list[str], baseline: Report, after: Report | None, patch: str,
+              nodeid: Callable[[str], str] | None = None) -> dict:
     """What tiers.tier_of reads (D3): the target tests, their origin, how each ended before and after,
-    and the patch. Report.failures lists failed and errored tests alike, so each is 'fail' before."""
-    target = list(dict.fromkeys(f.test for f in baseline.failures)) or list(selector)
+    and the patch. Report.failures lists failed and errored tests alike, so each is 'fail' before.
+
+    `after` per target comes from the run's own per-test outcomes: only "passed" is 'pass' (2a).
+    `after_from` says where it came from: "outcomes", or "aggregate" when the run reported no per-test
+    identities and a passing run is taken to pass every target, or "none" when nothing ran after."""
+    target = targets_of(baseline, selector)
     before = dict.fromkeys(target, "fail" if baseline.status in ("fail", "error") else "absent")
     if after is None:
-        after_map = dict.fromkeys(target, "absent")
+        after_map, after_from = dict.fromkeys(target, "absent"), "none"
+    elif after.outcomes:
+        word, outcomes = {"passed": "pass", "failed": "fail", "errored": "fail", "skipped": "skipped"}, _outcomes(after, nodeid)
+        after_map, after_from = {t: word.get(outcomes.get(t, ""), "absent") for t in target}, "outcomes"
     elif after.ok:
-        after_map = dict.fromkeys(target, "pass")
+        after_map, after_from = dict.fromkeys(target, "pass"), "aggregate"
     else:
         failing = {f.test for f in after.failures}
-        after_map = {t: "fail" if t in failing else "absent" for t in target}
+        after_map, after_from = {t: "fail" if t in failing else "absent" for t in target}, "aggregate"
     return {"status": status, "target": target, "target_origin": "existing", "before": before,
-            "after": after_map, "static": None,
+            "after": after_map, "after_from": after_from, "static": None,
             "patch_sha256": hashlib.sha256(patch.encode()).hexdigest() if patch else ""}
 
 
@@ -344,7 +471,7 @@ def fix(
             _write_json(os.path.join(run_dir, "final.json"), {
                 "patch_sha256": hashlib.sha256(patch.encode()).hexdigest(),
                 "preimages": preimages or {}, "selector": selector})
-        evidence = _evidence(status, selector, baseline, after, patch)
+        evidence = _evidence(status, selector, baseline, after, patch, nodeid=lambda n: adapter.nodeid(n, repo))
         tier, checked_by = tier_of(evidence), checked_by_of(evidence)
         st.update(tier=tier, checked_by=checked_by, evidence=evidence, regression=regression)
         save(status, detail)
@@ -404,9 +531,11 @@ def fix(
         return {"attempt": best_n, "passed": best_report.passed, "total": _counted(best_report)}
 
     def end(status: str, detail: str, patch: str = "", preimages: dict | None = None,
-            after: Report | None = None) -> FixResult:
+            after: Report | None = None, flaky: list[str] | None = None) -> FixResult:
         regression = {"checked": suite_base is not None,
                       "regressed_attempts": [a.n for a in attempts if a.status == "regressed"]}
+        if flaky:  # the winning patch's suite tests that failed once and passed on their rerun
+            regression["flaky"] = list(flaky)
         r = finish(status, detail, patch, preimages, after=after, regression=regression)
         r.best = best_info()
         return r
@@ -560,34 +689,49 @@ def fix(
         log(f"verify    {report.status}  {report.passed} passed, {report.failed} failed  [container · no network]"
             + ("  ← kept, best so far" if better else ""))
 
-        broke: list[str] = []
-        if report.ok and suite_base is not None:
+        # A passing run where a target was skipped or never ran is not a pass (2a).
+        unverified = (unverified_targets(targets_of(baseline, selector), report, lambda n: adapter.nodeid(n, repo))
+                      if report.ok else {})
+        if unverified:
+            status, detail = "fail", "the selected tests report pass, but " + describe_targets(unverified)
+            log(f"verify    {detail}")
+
+        lost, flaky = "", []
+        if report.ok and not unverified and suite_base is not None:
             full = verifier(pr.patch, suite)
             _write_json(os.path.join(adir, "suite.json"), full.to_dict())
-            broke = sorted(set(_failing(full)) - set(_failing(suite_base)))
+            # A newly failing test is rerun once before it counts (SK 2026-12-05); one that passes is flaky.
+            reg = recheck_flaky(verifier, pr.patch, suite_base, full, regressions(suite_base, full),
+                                lambda n: adapter.nodeid(n, repo))
+            flaky = reg["flaky"]
+            lost = describe_regression(reg) if regressed(reg) else ""
             if full.status not in ("pass", "fail", "error"):
                 status, detail = "regressed", f"the whole suite did not complete with this patch ({full.status}: {full.detail})"
-            elif broke:
+            elif lost:
                 status = "regressed"
-                detail = f"passes the selected tests but breaks {len(broke)} test(s) that passed before: {', '.join(broke[:6])}"
-            log(f"suite     {full.passed} passed, {len(broke)} newly failing" + ("" if status != "regressed" else "  ← regressed, discarded"))
+                detail = f"passes the selected tests but breaks tests that passed before: {lost}"
+            elif flaky:
+                detail = "; ".join(x for x in (detail, f"the whole suite: {describe_flaky(flaky)}") if x)
+            log(f"suite     {full.passed} passed, {describe_regression(reg) or 'nothing lost'}"
+                + ("" if status != "regressed" else "  ← regressed, discarded"))
 
         attempts.append(Attempt(n, status, detail + moved, pr.spans, pr.files, sha, report.passed, report.failed,
                                 round(time.monotonic() - t0, 2), kept=better, protected=protected))
         if status == "pass":
-            return end("fixed", f"{len(attempts)} attempt(s)", pr.patch, pr.preimages, after=report)
+            return end("fixed", f"{len(attempts)} attempt(s)", pr.patch, pr.preimages, after=report, flaky=flaky)
         if status == "regressed":
-            if broke:
-                feedback = (f"your patch made the selected tests pass, but it broke {len(broke)} test(s) that passed "
-                            f"before: {', '.join(broke[:6])}. It was discarded. Fix the failing tests without "
-                            "breaking those.")
+            if lost:
+                feedback = (f"your patch made the selected tests pass, but it broke tests that passed before: {lost}. "
+                            "It was discarded. Fix the failing tests without breaking those.")
             else:
                 feedback = f"your patch made the selected tests pass, but {detail}. It was discarded."
             st["feedback"] = feedback
             save("running")
             continue
 
-        if better:
+        if unverified:
+            feedback = f"your patch did not make every selected test pass: {describe_targets(unverified)}. It was discarded."
+        elif better:
             best_report, overlay, best_n = report, pr.after, n
             st["best"] = best_info()
             _write(os.path.join(run_dir, "best.diff"), pr.patch)

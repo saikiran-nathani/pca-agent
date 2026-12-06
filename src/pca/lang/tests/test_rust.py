@@ -7,6 +7,8 @@ cargo 1.94.1 with stderr merged into stdout (2026-12-01/02). No test here starts
 from __future__ import annotations
 
 import os
+import re
+import shlex
 import statistics
 import subprocess
 import sys
@@ -143,8 +145,13 @@ def _crate(root: Path, name: str = "demo") -> str:
     return str(root)
 
 
+def _line(cmd: str) -> str:
+    """One command as the test script writes it: on a nonzero exit it echoes its code and text."""
+    return f'{cmd} || {{ echo "@@pca-exit $?" {shlex.quote(cmd)}; rc=1; }}'
+
+
 def _script(*cmds: str) -> str:
-    return "\n".join(["exec 2>&1", "rc=0", *(f"{c} || rc=1" for c in cmds), "exit $rc"]) + "\n"
+    return "\n".join(["exec 2>&1", "rc=0", *(_line(c) for c in cmds), "exit $rc"]) + "\n"
 
 
 def _touch(root: Path, rel: str, text: str = "") -> None:
@@ -661,3 +668,123 @@ def test_no_base_hook_is_left_unimplemented(tmp_path) -> None:
     from pca.lang import rust_syntax
 
     assert rs.RUST.syntax() is rust_syntax
+
+
+# --------------------------------------------- FX2: each command's own exit code, per-test outcomes
+
+# The workspace report of the 2d proof (.orchestrate/phase8/proofs/chatgpt-review-2026-12-05,
+# test_2d_rust_workspace_compile_error_masked): crates/a has an ordinary failing test, crates/b does
+# not compile. Written as the script before FX2 wrote it, with no exit lines.
+A_FAILS = (
+    "@@pca-package crates/a\n"
+    "     Running unittests src/lib.rs (target/debug/deps/a-1)\n\n"
+    "running 1 test\n"
+    "test tests::old_fail ... FAILED\n\n"
+    "failures:\n\n---- tests::old_fail stdout ----\npanicked at x\n\nfailures:\n    tests::old_fail\n\n"
+    "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n"
+)
+B_BROKEN = (
+    "@@pca-package crates/b\n"
+    "   Compiling b v0.1.0\n"
+    "error[E0425]: cannot find value `y` in this scope\n"
+    "error: could not compile `b` (lib test) due to 1 previous error\n"
+)
+CMD_A = f"{CARGO} -p a -- --test-threads=1"
+CMD_B = f"{CARGO} -p b -- --test-threads=1"
+
+
+def _exit(code: int, cmd: str) -> str:
+    """The exit line the script echoes after a command that exits nonzero."""
+    return f"@@pca-exit {code} {cmd}\n"
+
+
+def test_script_echoes_each_failing_commands_own_exit(tmp_path: Path) -> None:
+    script = rs._script([
+        ("", ["sh", "-c", "exit 3"]),
+        ("crates/b", ["true"]),
+        ("crates/c", ["sh", "-c", "echo hi; exit 101"]),
+    ])
+    proc = subprocess.run(["sh", "-c", script], capture_output=True, text=True, timeout=30, check=False)
+    assert proc.returncode == 1
+    assert proc.stdout == (
+        "@@pca-exit 3 sh -c 'exit 3'\n"
+        "@@pca-package crates/b\n"
+        "@@pca-package crates/c\n"
+        "hi\n"
+        "@@pca-exit 101 sh -c 'echo hi; exit 101'\n"
+    )
+
+
+def test_compile_failure_beside_a_failing_test_is_a_crash(tmp_path: Path) -> None:
+    path = _report(tmp_path, A_FAILS + _exit(101, CMD_A) + B_BROKEN + _exit(101, CMD_B))
+    with pytest.raises(ValueError, match="no failed test of its own") as info:
+        RUST.read_report(path, exit_code=1)
+    assert f"`{CMD_B}` exited 101" in str(info.value)
+    assert CMD_A not in str(info.value)
+    with pytest.raises(ValueError, match=re.escape(f"`{CMD_B}` exited 101")):
+        RUST.read_outcomes(path, exit_code=1)
+
+
+def test_the_2d_proof_report_is_a_crash(tmp_path: Path) -> None:
+    """The proof's exact report, with no exit lines: crates/b's section holds no test binary."""
+    path = _report(tmp_path, A_FAILS + B_BROKEN)
+    with pytest.raises(ValueError, match="package crates/b ran no test binary"):
+        RUST.read_report(path, selector=[], exit_code=1)
+
+
+def test_a_root_command_that_does_not_compile_is_named(tmp_path: Path) -> None:
+    lib_cmd = f"{CARGO} --lib -- tests::subs --exact --test-threads=1"
+    it_cmd = f"{CARGO} --test it -- --test-threads=1"
+    broken = "error[E0425]: cannot find value `y` in this scope\n"
+    path = _report(tmp_path, LIB + _exit(101, lib_cmd) + broken + _exit(101, it_cmd))
+    with pytest.raises(ValueError, match=re.escape(f"`{it_cmd}` exited 101")):
+        RUST.read_report(path, exit_code=1)
+
+
+def test_exit_lines_that_failed_tests_explain_change_nothing(tmp_path: Path) -> None:
+    b_ok = "@@pca-package crates/b\n" + IT
+    path = _report(tmp_path, A_FAILS + _exit(101, CMD_A) + b_ok)
+    counts, failures = RUST.read_report(path, exit_code=1)
+    assert counts == {**ZERO, "total": 3, "failed": 1, "passed": 2}
+    assert [f.test for f in failures] == ["crates/a/src/lib.rs::tests::old_fail"]
+
+
+def test_an_exit_line_inside_a_binary_is_incomplete(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="before its command exited"):
+        RUST.read_report(_report(tmp_path, INCOMPLETE + _exit(101, CARGO)), exit_code=1)
+
+
+def test_read_outcomes(tmp_path: Path) -> None:
+    path = _report(tmp_path, LIB + IT + DOC)
+    outcomes = RUST.read_outcomes(path, exit_code=101)
+    assert outcomes == {
+        "src/lib.rs::tests::adds": "passed",
+        "src/lib.rs::tests::slow": "skipped",
+        "src/lib.rs::tests::subs": "failed",
+        "tests/it.rs::tests::adds": "passed",
+        "tests/it.rs::tests::boom": "passed",
+        "doctest::src/lib.rs - add (line 3)": "passed",
+        "doctest::src/lib.rs - two (line 30)": "passed",
+        "doctest::src/lib.rs - two (line 38)": "skipped",
+    }
+    counts, failures = RUST.read_report(path, exit_code=101)
+    assert len(outcomes) == counts["total"]
+    assert all(outcomes[f.test] == "failed" for f in failures)
+    assert RUST.read_outcomes(path, selector=["tests/it.rs::tests::boom"]) == {
+        "tests/it.rs::tests::boom": "passed"}
+    assert RUST.read_outcomes(path, selector=["tests/it.rs::tests::nope"]) == {}
+
+
+def _one(result: str) -> str:
+    passed, failed = (1, 0) if result == "ok" else (0, 1)
+    return (
+        "     Running unittests src/lib.rs (target/debug/deps/demo-1)\n\n"
+        f"running 1 test\ntest t ... {result}\n\n"
+        f"test result: {'ok' if passed else 'FAILED'}. {passed} passed; {failed} failed; 0 ignored; "
+        "0 measured; 0 filtered out; finished in 0.00s\n\n"
+    )
+
+
+def test_read_outcomes_keeps_the_most_severe_of_a_repeated_identity(tmp_path: Path) -> None:
+    assert RUST.read_outcomes(_report(tmp_path, _one("ok") + _one("FAILED"))) == {"src/lib.rs::t": "failed"}
+    assert RUST.read_outcomes(_report(tmp_path, _one("FAILED") + _one("ok"))) == {"src/lib.rs::t": "failed"}

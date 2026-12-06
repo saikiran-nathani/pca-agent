@@ -17,7 +17,8 @@ import pytest
 
 from pca.agent.loop import fix
 from pca.agent.tests.conftest import FIXED_LINE, SELECTOR
-from pca.sandbox.verify import Report
+from pca.lang.tiers import tier_of
+from pca.sandbox.verify import Failure, Report
 
 FIX_ANSWER = 'EDIT {n}\n```python\ndef total(items):\n    """Sum of item prices."""\n' + FIXED_LINE + "```\n"
 WRONG_ANSWER = 'EDIT {n}\n```python\ndef total(items):\n    """Sum of item prices."""\n    return sum(i.price for i in items) + 1\n```\n'
@@ -288,7 +289,7 @@ def test_a_patch_that_breaks_another_test_is_regressed_not_fixed(repo, baseline,
     run = str(tmp_path / "run")
     r = fix(repo, SELECTOR, scripted(REGRESS, FIX_ANSWER), SuiteVerifier(baseline), run, suite=SUITE)
     assert [a.status for a in r.attempts] == ["regressed", "pass"] and r.status == "fixed"
-    assert "breaks 1 test(s) that passed before: tests.test_other::test_describe" in r.attempts[0].detail
+    assert "breaks tests that passed before: 1 newly failing: tests.test_other::test_describe" in r.attempts[0].detail
     second = Path(run, "attempt-02", "prompt.txt").read_text()
     assert "broke" in second and "tests.test_other::test_describe" in second
     assert "# regress" not in second  # described in words, never shown: models copy what they see
@@ -367,3 +368,262 @@ def test_the_scratch_copy_path_never_reaches_the_prompt():
     other = Report(status="fail", applied=True, failed=1, total=1,
                    failures=[Failure("t::x", "failure", msg.replace("j2uio5nn", "5sxjpb70"), "x")])
     assert _failure_text(other).splitlines()[1] == text.splitlines()[1]  # identical across runs
+
+
+# -- one verification rule (FX3: 2a, 2c): per-test outcomes decide, the counts are the fallback -------------------
+
+
+def test_a_target_counts_as_passing_only_when_its_own_outcome_is_passed():
+    from pca.agent.loop import _evidence
+    a, b = "t::a", "t::b"
+    base = Report(status="fail", applied=True, passed=1, failed=1, total=2,
+                  failures=[Failure(test=a, kind="failure", message="", text="")])
+    skipped = Report(status="pass", applied=True, passed=1, skipped=1, total=2, outcomes={a: "skipped", b: "passed"})
+    ev = _evidence("fixed", [a, b], base, skipped, "p")
+    assert ev["after"] == {a: "skipped"} and ev["after_from"] == "outcomes" and tier_of(ev) == 4
+    gone = Report(status="pass", applied=True, passed=1, total=1, outcomes={b: "passed"})
+    assert _evidence("fixed", [a, b], base, gone, "p")["after"] == {a: "absent"}
+    green = Report(status="pass", applied=True, passed=2, total=2, outcomes={a: "passed", b: "passed"})
+    ev = _evidence("fixed", [a, b], base, green, "p")
+    assert ev["after"] == {a: "pass"} and ev["after_from"] == "outcomes" and tier_of(ev) == 1
+    counts_only = Report(status="pass", applied=True, passed=2, total=2)  # no per-test identities reported
+    ev = _evidence("fixed", [a, b], base, counts_only, "p")
+    assert ev["after"] == {a: "pass"} and ev["after_from"] == "aggregate" and tier_of(ev) == 1
+
+
+def test_a_target_named_by_the_selector_is_matched_through_its_node_id(repo):
+    """Report.outcomes is keyed by report name (as Failure.test); a target taken from the selector is a node id."""
+    from pca.agent.loop import _evidence, unverified_targets
+    from pca.lang.python import PYTHON
+    nodeid = lambda n: PYTHON.nodeid(n, repo)  # noqa: E731
+    base = Report(status="error", applied=True)  # no failure identities: the selector names the target
+    after = Report(status="pass", applied=True, passed=1, total=1, outcomes={"tests.test_calc::test_total": "passed"})
+    assert unverified_targets(SELECTOR, after, nodeid) == {}
+    assert unverified_targets(SELECTOR, after) == {SELECTOR[0]: "missing"}  # without the conversion it never matches
+    assert _evidence("fixed", SELECTOR, base, after, "p", nodeid)["after"] == {SELECTOR[0]: "pass"}
+
+
+def test_a_patch_that_only_skips_the_target_is_not_fixed(repo, baseline, tmp_path):
+    target = baseline.failures[0].test
+
+    class V:
+        def __call__(self, patch, selector):
+            if patch and "+" + FIXED_LINE in patch:
+                return Report(status="pass", applied=True, skipped=1, total=1, outcomes={target: "skipped"})
+            return baseline
+
+    run = str(tmp_path / "run")
+    r = fix(repo, SELECTOR, scripted(FIX_ANSWER, FIX_ANSWER), V(), run, max_attempts=2)
+    assert r.status == "exhausted" and [a.status for a in r.attempts] == ["fail", "repeat"]
+    assert f"1 target test(s) did not pass: {target} (skipped)" in r.attempts[0].detail
+    assert "did not make every selected test pass" in Path(run, "attempt-02", "prompt.txt").read_text()
+
+
+def test_regressions_name_what_each_lost_test_became():
+    from pca.agent.loop import describe_regression, regressed, regressions
+    base = Report(status="fail", applied=True, passed=3, failed=1, total=4,
+                  failures=[Failure(test="t::w", kind="failure", message="", text="")],
+                  outcomes={"t::x": "passed", "t::y": "passed", "t::z": "passed", "t::w": "failed"})
+    after = Report(status="fail", applied=True, passed=1, failed=1, skipped=1, total=3,
+                   failures=[Failure(test="t::x", kind="failure", message="", text="")],
+                   outcomes={"t::x": "failed", "t::y": "skipped", "t::w": "passed"})
+    reg = regressions(base, after)
+    assert (reg["failing"], reg["skipped"], reg["missing"], reg["per_test"]) == (["t::x"], ["t::y"], ["t::z"], True)
+    assert regressed(reg)
+    assert describe_regression(reg) == "1 newly failing: t::x; 1 now skipped: t::y; 1 missing: t::z"
+    same = Report(status="pass", applied=True, passed=3, total=3,
+                  outcomes={"t::x": "passed", "t::y": "passed", "t::z": "passed"})
+    assert not regressed(regressions(base, same)) and describe_regression(regressions(base, same)) == ""
+
+
+def test_a_parametrized_test_whose_ids_change_between_runs_is_not_missing():
+    # Measured on marshmallow (2026-12-05): the ids carry the time of the run.
+    from pca.agent import loop
+    t = "tests.test_deserialization.TestFieldDeserialization::test_invalid_datetime_deserialization"
+    base = Report(status="fail", applied=True, passed=2, failed=1, total=3,
+                  failures=[Failure(test="m::target", kind="failure", message="", text="")],
+                  outcomes={f"{t}[12-05-2026 20:56:03]": "passed", "m::other": "passed", "m::target": "failed"})
+    after = Report(status="pass", applied=True, passed=3, total=3,
+                   outcomes={f"{t}[12-05-2026 20:56:09]": "passed", "m::other": "passed", "m::target": "passed"})
+    reg = loop.regressions(base, after)
+    assert reg["missing"] == [] and not loop.regressed(reg)
+
+
+def test_a_parametrized_test_that_loses_an_instance_is_still_missing():
+    from pca.agent import loop
+    base = Report(status="pass", applied=True, passed=2, total=2, outcomes={"m::t[1]": "passed", "m::t[2]": "passed"})
+    after = Report(status="pass", applied=True, passed=1, total=1, outcomes={"m::t[1]": "passed"})
+    reg = loop.regressions(base, after)
+    assert reg["missing"] == ["m::t[2]"] and loop.regressed(reg)
+
+
+def test_a_renamed_parameter_that_now_fails_is_newly_failing():
+    from pca.agent import loop
+    base = Report(status="pass", applied=True, passed=1, total=1, outcomes={"m::t[a]": "passed"})
+    after = Report(status="fail", applied=True, failed=1, total=1,
+                   failures=[Failure(test="m::t[b]", kind="failure", message="", text="")],
+                   outcomes={"m::t[b]": "failed"})
+    reg = loop.regressions(base, after)
+    assert reg["failing"] == ["m::t[b]"] and reg["missing"] == ["m::t[a]"] and loop.regressed(reg)
+
+
+def test_without_outcomes_fewer_passing_tests_is_a_regression():
+    from pca.agent.loop import describe_regression, regressed, regressions
+    base = Report(status="pass", applied=True, passed=3, total=3)
+    after = Report(status="pass", applied=True, passed=1, skipped=2, total=3)
+    reg = regressions(base, after)
+    assert reg["per_test"] is False and reg["fewer_passed"] == 2 and regressed(reg)
+    assert describe_regression(reg) == "2 fewer passing (3 before, 1 now)"
+    assert not regressed(regressions(base, Report(status="pass", applied=True, passed=4, total=4)))
+
+
+def test_a_suite_whose_tests_are_skipped_or_gone_is_a_regression(repo, baseline, tmp_path):
+    class V:
+        def __call__(self, patch, selector):
+            fixed = bool(patch) and "+" + FIXED_LINE in patch
+            if selector == SUITE:
+                if fixed:  # 2 of 3 suite tests now skipped; the run still says "pass"
+                    return Report(status="pass", applied=True, passed=1, skipped=2, total=3)
+                return Report(status="pass", applied=True, passed=3, total=3)
+            return Report(status="pass", applied=True, passed=1, total=1) if fixed else baseline
+
+    r = fix(repo, SELECTOR, scripted(FIX_ANSWER), V(), str(tmp_path / "run"), suite=SUITE, max_attempts=1)
+    assert r.status == "exhausted" and r.attempts[0].status == "regressed"
+    assert "2 fewer passing (3 before, 1 now)" in r.attempts[0].detail
+
+
+def test_a_suite_test_skipped_by_the_patch_is_named_from_the_outcomes(repo, baseline, tmp_path):
+    class V:
+        def __call__(self, patch, selector):
+            fixed = bool(patch) and "+" + FIXED_LINE in patch
+            if selector == SUITE:
+                if fixed:
+                    return Report(status="pass", applied=True, passed=2, skipped=1, total=3,
+                                  outcomes={"t::a": "passed", "t::b": "skipped", "t::c": "passed"})
+                return Report(status="pass", applied=True, passed=3, total=3,
+                              outcomes={"t::a": "passed", "t::b": "passed", "t::c": "passed"})
+            return Report(status="pass", applied=True, passed=1, total=1) if fixed else baseline
+
+    r = fix(repo, SELECTOR, scripted(FIX_ANSWER), V(), str(tmp_path / "run"), suite=SUITE, max_attempts=1)
+    assert r.attempts[0].status == "regressed" and "1 now skipped: t::b" in r.attempts[0].detail
+
+
+# -- a newly failing suite test is rerun once before it counts (FX10, SK 2026-12-05) ------------------------------
+
+FLAKY = "tests.test_calc::test_flaky"
+FLAKY_ID = "tests/test_calc.py::test_flaky"  # its node id in the `repo` fixture
+
+
+def _suite_pair() -> tuple[Report, Report]:
+    """A suite baseline where FLAKY passed, and a patched run where it fails (fd's test_exec_nulls, T24)."""
+    base = Report(status="pass", applied=True, passed=2, total=2, outcomes={"t::ok": "passed", FLAKY: "passed"})
+    after = Report(status="fail", applied=True, passed=1, failed=1, total=2,
+                   failures=[Failure(test=FLAKY, kind="failure", message="", text="")],
+                   outcomes={"t::ok": "passed", FLAKY: "failed"})
+    return base, after
+
+
+class RerunVerifier:
+    """Answers every call with `rerun`, and records (patch, selector) for each."""
+
+    def __init__(self, rerun: Report):
+        self.rerun, self.calls = rerun, []
+
+    def __call__(self, patch, selector):
+        self.calls.append((patch, list(selector)))
+        return self.rerun
+
+
+def _nodeid(name: str) -> str:
+    return "tests/test_calc.py::" + name.rsplit("::", 1)[1]
+
+
+def test_a_newly_failing_suite_test_that_passes_its_rerun_is_flaky_not_a_regression():
+    from pca.agent.loop import describe_regression, recheck_flaky, regressed, regressions
+    base, after = _suite_pair()
+    v = RerunVerifier(Report(status="pass", applied=True, passed=1, total=1, outcomes={FLAKY: "passed"}))
+    reg = recheck_flaky(v, "PATCH", base, after, regressions(base, after), _nodeid)
+    assert v.calls == [("PATCH", [FLAKY_ID])]  # one call, on the patched tree, selecting only the new failure
+    assert (reg["failing"], reg["flaky"]) == ([], [FLAKY]) and not regressed(reg)
+    assert describe_regression(reg) == f"1 flaky (passed on a rerun): {FLAKY}"
+
+
+def test_a_newly_failing_suite_test_that_fails_its_rerun_too_is_still_a_regression():
+    from pca.agent.loop import describe_regression, recheck_flaky, regressed, regressions
+    base, after = _suite_pair()
+    v = RerunVerifier(Report(status="fail", applied=True, failed=1, total=1,
+                             failures=[Failure(test=FLAKY, kind="failure", message="", text="")],
+                             outcomes={FLAKY: "failed"}))
+    reg = recheck_flaky(v, "PATCH", base, after, regressions(base, after), _nodeid)
+    assert len(v.calls) == 1 and (reg["failing"], reg["flaky"]) == ([FLAKY], []) and regressed(reg)
+    assert describe_regression(reg) == f"1 newly failing: {FLAKY}"
+
+
+def test_a_rerun_that_cannot_show_the_test_passing_keeps_it_a_regression():
+    from pca.agent.loop import recheck_flaky, regressed, regressions
+    base, after = _suite_pair()
+    for rerun in (Report(status="pass", applied=True, passed=1, total=1, outcomes={"t::other": "passed"}),
+                  Report(status="pass", applied=True, passed=1, total=1)):  # no outcome for FLAKY / none at all
+        v = RerunVerifier(rerun)
+        reg = recheck_flaky(v, "PATCH", base, after, regressions(base, after), _nodeid)
+        assert len(v.calls) == 1 and reg["failing"] == [FLAKY] and reg["flaky"] == [] and regressed(reg)
+    v = RerunVerifier(Report(status="pass", applied=True, passed=1, total=1, outcomes={FLAKY: "passed"}))
+    reg = recheck_flaky(v, "PATCH", base, after, regressions(base, after), lambda n: "")  # no node id
+    assert v.calls == [] and reg["failing"] == [FLAKY] and regressed(reg)
+
+
+def test_no_rerun_runs_without_a_newly_failing_test():
+    from pca.agent.loop import recheck_flaky, regressions
+    base, _ = _suite_pair()
+    v = RerunVerifier(Report(status="pass", applied=True, passed=1, total=1, outcomes={FLAKY: "passed"}))
+    skipped = Report(status="pass", applied=True, passed=1, skipped=1, total=2,
+                     outcomes={"t::ok": "passed", FLAKY: "skipped"})
+    gone = Report(status="pass", applied=True, passed=1, total=1, outcomes={"t::ok": "passed"})
+    for after in (base, skipped, gone):  # nothing lost, a skip, a missing id: none is rerun
+        reg = recheck_flaky(v, "PATCH", base, after, regressions(base, after), _nodeid)
+        assert reg["flaky"] == []
+    # Without per-test outcomes the rerun could not show a pass, so it is not spent.
+    plain_base = Report(status="pass", applied=True, passed=2, total=2)
+    plain_after = Report(status="fail", applied=True, passed=1, failed=1, total=2,
+                         failures=[Failure(test=FLAKY, kind="failure", message="", text="")])
+    reg = recheck_flaky(v, "PATCH", plain_base, plain_after, regressions(plain_base, plain_after), _nodeid)
+    assert reg["failing"] == [FLAKY] and reg["flaky"] == []
+    assert v.calls == []
+
+
+class FlakySuiteVerifier:
+    """The fix makes the selected test pass; in the whole suite FLAKY then fails once, and its rerun gives
+    `rerun` ("passed" or "failed")."""
+
+    def __init__(self, baseline: Report, rerun: str):
+        self.baseline, self.rerun, self.calls = baseline, rerun, []
+
+    def __call__(self, patch, selector):
+        self.calls.append((patch is not None, list(selector)))
+        fixed = bool(patch) and "+" + FIXED_LINE in patch
+        target = self.baseline.failures[0].test
+        if selector == [FLAKY_ID]:
+            return Report(status="pass" if self.rerun == "passed" else "fail", applied=True, total=1,
+                          outcomes={FLAKY: self.rerun})
+        if selector == SUITE:
+            if not fixed:
+                return Report(status="fail", applied=True, passed=1, failed=1, total=2,
+                              failures=list(self.baseline.failures), outcomes={target: "failed", FLAKY: "passed"})
+            return Report(status="fail", applied=True, passed=1, failed=1, total=2,
+                          failures=[Failure(test=FLAKY, kind="failure", message="", text="")],
+                          outcomes={target: "passed", FLAKY: "failed"})
+        return Report(status="pass", applied=True, passed=1, total=1) if fixed else self.baseline
+
+
+def test_the_loop_reruns_a_newly_failing_suite_test_once_and_records_it_as_flaky(repo, baseline, tmp_path):
+    v = FlakySuiteVerifier(baseline, "passed")
+    run = str(tmp_path / "run")
+    r = fix(repo, SELECTOR, scripted(FIX_ANSWER), v, run, suite=SUITE, max_attempts=1)
+    assert r.status == "fixed" and r.regression["flaky"] == [FLAKY]
+    assert f"1 flaky (passed on a rerun): {FLAKY}" in r.attempts[0].detail
+    assert v.calls.count((True, [FLAKY_ID])) == 1
+    assert json.loads(Path(run, "state.json").read_text())["regression"]["flaky"] == [FLAKY]
+    v = FlakySuiteVerifier(baseline, "failed")
+    r = fix(repo, SELECTOR, scripted(FIX_ANSWER), v, str(tmp_path / "run2"), suite=SUITE, max_attempts=1)
+    assert r.status == "exhausted" and r.attempts[0].status == "regressed"
+    assert f"1 newly failing: {FLAKY}" in r.attempts[0].detail and "flaky" not in r.regression

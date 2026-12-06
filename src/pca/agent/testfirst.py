@@ -4,10 +4,17 @@
     approve(run_dir, by=None, at=None)                  approved | refused (hash mismatch); TestFirstError else
     fix_approved(run_dir, propose, verifier, ...)       the loop's statuses, not_proven, refused; fixed is tier 2
     static_only(repo, task, propose, checker, run_dir)  fixed at tier 3 | no_static_checks | exhausted | ...
+    resume_static_only(run_dir, propose, checker)       a finished run's result, else static_only again
 
 A test-first verifier is called as verifier(patch, selector, tests=TESTS_DIFF): the approved test reaches
 verify as its own hash-checked tests patch (/in/tests.diff, D1), never inside the candidate patch. Evidence
-is identity-level (D2): every executed identity of the new file fails before and passes after.
+is identity-level (D2): every executed identity of the new file fails before and passes after; after the fix,
+by `Report.outcomes` when the runner names its tests, else by the counts, and the evidence says which
+(`after_from`).
+
+What is saved is what was checked (2e): the patch is protected (pca.check.infile: no in-file test edit) before
+it is checked, and `final.json` records the checked diff's sha256, the base it was checked on
+(promote.base_sha256), the tier and the exact checks that ran, which `pca promote` reruns and nothing else.
 """
 
 from __future__ import annotations
@@ -24,10 +31,12 @@ from dataclasses import asdict, dataclass, field
 
 from pca.agent.edits import build_patch, parse_creates, parse_edits
 from pca.agent.loop import Attempt, fix
+from pca.agent.promote import base_sha256, suite_check
 from pca.check.chain import NewTestVerdict
-from pca.context.spans import build_context, index
+from pca.check.infile import protect
+from pca.context.spans import build_context, fence_for, index
 from pca.index.project import ProjectIndex
-from pca.lang import Adapter, for_repo
+from pca.lang import Adapter, for_path, for_repo
 from pca.lang.tiers import checked_by_of, tier_of
 from pca.sandbox.verify import Report
 
@@ -37,7 +46,6 @@ LOOP_DIR = "loop"
 TEST_DIR = "test"
 EXAMPLE_MAX_CHARS = 6000
 RUNNERS = {"python": "pytest", "rust": "cargo test"}  # typescript: resolve_runner(repo).name
-FENCE_LANG = {"python": "python", "typescript": "ts", "rust": "rust"}
 TEST_RULES = {
     "python": "a test_*.py or *_test.py file, or a .py file under tests/",
     "typescript": "a *.test.ts or *.spec.ts file, or a .ts file under __tests__/ or tests/",
@@ -208,7 +216,7 @@ def pick_example(repo: str, task: str, adapter: Adapter, db_path: str) -> str | 
 
 def build_test_prompt(task: str, adapter: Adapter, runner: str, example: str | None,
                       example_text: str, any_tests: bool) -> str:
-    fence_lang = FENCE_LANG.get(adapter.name, "")
+    fence_lang = fence_for(adapter)
     if example:
         note = EXAMPLE_NOTE.format(path=example, fence=FENCE, fence_lang=fence_lang,
                                    text=example_text[:EXAMPLE_MAX_CHARS].rstrip("\n"))
@@ -272,16 +280,24 @@ def judge_before(report: Report) -> tuple[str, list[str], str]:
 
 
 def judge_after(report: Report, failing: list[str]) -> NewTestVerdict:
-    """The final patch: every approved identity executed and passed, and nothing else ran (D2)."""
-    ok = (report.status == "pass" and not (report.failed or report.errored or report.skipped)
-          and report.passed == report.total == len(failing) and len(failing) > 0)
-    if ok:
-        return NewTestVerdict(True, True, True,
-                              f"the approved test fails on the old code and passes with the fix ({len(failing)})")
+    """The final patch: every approved identity executed and passed, and nothing else ran (D2). By identity
+    when the report has `outcomes`; by the counts alone only when it has none, and the detail says so."""
+    counts = (report.status == "pass" and not (report.failed or report.errored or report.skipped)
+              and report.passed == report.total == len(failing) and len(failing) > 0)
+    missing = [t for t in failing if report.outcomes.get(t) != "passed"] if report.outcomes else []
+    basis = "" if report.outcomes else "; by the counts: the runner named no test"
+    if counts and not missing:
+        return NewTestVerdict(True, True, True, f"the approved test fails on the old code and passes with the fix "
+                                                f"({len(failing)}{basis})")
+    if counts:
+        return NewTestVerdict(False, True, False,
+                              f"the approved test did not pass on the final patch: {len(missing)} approved "
+                              f"identit{'y' if len(missing) == 1 else 'ies'} not passed "
+                              f"({', '.join(missing[:3])}), though {report.passed} of {report.total} passed")
     return NewTestVerdict(False, True, False,
                           f"the approved test did not pass on the final patch: {report.status}, "
                           f"{report.passed} of {report.total} passed, {report.skipped} skipped "
-                          f"(expected {len(failing)} executed passes)")
+                          f"(expected {len(failing)} executed passes{basis})")
 
 
 def _result(run_dir: str, st: dict, final_patch: str = "") -> TestFirstResult:
@@ -413,27 +429,51 @@ def fix_approved(run_dir: str, propose: Propose, verifier, *, max_attempts: int 
         ev = _approved_evidence(r.status, failing, dict.fromkeys(failing, "absent"), r.final_patch)
         return _finish(run_dir, st, r.status, r.detail, r.attempts, ev, r.best)
 
-    final = verifier(r.final_patch, [tf["path"]], tests=diff)
+    checked = protect(st["repo"], r.final_patch, for_path)[0]  # 2e: what is saved is what is checked
+    final = verifier(checked, [tf["path"]], tests=diff)
     _write_json(os.path.join(run_dir, "final-verify.json"), final.to_dict())
     verdict = judge_after(final, failing)
     if not verdict.ok:
         failed = {f.test for f in final.failures}
         after = {t: "fail" if t in failed else "absent" for t in failing}
-        ev = _approved_evidence("not_proven", failing, after, r.final_patch)
+        ev = _approved_evidence("not_proven", failing, after, checked)
         return _finish(run_dir, st, "not_proven", verdict.detail, r.attempts, ev, r.best)
 
-    combined = diff + r.final_patch
+    combined = diff + checked
     with open(os.path.join(loop_dir, "final.json"), encoding="utf-8") as fh:
         loop_final = json.load(fh)
+    checks: list[dict] = [{"kind": "tests", "selector": [tf["path"]], "approved": failing}]
+    if suite is not None:
+        try:
+            with open(os.path.join(loop_dir, "suite-baseline.json"), encoding="utf-8") as fh:
+                whole = suite_check(json.load(fh), list(suite))
+        except (OSError, ValueError):
+            whole = None
+        checks += [whole] if whole else []
     _write(os.path.join(run_dir, "final.diff"), combined)
     _write_json(os.path.join(run_dir, "final.json"), {
         "patch_sha256": sha256(combined),
         "preimages": {**(loop_final.get("preimages") or {}), tf["path"]: None},
-        "selector": [tf["path"]]})
+        "selector": [tf["path"]], "tier": 2, "base": base_sha256(st["repo"]), "checks": checks})
     ev = _approved_evidence("fixed", failing, dict.fromkeys(failing, "pass"), combined)
     ev["approval"] = approval
+    ev["after_from"] = "outcomes" if final.outcomes else "counts"
     return _finish(run_dir, st, "fixed", f"{len(r.attempts)} attempt(s); {verdict.detail}", r.attempts, ev,
                    r.best, combined)
+
+
+def resume_static_only(run_dir: str, propose: Propose, checker: Callable[[str | None], dict], *,
+                       max_attempts: int = 4, budget: int = 2048,
+                       log: Callable[[str], None] = lambda _m: None) -> TestFirstResult:
+    """`pca fix --resume` on a static-only run: a finished run's result as it is, else the same task again
+    in the same folder (static-only keeps no partial attempts to continue from)."""
+    st = load_state(run_dir)
+    if "static_only" not in st:
+        raise TestFirstError(f"{run_dir} is not a static-only run")
+    if st.get("status") in DONE:
+        return _result(run_dir, st, _read(os.path.join(run_dir, "final.diff")))
+    return static_only(st["repo"], st["static_only"]["task"], propose, checker, run_dir,
+                       max_attempts=max_attempts, budget=budget, log=log)
 
 
 def static_only(repo: str, task: str, propose: Propose, checker: Callable[[str | None], dict], run_dir: str,
@@ -486,21 +526,29 @@ def static_only(repo: str, task: str, propose: Propose, checker: Callable[[str |
             attempts.append(Attempt(n, "refused", pr.detail))
             feedback = f"it was refused: {pr.detail}"
             continue
-        _write(os.path.join(adir, "patch.diff"), pr.patch)
-        rep = checker(pr.patch)
+        # 2e: the checker measures the protected patch (no in-file test edit), and that is what is saved.
+        patch, protected = protect(repo, pr.patch, for_path)
+        if not patch.strip():
+            why = "every change was to a test inside a source file: " + "; ".join(protected)
+            attempts.append(Attempt(n, "refused", why, pr.spans, pr.files))
+            feedback = f"it was refused: {why}. Do not edit tests"
+            continue
+        _write(os.path.join(adir, "patch.diff"), patch)
+        rep = checker(patch)
         _write_json(os.path.join(adir, "check.json"), rep)
         ran = [c["name"] for c in rep.get("checks", []) if c.get("ran")]
-        sha = sha256(pr.patch)[:16]
+        sha = sha256(patch)[:16]
         if rep.get("status") == "pass" and ran:
             attempts.append(Attempt(n, "pass", "static checks passed: " + ", ".join(ran), pr.spans, pr.files, sha))
-            _write(os.path.join(run_dir, "final.diff"), pr.patch)
+            _write(os.path.join(run_dir, "final.diff"), patch)
             _write_json(os.path.join(run_dir, "final.json"), {
-                "patch_sha256": sha256(pr.patch), "preimages": pr.preimages, "selector": []})
+                "patch_sha256": sha256(patch), "preimages": pr.preimages, "selector": [], "tier": 3,
+                "base": base_sha256(repo), "checks": [{"kind": "static", "names": ran}]})
             ev = {"status": "fixed", "target": [], "target_origin": None, "before": {}, "after": {},
-                  "static": {"passed": True, "ran": ran}, "patch_sha256": sha256(pr.patch)}
+                  "static": {"passed": True, "ran": ran}, "patch_sha256": sha256(patch)}
             log(f"check     pass  {', '.join(ran)}")
             return _finish(run_dir, st, "fixed", f"{n} attempt(s); static checks passed: {', '.join(ran)}",
-                           attempts, ev, final_patch=pr.patch)
+                           attempts, ev, final_patch=patch)
         issues = [f"{i.get('file')}:{i.get('line')}: {i.get('code')} {i.get('message')}"
                   for c in rep.get("checks", []) for i in c.get("issues", [])][:5]
         why = "; ".join(issues) or str(rep.get("detail") or rep.get("status"))

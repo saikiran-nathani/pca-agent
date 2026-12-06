@@ -187,7 +187,7 @@ BYTES_PER_FILE = 2**30 // 100_000  # the admission limit: 100,000 files, 1 GiB (
 def test_language_python_typescript_and_python_first(tmp_path):
     py = write(tmp_path / "py", PY_FILES)
     ts = write(tmp_path / "ts", NPM_FILES)
-    both = write(tmp_path / "both", {"pyproject.toml": "", "package.json": "{}"})
+    both = write(tmp_path / "both", {"pyproject.toml": '[project]\nname = "p"\n', "package.json": "{}"})
     assert [env.language(py), env.language(ts), env.language(both)] == ["python", "typescript", "python"]
 
 

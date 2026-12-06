@@ -13,7 +13,7 @@ from pca import engine_cli as E
 from pca.agent.tests.conftest import SELECTOR
 from pca.agent.tests.test_loop import FakeVerifier
 from pca.model.client import Completion, ModelUnavailable
-from pca.sandbox.verify import Report
+from pca.sandbox.verify import Failure, Report
 
 
 def ns(**kw):
@@ -248,9 +248,10 @@ def test_nothing_to_run_on_is_exit_2_never_a_pass(tmp_path):
 
 def test_a_saved_plan_runs_after_approval_and_leaves_a_promotable_run(repo, baseline, tmp_path, monkeypatch):
     from pca import cli
+    from pca.agent.env import suite_args
     from pca.agent.tests.test_cli import FIX_ANSWER, FakeClient
     monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
-    monkeypatch.setattr("pca.agent.env.suite_args", lambda repo: None)
+    assert suite_args(repo) == []  # the real value for a project with no addopts: the whole suite, checked
     v = FakeVerifier(baseline)
     out, code = E.cmd_plan(ns(selector=SELECTOR, repo=repo, max_nodes=6, traceback_file=None, save=True), deps(v), None)
     assert code == 0 and Path(out["run_dir"], "plan.txt").exists() and out["next"].startswith("pca run-plan ")
@@ -319,3 +320,42 @@ def test_do_run_suite_unavailable_is_exit_2(repo, tmp_path, monkeypatch):
     monkeypatch.setattr("pca.eval.pure_bench.docker_suite", lambda r, img: broken)
     out, code = E.cmd_do(ns(requirement="Rename total to grand_total", repo=repo, model="m", run=True), d, None)
     assert code == 2 and "the test suite could not run" in out["error"]
+
+
+class BreaksTheSuite:
+    """Selected tests: the baseline, or pass once fixed. The whole suite ([]): passes before; the fix breaks test_other."""
+
+    def __init__(self, base):
+        self.base, self.selectors = base, []
+
+    def __call__(self, patch, selector):
+        from pca.agent.tests.conftest import FIXED_LINE
+        self.selectors.append(list(selector))
+        fixed = bool(patch) and "+" + FIXED_LINE in patch
+        if list(selector) == []:
+            if fixed:
+                return Report(status="fail", applied=True, passed=1, failed=1, total=2, failures=[
+                    Failure(test="tests/test_other.py::test_other", kind="failure", message="boom", text="boom")])
+            return Report(status="pass", applied=True, passed=2, total=2)
+        if fixed:
+            return Report(status="pass", applied=True, passed=1, total=1)
+        return self.base
+
+
+def test_a_saved_plan_checks_the_whole_suite_when_the_suite_arguments_are_empty(repo, baseline, tmp_path, monkeypatch):
+    """1a (review 2026-12-05): suite_args returns [] for the whole suite; run-plan read [] as "no check"."""
+    from pca import cli
+    from pca.agent.tests.test_cli import FIX_ANSWER, FakeClient
+    monkeypatch.setattr(cli, "RUNS_ROOT", tmp_path / "runs")
+    v = BreaksTheSuite(baseline)
+    out, code = E.cmd_plan(ns(selector=SELECTOR, repo=repo, max_nodes=6, traceback_file=None, save=True), deps(v), None)
+    assert code == 0
+    d = SimpleNamespace(make_verifier=lambda r: v, make_client=lambda m, u: FakeClient([FIX_ANSWER]))
+    res, code = E.cmd_run_plan(ns(run_dir=out["run_dir"], model="m", url=None, answer_tokens=2048), d, lambda m: None)
+    assert [] in v.selectors  # the whole-suite baseline and check ran
+    assert code == 1 and res["status"] != "fixed" and "next" not in res
+    from pca.plan.journal import Journal
+    steps = [e for e in Journal(str(Path(out["run_dir"], "plan-journal.jsonl"))).events()
+             if e["event"] in ("done", "failed")]
+    assert not any("does not regress" in e.get("detail", "") for e in steps)
+    assert any("1 newly failing: tests/test_other.py::test_other" in e.get("detail", "") for e in steps)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import contextlib
 import importlib
 import os
+import tomllib
 
 from pca.lang.base import Adapter, TestCommand, UnsupportedLanguage, to_repo
 
@@ -36,7 +37,9 @@ _MODULES: dict[str, str] = {
 }
 
 # Checked in this order; the first language with any marker at the repository root wins. Python
-# comes first, so every repository PCA handled before phase 8 is still Python.
+# comes first, so every repository PCA handled before phase 8 is still Python. A pyproject.toml is a
+# Python marker only when it declares a project (see _python_project): a JavaScript or Rust repository
+# that keeps one only for ruff, black or the like is not Python.
 _DETECT: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("python", ("pyproject.toml", "setup.py", "setup.cfg")),
     ("rust", ("Cargo.toml",)),
@@ -49,9 +52,35 @@ def register(adapter: Adapter) -> Adapter:
     return adapter
 
 
+def _python_project(path: str) -> bool:
+    """True when the pyproject.toml at `path` declares a Python project: a `[project]` table,
+    `[tool.poetry]` or flit's older `[tool.flit.metadata]`. A file that cannot be read or parsed
+    counts as a project, which is what detect answered before it looked inside."""
+    try:
+        with open(path, "rb") as fh:
+            data = tomllib.load(fh)
+    except (OSError, ValueError):  # tomllib.TOMLDecodeError is a ValueError
+        return True
+    tool = data.get("tool")
+    tool = tool if isinstance(tool, dict) else {}
+    flit = tool.get("flit")
+    return (
+        "project" in data
+        or "poetry" in tool
+        or (isinstance(flit, dict) and "metadata" in flit)
+    )
+
+
+def _has_marker(repo: str, name: str, marker: str) -> bool:
+    path = os.path.join(repo, marker)
+    if not os.path.isfile(path):
+        return False
+    return name != "python" or marker != "pyproject.toml" or _python_project(path)
+
+
 def detect(repo: str) -> str:
     for name, markers in _DETECT:
-        if any(os.path.isfile(os.path.join(repo, m)) for m in markers):
+        if any(_has_marker(repo, name, m) for m in markers):
             return name
     return "python"
 

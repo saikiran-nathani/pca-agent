@@ -107,6 +107,31 @@ def _ruff_issues(ruff: str, path: str, text: str, notes: list[str]) -> list[Issu
     ]
 
 
+_VERSIONS: dict[tuple[str, int, int], str] = {}
+
+
+def _tool_version(binary: str | None) -> str:
+    """The first line `binary --version` prints, for the check cache key: a verdict one ruff or mypy
+    cached must not answer for another. Remembered per path, modification time and size, so an
+    upgrade in place is seen without running the tool again for every file. "" when it cannot say,
+    and run_static then neither reads nor writes the cache for that tool."""
+    if binary is None:
+        return ""
+    try:
+        st = os.stat(binary)
+    except OSError:
+        return ""
+    memo = (binary, st.st_mtime_ns, st.st_size)
+    if memo not in _VERSIONS:
+        try:
+            p = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30)
+            lines = (p.stdout or "").strip().splitlines()
+            _VERSIONS[memo] = lines[0].strip() if p.returncode == 0 and lines else ""
+        except (OSError, subprocess.TimeoutExpired):
+            _VERSIONS[memo] = ""
+    return _VERSIONS[memo]
+
+
 def _find_mypy() -> str | None:
     found = shutil.which("mypy")
     if found:
@@ -240,6 +265,11 @@ def run_static(
     ruff = _find_ruff()
     if ruff is None:
         notes.append("ruff unavailable: lint step skipped")
+    # Each tool's version is part of its cache key; a tool that cannot say its version is not cached.
+    ruff_v = _tool_version(ruff) if cache else ""
+    mypy_v = _tool_version(_find_mypy()) if cache and types and before is not None else ""
+    ruff_cache = cache if ruff_v else None
+    mypy_cache = cache if mypy_v else None
     for path, text in files.items():
         lang = for_path(path)
         if lang is None:
@@ -254,24 +284,24 @@ def run_static(
         if lang is not PYTHON:
             continue  # ruff and mypy are Python's; other languages' static checks run in the sandbox
         if ruff:
-            key = cache.key("ruff", path, text) if cache else ""
-            hit = cache.get(key) if cache else None
+            key = ruff_cache.key(f"ruff\0{ruff_v}", path, text) if ruff_cache else ""
+            hit = ruff_cache.get(key) if ruff_cache else None
             if hit is None:
                 found = _ruff_issues(ruff, path, text, notes)
-                if cache and not any(n.startswith("ruff failed") for n in notes):
-                    cache.put(key, found)
+                if ruff_cache and not any(n.startswith("ruff failed") for n in notes):
+                    ruff_cache.put(key, found)
             else:
                 found = hit
             issues.extend(found)
         if types and before is not None:
             prev = before.get(path)
-            key = cache.key("mypy", path, text, prev) if cache else ""
-            hit = cache.get(key) if cache else None
+            key = mypy_cache.key(f"mypy\0{mypy_v}", path, text, prev) if mypy_cache else ""
+            hit = mypy_cache.get(key) if mypy_cache else None
             if hit is None:
                 found, tnotes = type_issues({path: prev}, {path: text})
                 notes.extend(n for n in tnotes if n not in notes)
-                if cache and not tnotes:
-                    cache.put(key, found)
+                if mypy_cache and not tnotes:
+                    mypy_cache.put(key, found)
             else:
                 found = hit
             issues.extend(found)
@@ -413,17 +443,28 @@ def baseline_with_flaky(verifier, selector: list[str] | None, reruns: int = 1):
     return report, find_flaky(verifier, selector, failing, reruns)
 
 
+class QuarantineCorrupt(ValueError):
+    """The quarantine file exists but cannot be read as a JSON object."""
+
+
 class Quarantine:
-    """Tests seen to flip on unchanged code, persisted as JSON."""
+    """Tests seen to flip on unchanged code, persisted as JSON. A missing file is an empty quarantine;
+    a file that cannot be read raises QuarantineCorrupt: read as empty, the next add() would overwrite
+    it and every quarantined test would be forgotten without a word."""
 
     def __init__(self, path: str | Path):
         self.path = Path(path)
 
     def list(self) -> dict[str, dict]:
         try:
-            return json.loads(self.path.read_text())
-        except (OSError, json.JSONDecodeError):
+            data = json.loads(self.path.read_text())
+        except FileNotFoundError:
             return {}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
+            raise QuarantineCorrupt(f"quarantine file {self.path} is unreadable: {e}") from e
+        if not isinstance(data, dict):
+            raise QuarantineCorrupt(f"quarantine file {self.path} is not a JSON object")
+        return data
 
     def add(self, tests: set[str]) -> None:
         data = self.list()

@@ -24,8 +24,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pca.context.spans import ELIDED
+from pca.context.spans import ELIDED, fence_for
 from pca.eval import labelled as L
+from pca.lang import for_name
 from pca.sandbox.verify import TEST_PATH
 
 _HDR = re.compile(r"^\[(\d+)\] (\S+):(\d+)-(\d+) (\S+)  \((.*)\)$")
@@ -94,6 +95,9 @@ class Oracle:
     covered: list[bool] = field(default_factory=list)  # one entry per call: could it see the fix?
 
     def __post_init__(self) -> None:
+        # The item's language picks the docstring rules and the answer's fence: a TypeScript file parsed
+        # as Python reads a leading string statement as a module docstring.
+        self.adapter = for_name(getattr(self.item, "lang", None) or "python")
         self.hunks = L.parse_patch(self.item.src_patch)
         self.originals: dict[str, list[str]] = {}
         self.deleted: dict[str, set[int]] = {}
@@ -125,12 +129,14 @@ class Oracle:
         for path in self.originals:  # the real fixed text: for survival by name, and the self-check
             self.fixed_text[path] = L.apply_ops("\n".join(self.originals[path]), self.deleted.get(path, set()),
                                                 self.inserted.get(path, {}))
-            self.doc_owner[path] = L.docstring_owners("\n".join(self.originals[path]))
-            self.gone[path] = L.removed_owners("\n".join(self.originals[path]), self.fixed_text[path])
+            self.doc_owner[path] = L.docstring_owners("\n".join(self.originals[path]), self.adapter)
+            self.gone[path] = L.removed_owners("\n".join(self.originals[path]), self.fixed_text[path],
+                                               self.adapter)
         for h in self.hunks:
             if h.path in self.new_files:
                 continue
-            doc = L.optional_doc_lines("\n".join(self.originals[h.path]), self.fixed_text[h.path])
+            doc = L.optional_doc_lines("\n".join(self.originals[h.path]), self.fixed_text[h.path],
+                                       self.adapter)
             self.required.append((h.path, *h.required(doc)))
 
     def __call__(self, prompt: str, attempt: int) -> str:
@@ -150,13 +156,13 @@ class Oracle:
         edits, claimed, rewrites = [], set(), []
         for path, text in sorted(self.new_files.items()):
             fence = "`" * max(3, max((len(r) for r in re.findall(r"`{3,}", text)), default=2) + 1)
-            edits.append(f"CREATE {path}\n{fence}python\n{text}\n{fence}")
+            edits.append(f"CREATE {path}\n{fence}{fence_for(self.adapter)}\n{text}\n{fence}")
         for s in spans:
             new = self._rewrite(s, claimed, ins_map)
             if new is not None:
                 rewrites.append((s, new))
                 fence = "`" * max(3, max((len(r) for r in re.findall(r"`{3,}", new)), default=2) + 1)
-                edits.append(f"EDIT {s.n}\n{fence}python\n{new}\n{fence}")
+                edits.append(f"EDIT {s.n}\n{fence}{fence_for(self.adapter)}\n{new}\n{fence}")
         # Self-check: applied to the original files, would these rewrites give the real fix's CODE
         # (blank lines, comments and docstrings aside)? If not, span edits cannot express this fix
         # here, and sending a broken answer would blame the patch builder for the oracle's mistake.

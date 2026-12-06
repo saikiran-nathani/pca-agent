@@ -242,29 +242,36 @@ def check_sandbox_invariants_are_present() -> Result:
 
 
 # --------------------------------------------------------------------------
-# TUF only
+# both machines, continued: the held-out gate reads the store and the labelled
+# sets, never the GPU, so it is in COMMON and runs on the Mac and the TUF alike
 # --------------------------------------------------------------------------
 
+def _set_of(rec: dict) -> str:
+    """A record's labelled set, as pca.eval.store.set_of reads it: `set`, else `dataset`, else v1
+    (records from before phase 8 name only `dataset`, or nothing, and they are all v1)."""
+    return rec.get("set") or rec.get("dataset") or "v1"
+
+
 def check_held_out_scored_at_most_once(root: Path = ROOT) -> Result:
-    """PLAN 5.4: the held-out half is scored exactly once, by PCA, in one marked run (kind "model",
-    shared `held_out_run`). Any other record on a held-out item fails -- and there must BE held-out
-    items, or this protects nothing."""
+    """PLAN 5.4: each labelled set's held-out half is scored exactly once, by PCA, in one marked run
+    (kind "model", shared `held_out_run`). Any other record on a held-out item fails -- and there must BE
+    held-out items, or this protects nothing. One run per SET (5b): v1's run never blocks v2-ts's first."""
     import json
 
     name = "held-out half scored at most once"
-    held = set()
+    held: set[tuple[str, str]] = set()  # (labelled set, item id): data/labelled/SET/*.json
     for f in sorted((root / "data" / "labelled").glob("v*/*.json")):
         try:
             item = json.loads(f.read_text())
         except ValueError as exc:
             return Result(name, False, f"{f.name}: unreadable ({exc})")
         if item.get("split") == "held-out":
-            held.add(item["id"])
+            held.add((f.parent.name, item["id"]))
     if not held:
         return Result(name, False, "no held-out items found: nothing to protect")
     store = root / "results" / "store" / "records.jsonl"
     lines = store.read_text().splitlines() if store.exists() else []
-    recs = [r for r in map(json.loads, filter(str.strip, lines)) if r.get("item") in held]
+    recs = [r for r in map(json.loads, filter(str.strip, lines)) if (_set_of(r), r.get("item")) in held]
     if not recs:
         return Result(name, True, f"{len(held)} held-out items, {len(lines)} store records, none scored yet")
     kinds = sorted({str(r.get("kind")) for r in recs if r.get("kind") != "model"})
@@ -272,14 +279,24 @@ def check_held_out_scored_at_most_once(root: Path = ROOT) -> Result:
         return Result(name, False, f"held-out items touched by {', '.join(kinds)}")
     if any(not r.get("held_out_run") for r in recs):
         return Result(name, False, "held-out records with no held_out_run marker")
-    runs = sorted({str(r["held_out_run"]) for r in recs})
-    if len(runs) > 1:
-        return Result(name, False, f"scored {len(runs)} times: {', '.join(runs[:3])}")
+    by_set: dict[str, list[dict]] = {}
+    for r in recs:
+        by_set.setdefault(_set_of(r), []).append(r)
+    runs = {s: sorted({str(r["held_out_run"]) for r in rs}) for s, rs in sorted(by_set.items())}
+    twice = [f"{s} scored {len(rs)} times: {', '.join(rs[:3])}" for s, rs in runs.items() if len(rs) > 1]
+    if twice:
+        return Result(name, False, "; ".join(twice))
     return Result(
         name, True,
-        f"scored once, in run {runs[0]}: {len(recs)} records on {len({r['item'] for r in recs})} items",
+        "scored once per set: " + "; ".join(
+            f"{s} in run {runs[s][0]}: {len(rs)} records on {len({r['item'] for r in rs})} items"
+            for s, rs in sorted(by_set.items())),
     )
 
+
+# --------------------------------------------------------------------------
+# TUF only
+# --------------------------------------------------------------------------
 
 def check_cuda_allocates() -> Result:
     """Allocate, do not ask.

@@ -99,7 +99,7 @@ def test_build_no_image(tmp_path, monkeypatch):
 
 # -- the coverage layer: coverage.py for projects whose own test dependencies lack it --------------
 
-def _docker(probe_ok=False, tag_exists=False, build_ok=True, calls=None):
+def _docker(probe_ok=False, tag_exists=False, build_ok=True, calls=None, arch="arm64"):
     calls = [] if calls is None else calls
 
     def run(argv, **kw):
@@ -108,6 +108,8 @@ def _docker(probe_ok=False, tag_exists=False, build_ok=True, calls=None):
             return SimpleNamespace(returncode=0 if probe_ok else 1, stdout="", stderr="")
         if argv[:3] == ["docker", "image", "inspect"]:
             if "--format" in argv:
+                if argv[argv.index("--format") + 1] == "{{.Architecture}}":
+                    return SimpleNamespace(returncode=0, stdout=f"{arch}\n", stderr="")
                 return SimpleNamespace(returncode=0, stdout="sha256:abc\n", stderr="")
             return SimpleNamespace(returncode=0 if tag_exists else 1, stdout="", stderr="")
         if argv[:2] == ["docker", "build"]:
@@ -168,6 +170,23 @@ def test_a_missing_or_altered_wheel_is_refused(wheel, monkeypatch):
 def test_the_pinned_wheel_name_is_the_one_approved():
     name, sha = cm.COVERAGE_WHEEL
     assert name.startswith("coverage-7.18.0-cp312-cp312-") and name.endswith("aarch64.whl") and len(sha) == 64
+    assert cm.COVERAGE_WHEEL_ARCH == "arm64"  # Docker's name for the wheel's only platform, aarch64
+
+
+def test_an_image_of_another_architecture_is_refused_before_anything_is_built(wheel):
+    # The pinned wheel is manylinux aarch64 only: pip would refuse it in an amd64 image such as the TUF's.
+    calls = []
+    tag, detail = cm.coverage_image("img", run=_docker(arch="amd64", calls=calls))
+    assert tag is None
+    assert detail == ("coverage.py is not in img, and its pinned wheel is for arm64 but img is amd64: "
+                      "no coverage layer on this architecture")
+    assert not any(isinstance(c, list) and c[:2] == ["docker", "build"] for c in calls)
+    tag, detail = cm.coverage_image("img", run=_docker(arch=""))
+    assert tag is None and detail == "coverage.py is not in img, and its architecture could not be read"
+
+
+def test_an_image_of_another_architecture_that_has_coverage_is_used(wheel):
+    assert cm.coverage_image("img", run=_docker(probe_ok=True, arch="amd64"))[0] == "img"
 
 
 def test_a_cached_map_is_read_without_asking_docker_and_no_docker_is_not_a_crash(tmp_path, monkeypatch):

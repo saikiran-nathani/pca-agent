@@ -80,6 +80,30 @@ def test_no_held_out_items_fails(tmp_path):
     assert not res.ok
 
 
+def _two_set_root(tmp_path: Path, records: list[dict]) -> Path:
+    """v1 holds held-out h1; v2-ts holds held-out t1 (both sets' items carry a held-out half)."""
+    root = _root(tmp_path, records)
+    d = root / "data" / "labelled" / "v2-ts"
+    d.mkdir(parents=True)
+    (d / "t.json").write_text(json.dumps({"id": "t1", "split": "held-out"}))
+    return root
+
+
+def test_each_set_has_its_own_one_held_out_run(tmp_path):
+    """5b: v1's held-out run (no `set` key, as every record before phase 8) must not block v2-ts's."""
+    v2 = {"set": "v2-ts", "dataset": "v2-ts"}
+    res = check_env.check_held_out_scored_at_most_once(
+        _two_set_root(tmp_path, [_model("h1", "r1"), _model("t1", "r2") | v2])
+    )
+    assert res.ok, res.detail
+    assert "v1" in res.detail and "r1" in res.detail and "v2-ts" in res.detail and "r2" in res.detail
+    res = check_env.check_held_out_scored_at_most_once(
+        _two_set_root(tmp_path / "again", [_model("h1", "r1"), _model("t1", "r2") | v2,
+                                           _model("t1", "r3") | v2])
+    )
+    assert not res.ok and "v2-ts scored 2 times" in res.detail
+
+
 def test_a_module_that_fails_to_import_becomes_a_file_selector(tmp_path):
     """Seven held-out items failed at collection: junit names the module, and the selector was empty."""
     from pca.eval import labelled as L
