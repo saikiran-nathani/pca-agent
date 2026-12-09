@@ -767,9 +767,19 @@ executed test on the TypeScript set's own Vitest and Jest images.
   one baseline and passed in another, so a flaky test could refuse a correct fix for any agent. A test that passes
   on the rerun is reported as flaky, not as a regression, in the loop, the board and promotion alike.
 - **ChatGPT's adoption review of 2026-12-05 counts as phase 8's phase-end review**
-  (`docs/PCA adoption review 2026-12-05.md`). Its 19 blocking claims were checked against the code: 18
-  confirmed and 1 partly, with proof tests that reproduce the defects. They are the fix wave, and their fix
-  cards are written while the Rust set is harvested.
+  (`docs/PCA adoption review 2026-12-05.md`). Its 16 blocking claims (1a to 5d) were checked against the code:
+  15 confirmed and 1 partly, with proof tests that reproduce the defects. They are the fix wave, and their fix
+  cards are written while the Rust set is harvested. (Corrected 2026-12-06: this entry first said 19 claims, 18
+  confirmed; the verified list has 16.)
+
+**Decided 2026-12-06 (SK):**
+- **The Rust set stays at 12 items this phase.** The harvest tried 66 fix commits in six crates; most of the others
+  change no test (results/19). Widening the set, for example with the reserve crates prodash and bat, is later work.
+- **The high-stakes tasks' phase-end Claude review runs before the Rust board ends.** The board started at 15:11,
+  when the Mac went on AC, a minute before its hold was set, and keeps running: a confirmed finding that touches
+  the loop, verification or scoring is fixed after the board ends (no code edits while it runs), and then the whole
+  board runs again, so every row carries one code version.
+- **After phase 8, context work comes first (phase 9 below), then packaging as phase 10.**
 
 **What carries over, measured 2026-12-01:** the model backends, the gateway, the intent resolver and
 the plan runner name no Python tool. Parsing is tree-sitter throughout (`pca.index.project`,
@@ -813,6 +823,45 @@ on the lean board's terms (B2: one seed, temperature 0, a 300 s cap).
 > inside its image, and no test is wrongly skipped · test-first: every written test fails before the
 > change and passes after, or the task is refused · every result names its check tier, and tier 4 is
 > never counted · PCA and the rivals on each new language's dev half at 30B.
+
+---
+
+# Phase 9 — context for code bigger than the budget · runs after phase 8
+
+**SK, 2026-12-06: context work first, then packaging.** Planned with the orchestrate skill in `.orchestrate/phase9/`
+(15 tasks, Codex's design findings folded in) and approved by SK on 2026-12-08; wave 1 starts after phase 8 is
+committed. What phase 8 leaves it, measured:
+
+Five of the six accepted oracle losses are about what the context shows. Four of them are the budget:
+- `fd-cffdbfe` and `fd-8e7a1ab` edit fd's `Opts`, one span of about 10,000 tokens that no 4,096-token attempt can
+  show whole.
+- `fd-90f6ada`'s fix sites are offered but dropped for budget (`construct_config` alone is 1,497 tokens).
+- `cheerio-815ba8a`'s fix site, `uniqueSplice` (702 tokens), does not fit beside the 4,050 tokens of relevant code
+  that attempt 2 already holds.
+- `dayjs-b575c81`'s fix is three calls away, and `Dayjs.clone` between them is cut for budget.
+
+The fifth, `insta-c688b96`, is the call graph: serde's trait dispatch hides `Serializer.serialize`, and the budget
+goes to insta's own assertion machinery. The sixth, `fd-ed47664`, is now delivered.
+
+**The question:** can PCA show the fix site when the code around it is bigger than the budget, without losing any
+fix it delivers today? Today's dev oracles: v1 22/22, v2-ts 8/10, v2-rust 2/6.
+
+**Directions to weigh, not decided:**
+- show an oversized span as its signature plus a window around the lines the evidence points to (phase 8's R4,
+  a raise-site cut alone, lost humanize-b48b37b and insta-24f32aa, whose raise sites are their fix sites);
+- split a large struct or class into member-level spans;
+- share the budget by rank across files instead of packing greedily.
+
+**Measured first, with no model:** the token size of every fix-site span in all three sets, and where each lost
+fix site ranks among the candidates.
+
+**Gate (SK, 2026-12-06):** every dev fix the oracle delivers today is still delivered, and the two `Opts` items
+(`fd-cffdbfe`, `fd-8e7a1ab`) are delivered. `dayjs-b575c81` and `insta-c688b96` are call-graph losses, reported for a
+later phase and not part of this gate. Held-out halves stay unscored until the phase's numbers are final.
+
+**Packaging is phase 10 (SK, 2026-12-06),** planned after phase 9 closes: PCA runs outside a checkout, with the
+container runner, the Docker recipes and the grammars shipped. It is the rest of the 2026-12-05 review's install
+claim.
 
 ---
 
