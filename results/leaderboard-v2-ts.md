@@ -2,7 +2,7 @@
 
 *Labelled set `v2-ts` only (D6).*
 
-*Generated 2026-12-05 14:10 from `results/store/records.jsonl` by `pca eval leaderboard`. Do not edit by hand.*
+*Generated 2026-12-07 08:21 from `results/store/records.jsonl` by `pca eval leaderboard`. Do not edit by hand.*
 
 Every agent gets the same task (the failing test and its output), the same model through the same logging proxy, one seed, and the same check: the item's tests pass and the whole suite fails nothing new. Each rival runs in a container whose only way out is that proxy.
 
@@ -42,4 +42,4 @@ Every agent gets the same task (the failing test and its output), the same model
 
 - Calls with no token count (a stream cut off mid-answer), so tokens per fix undercount: cline at `qwen3-coder:30b` 2.
 - Temperature pinned by the proxy, the one change the board makes to a rival's requests: cline at `qwen3-coder:30b` to 0.0.
-- Cells not run: pca at `qwen2.5-coder:1.5b`; goose at `qwen2.5-coder:1.5b`; opencode at `qwen2.5-coder:1.5b`; cline at `qwen2.5-coder:1.5b`; pca at `qwen2.5-coder:7b`; goose at `qwen2.5-coder:7b`; opencode at `qwen2.5-coder:7b`; cline at `qwen2.5-coder:7b`.
+- Cells whose rows mix code versions or images (each item's newest row counts; none is dropped): pca at `qwen3-coder:30b`: code a938b50a5568 (5), b7ca87cdc83f (5); goose at `qwen3-coder:30b`: code a938b50a5568 (5), b7ca87cdc83f (5); opencode at `qwen3-coder:30b`: code a938b50a5568 (5), b7ca87cdc83f (5).

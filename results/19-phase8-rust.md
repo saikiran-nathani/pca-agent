@@ -90,12 +90,205 @@ fail-to-pass items.
 or prebuild failed". On 04093b5e76 cargo's reason ("cannot update the lock file ...") had to be reproduced by
 hand. `node_env.build` should be checked for the same thing.
 
-**4. Not fixed, follow-up for `src/pca/lang/rust.py` (T31's file): a diagnostic is counted once per compiled
-unit.** Under `--all-targets` the lib and its unit-test build both emit the same message, and
-`parse_cargo_messages` keeps both: one lint gave 2 warnings. An error can count once or twice, depending on
-whether cargo starts the second unit before the first fails. Deduplicating by (level, code, file, line, column,
-message) would make the counts exact.
+**4. Fixed since (4d24170): a diagnostic was counted once per compiled unit.** Under `--all-targets` the lib
+and its unit-test build both emit the same message, and `parse_cargo_messages` kept both: one lint gave 2
+warnings. An error could count once or twice, depending on whether cargo started the second unit before the first
+failed. It now drops a diagnostic whose kind, file, line, column, code and message equal one already seen.
 
-**5. Not fixed, follow-up: a Rust compile failure reads like a pytest one.** When the test target does not
-compile, verify reports `crash` with the detail "no usable junit report (ValueError); pytest exited 1"
-(`src/pca/sandbox/verify.py:540`), and rustc's error appears only in stdout.
+**5. Wording fixed in the fix wave (622bbb1): a Rust compile failure read like a pytest one.** When the test
+target did not compile, verify reported `crash` with the detail "no usable junit report (ValueError); pytest
+exited 1" (`src/pca/sandbox/verify.py:540` then). The detail now names the adapter and "the test command"
+(`verify.py:596-599`). rustc's error still appears only in stdout.
+
+## Rust: the labelled set v2-rust, its oracle and its board (T24)
+
+**The set.** 12 items from four crates, each a real fix commit whose own tests fail before it and pass after
+(`data/labelled/v2-rust/*.json`), split by repository: the dev half is fd 4 and insta 2, the held-out half
+config-rs 4 and toml 2. Every item records its dependency key (`env_key`), and every oracle and board record
+names the image it ran in (`image_key`). The task asked for about 20. The harvest (T22's driver with
+`PCA_SET_LANG=rust`) tried 66 candidate fix commits in six crates, and 12 became items:
+
+| Crate | Split | Tried | Items | Why the others are not items |
+|---|---|---|---|---|
+| sharkdp/fd | dev | 12 | 4 | 4 do not change both source and tests, 3 crash at the parent, 1 tests a file the fix creates |
+| mitsuhiko/insta | dev | 12 | 2 | 6 time out (the suite runs past verify's 180 s), 3 run no test, 1 passes before the fix |
+| servo/rust-smallvec | dev | 12 | 0 | 9 do not change both source and tests, 3 crash at the parent |
+| mgeisler/textwrap | dev | 6 | 0 | 4 do not change both source and tests, 2 crash at the parent |
+| rust-cli/config-rs | held-out | 12 | 4 | 8 do not change both source and tests |
+| toml-rs/toml | held-out | 12 | 2 | 9 do not change both source and tests, 1 crashes at the parent |
+
+So 34 of the 54 refusals are commits that do not change both source and tests, 10 are insta's, 9 crash at the
+parent and 1 tests a file the fix creates. Five of textwrap's six candidates are not behaviour fixes (formatting,
+imports, docs, a typo, a lint): the driver's fix-message filter also matches "Fix typo". Its two crashes are real:
+at those parents textwrap's in-file tests do not compile (a `#![no_std]` crate whose tests use `std::`, E0433).
+T22's smallvec commit 92b30da374 was not among the 12 tried. **The set is short of the acceptance line's "about
+20"**: two reserve crates (prodash, bat) were not harvested. SK kept the set at 12 items for this phase
+(2026-12-06, PLAN.md); widening it is later work.
+
+**What the image needed (SK, 2026-12-05).** T24's first harvest built 2 items: every fd and toml commit, and
+insta's newer ones, failed the dependency build. Three causes, each reproduced by hand:
+- insta's newer commits pin `rust-toolchain.toml` to 1.95.0, while the image has only 1.100.1 with rustup's
+  auto-install off, so `cargo fetch` failed. T24-toolchain (2026-12-03) fixed this: when the repository root has a
+  toolchain file, the image and the in-container cargo use the image's own toolchain (`RUSTUP_TOOLCHAIN`).
+- config-rs's `openssl-sys` needs `pkg-config` and `libssl-dev`, and toml's dependencies need a C++ compiler.
+- fd's `tikv-jemalloc-sys` runs `make` in its build script.
+
+SK allowed the four packages. They are installed in one apt step after clippy (`docker/rust.Dockerfile`), and the
+recipe test pins exactly that set. Each package decision moved every Rust dependency key, so the items were
+rebuilt and re-keyed each time (the last time, 8 images in 150 s). T24-toolchain and the packages are T24's work.
+The ledger lists them under T23 only because wave 8 closed while they were uncommitted.
+
+**The dependency images (D47).** Rust's admission limit is 2 GiB for the prebuilt target and the cargo home
+together, and a run's writable target is 1.5 times the prebuilt one, rounded up to a whole GiB. Bytes were
+measured on 2026-12-06 in each built image with `cargo_env.measure` (`du -sb`), and files with `find | wc -l`:
+
+| Dependency key | Items | Prebuilt target | Cargo home | Together | Run-time target |
+|---|---|---|---|---|---|
+| `a44554b229f44382` | fd-cffdbfe, fd-8e7a1ab | 352,297,949 B, 1,017 files | 319,874,104 B, 12,874 files | 0.63 GiB | 1g |
+| `b3352b59d38106bf` | fd-90f6ada | 356,800,416 B, 1,056 files | 221,123,063 B, 9,847 files | 0.54 GiB | 1g |
+| `687d9b7c2f87e0f8` | fd-ed47664 | 562,786,540 B, 1,976 files | 317,990,627 B, 12,410 files | 0.82 GiB | 1g |
+| `1b4c20219a2b7f15` | insta-24f32aa | 331,273,770 B, 1,111 files | 473,326,240 B, 10,859 files | 0.75 GiB | 1g |
+| `58cb3623cbac884b` | insta-c688b96 | 340,388,029 B, 1,140 files | 472,246,584 B, 11,545 files | 0.76 GiB | 1g |
+| `d69aa19289bda575` | config-rs-6203c80, config-rs-c28334c | 691,382,532 B, 2,716 files | 448,154,819 B, 20,230 files | 1.06 GiB | 1g |
+| `2403691b167bf1de` | config-rs-ea823c1 | 566,603,003 B, 2,467 files | 405,607,859 B, 16,201 files | 0.91 GiB | 1g |
+| `b81a8277ceb2e1b2` | config-rs-fd55144 | 691,382,532 B, 2,716 files | 448,154,819 B, 20,230 files | 1.06 GiB | 1g |
+| `93f86c4255d0e175` | toml-2c9da0e, toml-7f84776 | 439,927,791 B, 1,442 files | 258,511,857 B, 8,360 files | 0.65 GiB | 1g |
+
+All nine are within the limit. The largest is 1.06 GiB.
+
+### The oracle: does PCA's context show the fix site?
+
+As for TypeScript, the oracle runs PCA's loop with the known fix in place of a model. It makes two attempts, at
+2,048 tokens and then 4,096.
+
+| Measurement | Command | Result |
+|---|---|---|
+| insta's two items (2026-12-05 14:58, code `93d487eb0405`) | `PYTHONPATH=src .venv/bin/python -m pca.cli eval oracle --set v2-rust --split dev` | 1 of 2 |
+| the six dev items, after `make` (15:48, code `b7d0f1eef84a`) | the same | **1 of 6**: fd x4 and insta-c688b96 lost, "context: fix site not shown" |
+| after T24-context (21:53, code `bf36e8c4186c`) | the same | **2 of 6**: fd-ed47664 and insta-24f32aa |
+| the v1 and v2-ts dev oracles on the same code | `--set v1`, `--set v2-ts` | 22 of 22 and 8 of 10, unchanged |
+
+**Why fd lost all four at first.** fd's tests drive the built binary through a harness (`tests/testenv`), so no
+call path leads from a test into `src/`. The fix sites (`Opts` in `src/cli.rs`, `run` and its helpers in
+`src/main.rs`, `src/patterns.rs`) were never candidates, and attempt 2 used only 1,012 to 1,530 of its 4,096
+tokens. Short-name call matching offered the wrong methods instead (`DirEntry.path`, `OutputBuffer.push`,
+`Batch.into_iter`).
+
+**T24-context** (`src/pca/context/spans.py`, `src/pca/lang/rust_syntax.py`) applies to a binary-only package
+tested from `tests/`, meaning one with a `src/main.rs` and no `src/lib.rs`:
+- **R1.** The binary's `main` and `run`, and every clap struct (found by its derive, not by its file name), are
+  offered at a new rank, `S_ENTRY = 45`, between imports (40) and callees (50). `run`'s callees rank 43 in
+  `main.rs` or a clap struct's file, and 41 elsewhere. Measured on fd-ed47664: with one rank for all of `run`'s
+  callees, short-name matches in other files (`FormatTemplate.parse`, 818 tokens) pushed the fix site out of the
+  budget.
+- **R2.** The strings the failing test passes find the spans that hold them, at rank 45, or 46 when a clap struct
+  declares that exact flag. A string here is each flag and every other literal of 3 or more characters. A bare
+  identifier is not a match outside a clap struct: on fd-90f6ada it pulled in the 1,675-token `Config` struct.
+- **R3.** No call edge leads from such a package's `tests/` into its `src/`. An integration test can call no item
+  of a binary crate, and a short name cannot tell a method from a function.
+
+Library crates, in-file tests and other languages resolve as before, and Python's 22 of 22 and TypeScript's 8 of
+10 held.
+
+**R4 was measured and left out.** Cutting an oversized raise site down to its signature and 20 lines on each side
+dropped v1 to 21 of 22, because humanize-b48b37b's raise site `naturaldelta` is its fix site. It also lost
+insta-24f32aa, whose 2,295-token raise site is the fix site, and insta-c688b96 stayed lost. No token limit
+separates these cases.
+
+**The four accepted losses** (SK, 2026-12-05, PLAN.md phase 8 "Decided 2026-12-05"):
+- fd-cffdbfe and fd-8e7a1ab edit fd's `Opts`, one span of about 10,000 tokens that no 4,096-token budget can show
+  whole.
+- fd-90f6ada's fix sites are offered but dropped for budget (`construct_config` alone is 1,497 tokens), and the
+  imports of `src/patterns.rs` are never offered.
+- insta-c688b96's budget goes to insta's own assertion machinery (`finalize`, `assert_snapshot`), and serde's trait
+  dispatch hides its fix site, `Serializer.serialize` in `content/json.rs`, from the call graph.
+
+Splitting oversized spans touches every language, so it moves to a later context task.
+
+**fd-ed47664 and a flaky test.** On a trial copy of T24-context, fd-ed47664's fix was delivered on its target and
+then refused by the whole-suite check: fd's `test_exec_nulls` had failed in one baseline and passed in another. In
+the 21:53 run the test passed and the item was delivered. Since FX10 (SK, 2026-12-05), a newly failing test is
+rerun once, and if it then passes it is reported as flaky, not as a regression. This holds in the loop, on the
+board and in promotion alike.
+
+**insta's suite runs past verify's 180 s.** On both insta items the whole-suite regression check is off ("suite
+baseline unusable (timeout)"). insta's whole suite does not finish inside verify's wall (`DEFAULT_WALL_S = 180`,
+`src/pca/sandbox/verify.py:58`), the same wall that cost six insta candidates at harvest. A verify of one insta
+target takes 2.6 s, and it recompiles 9 dependency crates that the prebuilt target already holds (proc-macro2,
+unicode-ident, semver, console, rustc_version, quote, syn, serde_derive, serde): the prebuild's fingerprints do not
+match the test build.
+
+### The board: PCA against goose, OpenCode and Cline on the dev half
+
+Six dev items and four agents, all at `qwen3-coder:30b`, on the lean terms: one seed, temperature 0 and a 300 s
+cap per run, run with `board.sh v2-rust`. The first run (2026-12-06 15:11 to 20:10, code `ad9dc9145ff0`) gave PCA
+1/6 and each rival 0/6. FX13 and FX14 then changed verification and scoring, so the whole board ran again on the
+patched code (`73e5b3aad738`, 20:29 to 01:00, and Cline's last three items 2026-12-09 01:16 to 01:37), as SK had
+decided. The full board is
+`results/leaderboard-v2-rust.md`.
+
+| Agent · model | Fixed | Tokens per fix | Median time to a fix | Runs at the 300 s cap | Fixed items |
+|---|---|---|---|---|---|
+| **PCA** · `qwen3-coder:30b` | **1/6** | **107k** | **49.6 s** | 2 | fd-cffdbfe |
+| goose · `qwen3-coder:30b` | 1/6 | 1,575k | 174.5 s | 4 | fd-ed47664 |
+| OpenCode · `qwen3-coder:30b` | 0/6 | — | — | 4 | — |
+| Cline · `qwen3-coder:30b` | 0/6 | — | — | 5 | — |
+
+| Item | PCA | goose | OpenCode | Cline |
+|---|---|---|---|---|
+| fd-8e7a1ab | no | cap | cap | cap |
+| fd-90f6ada | no | cap | cap | cap |
+| fd-cffdbfe | **fixed** | cap | cap | cap |
+| fd-ed47664 | no | **fixed** | cap | cap |
+| insta-24f32aa | cap | cap | no | no |
+| insta-c688b96 | cap | no | no | cap |
+
+**Both fixed rows were checked:**
+- each target fails before the patch and passes after it, on its own per-test outcome;
+- the whole suite loses nothing: fd went from 276 to 277 passed, and from 239 to 240;
+- neither patch touches a test.
+
+**PCA fixed an item the oracle loses.** PCA's patch for fd-cffdbfe is 17 lines and edits only `src/cli.rs` (7
+sites), while the known fix also edits `src/main.rs`. The oracle asks whether the context shows the known fix site,
+and a model can reach another passing fix.
+
+**Prompt volume, as on the other two languages:**
+
+| Agent | Model calls per run (median) | Prompt tokens per run (median, range) |
+|---|---|---|
+| PCA | 4 | 11k (8k to 20k) |
+| goose | 27 | 265k (196k to 334k) |
+| OpenCode | 14.5 | 281k (101k to 727k) |
+| Cline | 15.5 | 350k (103k to 399k) |
+
+Python (results/17) and TypeScript (results/18) have the same shape. Both of PCA's insta runs are at the cap (497 s
+and 477 s). insta's whole suite does not finish inside verify's 180 s (above), and each check of an insta patch waits
+on it.
+
+**Cline's last three rows ran two days later.** At 22:22 the Mac went on battery with its lid closed, and at
+22:22:56 macOS forced a thermal emergency sleep. When it woke at 01:00, Cline's fd-ed47664 run crashed in 0 s, and
+the eval stopped on battery before Cline's two insta items. A power cut then kept the Mac on battery until
+2026-12-09. The three items ran on the same code (`board.sh v2-rust fd-ed47664,insta-24f32aa,insta-c688b96 cline`,
+01:16 to 01:37): none was fixed, and two hit the cap. Every cell of the final board is on one code version, and
+its notes name no mix.
+
+**The board's notes now name an image mix per item (FX23).** The provenance rule from FX5 named every cell holding
+more than one image, and each Rust item has its own dependency image (D45), so every cell read as mixed. A row is
+now named only when its image is not its item's current one; the final board's notes name none.
+
+### Defects found here (T24)
+
+**1. Fixed (FX10): a flaky test refused a correct fix.** See fd-ed47664 above.
+
+**2. Not fixed, follow-up: insta's whole suite runs past verify's 180 s wall.** The whole-suite regression check is
+off on both insta items, and six insta candidates were lost at harvest.
+
+**3. Not fixed, follow-up: the prebuild's fingerprints do not match the test build.** Every insta run recompiles 9
+dependency crates that the image already holds.
+
+**4. Not fixed, a later context task: a span larger than the budget is never shown.** fd's `Opts` is about 10,000
+tokens, and two fd items edit it.
+
+**5. Driver, not PCA: the fix-message filter matches "Fix typo".** Five of textwrap's six candidates were not
+behaviour fixes. T22's defect 3 also cost time again: each dependency-build failure had to be rebuilt by hand with
+plain progress output, because `docker build -q` keeps only BuildKit's error block.
