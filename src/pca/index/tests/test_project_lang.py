@@ -310,3 +310,17 @@ def test_v3_index_of_another_language_with_a_lang_row_is_rebuilt(tmp_path):
     assert _rows(db, "SELECT path, sha FROM files") == []
     assert _meta(db) == {"lang": "typescript"}
     assert _rows(db, "PRAGMA user_version") == [(4,)]
+
+
+def test_the_walk_skips_the_adapters_ignored_folders_but_python_keeps_target(tmp_path, monkeypatch):
+    fake = _use_fake_ts(monkeypatch)
+    fake.ignore = ("target", "dist")
+    ts = tmp_path / "ts"
+    _write(ts, {"a.ts": "x\n", "target/debug/b.ts": "x\n", "dist/c.ts": "x\n", "src/target_list.ts": "x\n"})
+    seen = [rel for _, rel in project._walk(str(ts), fake.is_source, fake)]
+    assert seen == ["a.ts", "src/target_list.ts"]
+    py = tmp_path / "py"
+    _write(py, {"target/m.py": "x = 1\n", "a.py": "x = 1\n"})
+    from pca.lang import for_name
+    adapter = for_name("python")
+    assert [rel for _, rel in project._walk(str(py), adapter.is_source, adapter)] == ["a.py", "target/m.py"]

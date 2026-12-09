@@ -251,7 +251,10 @@ def dockerfile(spec: CargoEnvSpec, key: str) -> str:
 
 
 def _tail(r: subprocess.CompletedProcess) -> str:
-    return (r.stderr or r.stdout or "")[-1500:]
+    # Plain progress puts the failing step's own output in the log; long RUN lines are clipped so
+    # the tool's last lines survive the cap.
+    lines = [ln[:300] for ln in (r.stderr or r.stdout or "").splitlines()]
+    return "\n".join(lines[-40:])[-3000:]
 
 
 def _rw_gib(target_bytes: int) -> int:
@@ -314,7 +317,7 @@ def build_base(*, run: Runner = subprocess.run) -> BuildResult:
     if base_current(stamp, run=run):
         return BuildResult(True, RUST_IMAGE, "", "the rust base image is current")
     # The context is the repository root: the recipe copies docker/entrypoint.sh, as docker/Dockerfile does.
-    r = run(["docker", "build", "-q", "-t", RUST_IMAGE, "--label", f"pca.stamp={stamp}",
+    r = run(["docker", "build", "--progress=plain", "-t", RUST_IMAGE, "--label", f"pca.stamp={stamp}",
              "-f", str(ROOT / RUST_DOCKERFILE), str(ROOT)],
             capture_output=True, text=True, timeout=1800)
     if r.returncode != 0:
@@ -344,7 +347,7 @@ def build(spec: CargoEnvSpec, *, run: Runner = subprocess.run, cache: Path | Non
         dst.write_bytes((root / name).read_bytes())
     (ctx / "Dockerfile").write_text(dockerfile(spec, key))
     # The network is allowed in this build's `cargo fetch --locked` step and nowhere else.
-    r = run(["docker", "build", "-q", "-t", tag, str(ctx)], capture_output=True, text=True, timeout=3600)
+    r = run(["docker", "build", "--progress=plain", "-t", tag, str(ctx)], capture_output=True, text=True, timeout=3600)
     if r.returncode != 0:
         return BuildResult(False, tag, key, "dependency fetch or prebuild failed", _tail(r))
     sizes = measure(tag, run=run)

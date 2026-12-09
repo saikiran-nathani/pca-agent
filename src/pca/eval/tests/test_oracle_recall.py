@@ -424,3 +424,15 @@ def test_the_oracle_reads_a_typescript_item_with_its_own_adapter_and_fence(tmp_p
     assert oracle.required == [("src/a.ts", [1, 3], [1, 3])]  # line 1's change is required, not optional
     prompt = "CODE:\n\n[01] src/a.ts:1-4 f  (failing test)\n```ts\n" + before.rstrip("\n") + "\n```\n"
     assert oracle(prompt, 1) == "EDIT 1\n```ts\n" + after.rstrip("\n") + "\n```"
+
+
+def test_the_oracle_counts_a_rust_attribute_as_required(tmp_path):
+    root = tmp_path / "rs-0000000"
+    (root / "src").mkdir(parents=True)
+    before = "fn f() -> i32 {\n    1\n}\n"
+    after = "#[inline]\nfn f() -> i32 {\n    1\n}\n"
+    (root / "src" / "a.rs").write_text(before)
+    item = L.Item(id="rs-0000000", repo="me/rs", url="u", licence="MIT", commit="c" * 40, parent="p" * 40,
+                  title="t", src_patch=unified("src/a.rs", before, after), test_patch="", src_files=["src/a.rs"],
+                  test_files=[], selector=[], fail_to_pass=[], baseline_failures=[], lang="rust")
+    assert Oracle(item, root).required == [("src/a.rs", [], [0])]

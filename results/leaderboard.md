@@ -1,34 +1,34 @@
 # The board: PCA against goose, OpenCode and Cline on the same local models
 
-*Generated 2026-12-01 20:41 from `results/store/records.jsonl` by `pca eval leaderboard`. Do not edit by hand.*
+*Generated 2026-12-06 15:16 from `results/store/records.jsonl` by `pca eval leaderboard`. Do not edit by hand.*
 
 Every agent gets the same task (the failing test and its output), the same model through the same logging proxy, one seed, and the same check: the item's tests pass and the whole suite fails nothing new. Each rival runs in a container whose only way out is that proxy.
 
 ## The headline: PCA at 7B against each rival at 30B
 
-| Agent · model | Fixed | Tokens per fix | Median time to a fix |
-|---|---|---|---|
-| pca · `qwen2.5-coder:7b` | 2/22 | 214k | 46.8 s |
-| goose · `qwen3-coder:30b` | 4/22 | 936k | 118.4 s |
-| opencode · `qwen3-coder:30b` | 6/22 | 781k | 89.1 s |
-| cline · `qwen3-coder:30b` | 6/22 | 731k | 124.6 s |
+| Agent · model | Fixed | Tokens per fix | Median time to a fix | Tiers |
+|---|---|---|---|---|
+| pca · `qwen2.5-coder:7b` | 2/22 | 214k | 46.8 s | tier 1 (existing tests): 2 |
+| goose · `qwen3-coder:30b` | 4/22 | 936k | 118.4 s | tier 1 (existing tests): 4 |
+| opencode · `qwen3-coder:30b` | 6/22 | 781k | 89.1 s | tier 1 (existing tests): 6 |
+| cline · `qwen3-coder:30b` | 6/22 | 731k | 124.6 s | tier 1 (existing tests): 6 |
 
 ## Every cell
 
-| Model | Agent | Fixed | Tokens per fix | Median s to a fix | CPU s per item | Largest fix (sites) | Timed out | Offline | Survives a kill |
-|---|---|---|---|---|---|---|---|---|---|
-| `qwen2.5-coder:1.5b` | pca | 0/22 | — | — | — | — | 0 | yes | not measured |
-| `qwen2.5-coder:1.5b` | goose | 0/22 | — | — | — | — | 0 | yes | not measured |
-| `qwen2.5-coder:1.5b` | opencode | 0/22 | — | — | — | — | 1 | yes | not measured |
-| `qwen2.5-coder:1.5b` | cline | 0/2 (incomplete) | — | — | — | — | 2 | yes | not measured |
-| `qwen2.5-coder:7b` | pca | 2/22 | 214k | 46.8 | — | 1 | 0 | yes | not measured |
-| `qwen2.5-coder:7b` | goose | 0/22 | — | — | — | — | 0 | yes | not measured |
-| `qwen2.5-coder:7b` | opencode | 0/22 | — | — | — | — | 0 | yes | not measured |
-| `qwen2.5-coder:7b` | cline | 0/22 | — | — | — | — | 22 | yes | not measured |
-| `qwen3-coder:30b` | pca | 10/22 | 33k | 29.9 | — | 3 | 0 | yes | yes 1/1 |
-| `qwen3-coder:30b` | goose | 4/22 | 936k | 118.4 | — | 3 | 16 | yes | yes 3/3 |
-| `qwen3-coder:30b` | opencode | 6/22 | 781k | 89.1 | — | 3 | 15 | yes | yes 0/1 |
-| `qwen3-coder:30b` | cline | 6/22 | 731k | 124.6 | — | 3 | 15 | yes | not measured |
+| Model | Agent | Fixed | Tokens per fix | Median s to a fix | CPU s per item | Largest fix (sites) | Timed out | Offline | Survives a kill | Tiers |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `qwen2.5-coder:1.5b` | pca | 0/22 | — | — | — | — | 0 | yes | not measured | — |
+| `qwen2.5-coder:1.5b` | goose | 0/22 | — | — | — | — | 0 | yes | not measured | — |
+| `qwen2.5-coder:1.5b` | opencode | 0/22 | — | — | — | — | 1 | yes | not measured | — |
+| `qwen2.5-coder:1.5b` | cline | 0/2 (incomplete) | — | — | — | — | 2 | yes | not measured | — |
+| `qwen2.5-coder:7b` | pca | 2/22 | 214k | 46.8 | — | 1 | 0 | yes | not measured | tier 1 (existing tests): 2 |
+| `qwen2.5-coder:7b` | goose | 0/22 | — | — | — | — | 0 | yes | not measured | — |
+| `qwen2.5-coder:7b` | opencode | 0/22 | — | — | — | — | 0 | yes | not measured | — |
+| `qwen2.5-coder:7b` | cline | 0/22 | — | — | — | — | 22 | yes | not measured | — |
+| `qwen3-coder:30b` | pca | 10/22 | 33k | 29.9 | — | 3 | 0 | yes | yes 1/1 | tier 1 (existing tests): 10 |
+| `qwen3-coder:30b` | goose | 4/22 | 936k | 118.4 | — | 3 | 16 | yes | yes 3/3 | tier 1 (existing tests): 4 |
+| `qwen3-coder:30b` | opencode | 6/22 | 781k | 89.1 | — | 3 | 15 | yes | no 0/1 | tier 1 (existing tests): 6 |
+| `qwen3-coder:30b` | cline | 6/22 | 731k | 124.6 | — | 3 | 15 | yes | not measured | tier 1 (existing tests): 6 |
 
 ## Item by item
 
@@ -59,29 +59,29 @@ Every agent gets the same task (the failing test and its output), the same model
 
 ## The model ladder (PLAN 5.3)
 
-| Procedure | Fixed | Median time to a fix | Mean time per item | Fixed by |
-|---|---|---|---|---|
-| `ladder[qwen2.5-coder:7b,qwen3-coder:30b] loop+plan-3` from `qwen2.5-coder:1.5b` | 10/22 | 127.0 s | 184.2 s | qwen3-coder:30b 8, qwen2.5-coder:7b 2 |
-| `qwen3-coder:30b` alone | 10/22 | 30.3 s | 63.3 s | — |
+| Procedure | Fixed | Median time to a fix | Mean time per item | Fixed by | Tiers |
+|---|---|---|---|---|---|
+| `ladder[qwen2.5-coder:7b,qwen3-coder:30b] loop+plan-3` from `qwen2.5-coder:1.5b` | 10/22 | 127.0 s | 184.2 s | qwen3-coder:30b 8, qwen2.5-coder:7b 2 | tier 1 (existing tests): 10 |
+| `qwen3-coder:30b` alone | 10/22 | 30.3 s | 63.3 s | — | tier 1 (existing tests): 10 |
 
 ## The frontier ceiling: PCA on a frontier model
 
 Through the user's Claude subscription (`claude -p`, no tools). PCA only; the service chooses its own sampling.
 
-| Model | Fixed | Tokens per fix | Median time to a fix | Mean time per item |
-|---|---|---|---|---|
-| `claude-cli:claude-opus-5-5` | 22/22 | 11k | 20.6 s | 26.9 s |
+| Model | Fixed | Tokens per fix | Median time to a fix | Mean time per item | Tiers |
+|---|---|---|---|---|---|
+| `claude-cli:claude-opus-5-5` | 22/22 | 11k | 20.6 s | 26.9 s | tier 1 (existing tests): 22 |
 
 ## PCA on the held-out half, scored once (PLAN 5.4)
 
 Run `2026-12-01T14:09:42`, `qwen3-coder:30b`, the default procedure; repositories PCA was never developed on.
 
-| Repository | Fixed | Median time to a fix |
-|---|---|---|
-| cachetools | 7/44 | 21.6 s |
-| marshmallow | 10/43 | 48.0 s |
-| python-slugify | 0/5 | — |
-| **all** | **17/92** | 23.0 s |
+| Repository | Fixed | Median time to a fix | Tiers |
+|---|---|---|---|
+| cachetools | 7/44 | 21.6 s | tier 1 (existing tests): 7 |
+| marshmallow | 10/43 | 48.0 s | tier 1 (existing tests): 10 |
+| python-slugify | 0/5 | — | — |
+| **all** | **17/92** | 23.0 s | tier 1 (existing tests): 17 |
 
 ## Notes
 

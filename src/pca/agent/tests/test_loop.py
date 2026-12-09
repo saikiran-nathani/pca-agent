@@ -627,3 +627,29 @@ def test_the_loop_reruns_a_newly_failing_suite_test_once_and_records_it_as_flaky
     r = fix(repo, SELECTOR, scripted(FIX_ANSWER), v, str(tmp_path / "run2"), suite=SUITE, max_attempts=1)
     assert r.status == "exhausted" and r.attempts[0].status == "regressed"
     assert f"1 newly failing: {FLAKY}" in r.attempts[0].detail and "flaky" not in r.regression
+
+
+def test_a_module_that_failed_to_collect_is_satisfied_when_its_tests_now_pass():
+    """P36: pytest reports a module that fails to import as `tests.test_x`, never as a test of it, so a
+    passing run has no outcome under that name. Before, the target was always "missing" and an
+    import-error baseline could never end fixed (in the loop, the plan step and the board alike)."""
+    from pca.agent.loop import _evidence, targets_of, unverified_targets
+    mod = "tests.test_x"
+    base = Report(status="error", applied=True, errored=1, total=1,
+                  failures=[Failure(test=mod, kind="error", message="collection failure", text="ImportError")],
+                  outcomes={mod: "errored"})
+    target = targets_of(base, ["tests/test_x.py"])
+    green = Report(status="pass", applied=True, passed=2, total=2,
+                   outcomes={"tests.test_x::test_a": "passed", "tests.test_x.TestC::test_b": "passed"})
+    assert target == [mod] and unverified_targets(target, green) == {}
+    ev = _evidence("fixed", ["tests/test_x.py"], base, green, "p")
+    assert ev["after"] == {mod: "pass"} and tier_of(ev) == 1
+    half = Report(status="fail", applied=True, passed=1, failed=1, total=2,
+                  outcomes={"tests.test_x::test_a": "passed", "tests.test_x::test_b": "failed"})
+    assert unverified_targets(target, half) == {mod: "failed"}
+    skipped = Report(status="pass", applied=True, skipped=1, total=1, outcomes={"tests.test_x::test_a": "skipped"})
+    assert unverified_targets(target, skipped) == {mod: "skipped"}
+    other = Report(status="pass", applied=True, passed=1, total=1, outcomes={"tests.test_xy::test_a": "passed"})
+    assert unverified_targets(target, other) == {mod: "missing"}  # another module whose name starts the same
+    named = Report(status="pass", applied=True, passed=1, total=1, outcomes={"t::a": "passed"})
+    assert unverified_targets(["t::b"], named) == {"t::b": "missing"}  # a test id never borrows another's

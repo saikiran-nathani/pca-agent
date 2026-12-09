@@ -157,7 +157,9 @@ fi
 # model's patch outside the container, so its tests decline to pretend. Inside
 # Linux all ten must RUN -- a skip in here means a test this container exists to
 # make possible did not happen.
-EXPECTED_RAN=67
+# 74 since phase 8's fix wave: FX1 added seven per-test-outcome tests to
+# src/pca/sandbox/tests/test_verify.py (commit 622bbb1); the count stayed 67 until 2026-12-06.
+EXPECTED_RAN=74
 
 # Do NOT let a non-zero exit short-circuit the parse. pytest exits 1 on a test
 # failure, and the old `|| { echo; exit 1; }` threw away every count before

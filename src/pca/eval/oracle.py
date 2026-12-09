@@ -137,7 +137,7 @@ class Oracle:
                 continue
             doc = L.optional_doc_lines("\n".join(self.originals[h.path]), self.fixed_text[h.path],
                                        self.adapter)
-            self.required.append((h.path, *h.required(doc)))
+            self.required.append((h.path, *h.required(doc, self.adapter.line_comment)))
 
     def __call__(self, prompt: str, attempt: int) -> str:
         spans = [s for s in parse_spans(prompt) if s.editable]

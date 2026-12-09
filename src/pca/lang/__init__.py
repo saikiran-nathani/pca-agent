@@ -7,6 +7,7 @@ so a language whose module is missing never breaks `import pca.lang`.
 
 from __future__ import annotations
 
+import configparser
 import contextlib
 import importlib
 import os
@@ -71,11 +72,27 @@ def _python_project(path: str) -> bool:
     )
 
 
+def _python_setup_cfg(path: str) -> bool:
+    """True when the setup.cfg at `path` declares a package ([metadata] or [options]); one holding only
+    flake8 or isort config is not Python. An unreadable file counts as a project, as for pyproject.toml.
+    (setup.py is executable packaging, so it stays a marker as it is.)"""
+    parser = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        parser.read(path, encoding="utf-8")
+    except (OSError, UnicodeDecodeError, configparser.Error):
+        return True
+    return parser.has_section("metadata") or parser.has_section("options")
+
+
 def _has_marker(repo: str, name: str, marker: str) -> bool:
     path = os.path.join(repo, marker)
     if not os.path.isfile(path):
         return False
-    return name != "python" or marker != "pyproject.toml" or _python_project(path)
+    if name != "python":
+        return True
+    if marker == "pyproject.toml":
+        return _python_project(path)
+    return marker != "setup.cfg" or _python_setup_cfg(path)
 
 
 def detect(repo: str) -> str:

@@ -182,3 +182,18 @@ def test_a_docstring_is_optional_only_while_its_function_survives():
     # A signature change deletes and re-inserts the def LINE, but the function survives (ffdf407):
     new_sig = src.replace("def g():", "def g(x=None):")
     assert L.optional_doc_lines(src, new_sig) == {2, 7}
+
+
+def _hunk(path: str, added: str) -> L.Hunk:
+    return L.Hunk(path, 1, 1, 1, 2, [" x", "+" + added])
+
+
+def test_trivial_lines_follow_each_languages_comment_form():
+    from pca.lang import for_name as get_adapter
+    ts, rs, py = get_adapter("typescript"), get_adapter("rust"), get_adapter("python")
+    assert _hunk("a.ts", "#count = 0;").required(set(), ts.line_comment)[1] == [1]
+    assert _hunk("a.rs", "#[derive(Debug)]").required(set(), rs.line_comment)[1] == [1]
+    assert _hunk("a.ts", "// note").required(set(), ts.line_comment) == ([], [])
+    assert _hunk("a.rs", "/// note").required(set(), rs.line_comment) == ([], [])
+    assert _hunk("a.py", "# note").required(set(), py.line_comment) == ([], [])
+    assert _hunk("a.py", "# note").required(set()) == ([], [])

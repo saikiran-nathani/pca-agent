@@ -639,6 +639,7 @@ class RustAdapter(Adapter):
     syntax_module = "pca.lang.rust_syntax"
     skip_marks = ("#[ignore", "#[cfg(any())]")
     assert_starts = ("assert!", "assert_eq!", "assert_ne!", "panic!")
+    line_comment = ("//",)  # covers /// and //!
 
     def is_test_path(self, rel: str) -> bool:
         return TEST_PATH.search(rel) is not None

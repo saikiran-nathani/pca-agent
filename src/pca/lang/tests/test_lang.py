@@ -88,7 +88,6 @@ def test_detect(tmp_path: Path, files: tuple[str, ...], expected: str) -> None:
         ('[tool.black]\nline-length = 88\n', ("Cargo.toml",), "rust"),
         ("", ("package.json",), "typescript"),
         ('[tool.flit.sdist]\ninclude = ["x"]\n', ("package.json",), "typescript"),
-        ('[tool.ruff]\n', ("package.json", "setup.cfg"), "python"),
         ('[tool.ruff]\n', ("package.json", "setup.py"), "python"),
         ('[tool.ruff]\n', (), "python"),
         ('[project]\nname = "p"\n', ("package.json",), "python"),
@@ -475,3 +474,22 @@ def test_imports_without_tree_sitter() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "python ['pca.lang', 'pca.lang.base', 'pca.lang.junit', 'pca.lang.python']"
+
+
+@pytest.mark.parametrize(
+    ("setup_cfg", "expected"),
+    [
+        ("[flake8]\nmax-line-length = 100\n", "typescript"),
+        ("[isort]\nprofile = black\n", "typescript"),
+        ("", "typescript"),
+        ("[metadata]\nname = p\n", "python"),
+        ("[options]\npackages = find:\n", "python"),
+        ("[metadata\n", "python"),  # unparseable: counted as before it was inspected
+    ],
+)
+def test_detect_reads_the_setup_cfg(tmp_path: Path, setup_cfg: str, expected: str) -> None:
+    """A setup.cfg that holds only tool config (flake8, isort) beside a package.json is not Python;
+    one that declares a package ([metadata] or [options]) is."""
+    _touch(tmp_path, "package.json")
+    (tmp_path / "setup.cfg").write_text(setup_cfg)
+    assert detect(str(tmp_path)) == expected

@@ -416,7 +416,7 @@ def test_build_builds_base_then_project_then_measures(tmp_path):
     assert "--label" in base
     assert str(cargo_env.ROOT / "docker" / "rust.Dockerfile") in base
     assert base[-1] == str(cargo_env.ROOT)
-    assert fake.calls[3] == ["docker", "build", "-q", "-t", tag, str(ctx)]
+    assert fake.calls[3] == ["docker", "build", "--progress=plain", "-t", tag, str(ctx)]
     assert fake.calls[4][:7] == ["docker", "run", "--rm", "--network", "none", "--entrypoint", "du"]
     assert tag in fake.calls[4]
     assert len(fake.calls) == 5
@@ -448,7 +448,7 @@ def test_build_skips_a_current_base(tmp_path):
                     "--entrypoint du": done(out=DU)})
     res = cargo_env.build(spec, run=fake, cache=tmp_path / "cache")
     assert not any("rust.Dockerfile" in c for c in joined(fake))
-    assert any(c.startswith("docker build -q -t pca-rust-env:") for c in joined(fake))
+    assert any(c.startswith("docker build --progress=plain -t pca-rust-env:") for c in joined(fake))
     assert res.ok
 
 
@@ -524,3 +524,14 @@ def test_image_for(tmp_path):
     spec, tag = cargo_env.image_for(bad, run=fake, cache=cache)
     assert tag is None
     assert fake.calls == []
+
+
+def test_a_failed_dependency_build_keeps_the_tools_own_last_lines(tmp_path):
+    spec = cargo_env.detect(crate(tmp_path / "repo"))
+    why = "error: cannot update the lock file because --locked was passed"
+    log = "#7 [4/5] RUN " + "x" * 5000 + "\n#7 3.2 " + why + "\n#7 ERROR: process did not complete\n" + "y" * 2000
+    fake = FakeRun({f"-t {cargo_env.image_tag(spec)}": done(1, err=log)})
+    res = cargo_env.build(spec, run=fake, cache=tmp_path / "cache")
+    assert not res.ok
+    assert why in res.log_tail
+    assert sum(1 for c in fake.calls if c[:2] == ["docker", "build"]) == 2

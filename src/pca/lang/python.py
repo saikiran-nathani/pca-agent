@@ -59,6 +59,7 @@ class PythonAdapter(Adapter):
         "unittest.skip", "@unittest.skip", "self.skipTest(",
     )
     assert_starts = ("assert ", "self.assert", "with pytest.raises(")
+    line_comment = ("#",)
 
     def is_test_path(self, rel: str) -> bool:
         return TEST_PATH.search(rel) is not None

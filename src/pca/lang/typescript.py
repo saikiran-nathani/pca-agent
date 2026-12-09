@@ -17,6 +17,7 @@ import json
 import os
 import re
 import shlex
+import warnings
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
 from typing import Any, NamedTuple
@@ -44,6 +45,7 @@ VITEST_AS_LIMIT_MB = 1 << 20
 # json.load holds the raw text and the decoded report at once: an 11.6 MB report of 5,000 failing
 # tests measured 21 ms and a 27.8 MB peak. Larger reports are refused, not decoded (budget 50 MB).
 JEST_MAX_BYTES = 12 * 1024 * 1024
+VITEST_MAX_BYTES = 12 * 1024 * 1024  # the JUnit file is parsed whole, so it needs the same bound
 
 SUPPORTED = ("vitest", "jest")
 _LOOKED_FOR = "vitest, jest, mocha, node --test"
@@ -438,6 +440,9 @@ def _jest_cases(path: str) -> list[_Case]:
 
 def _vitest_cases(path: str) -> list[_Case]:
     """Every testcase, read with parse_junit's rules (same names, outcomes and clipping)."""
+    size = os.path.getsize(path)  # a missing report raises OSError: a crash, not 0 of 0
+    if size > VITEST_MAX_BYTES:
+        raise ValueError(f"Vitest report {path} is {size} bytes, over the {VITEST_MAX_BYTES}-byte limit")
     root = ET.parse(path).getroot()
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
     cases: list[_Case] = []
@@ -641,6 +646,7 @@ class TypeScriptAdapter(Adapter):
     ignore = ("node_modules", "dist", "build", "coverage")
     skip_marks = (".skip(", "xit(", "xdescribe(", ".todo(", ".only(")
     assert_starts = ("expect(", "assert(", "assert.")
+    line_comment = ("//",)
 
     def runner(self, tree: str) -> Runner:
         return resolve_runner(tree)
@@ -683,7 +689,15 @@ class TypeScriptAdapter(Adapter):
         writes under --read-only, and Node reports that refusal from a recursive mkdir as ENOENT, which
         Vite does not tolerate: every such Vitest run crashed (cheerio, htmlparser2; 2026-12-02)."""
         link = os.path.join(tree, "node_modules")
-        if not os.path.isdir(DEPS_NODE_MODULES) or os.path.lexists(link):
+        if not os.path.isdir(DEPS_NODE_MODULES):
+            return
+        if os.path.lexists(link):
+            # The repository's own node_modules wins, so the tests run against it, not the image's.
+            warnings.warn(
+                f"{link} already exists: the image's prebuilt dependencies are not linked in",
+                RuntimeWarning,
+                stacklevel=2,
+            )
             return
         os.mkdir(link)
         for name in sorted(os.listdir(DEPS_NODE_MODULES)):
@@ -724,14 +738,16 @@ class TypeScriptAdapter(Adapter):
     ) -> tuple[dict[str, int], list[Failure], dict[str, str]]:
         """Counts, failures and outcomes from one read of the report."""
         cases = _vitest_cases(path) if path.endswith(".xml") else _jest_cases(path)
-        counts, failures, outcomes = _tally(cases, selector or [])
         # A worker that dies mid-run (V8's heap-limit abort) can leave a report that still says
         # every test passed while the runner exits 1 (measured on Vitest, t15-measure.md section 9).
-        # A nonzero exit that no counted failure explains is a crash, never a pass.
-        if exit_code not in (None, 0) and not counts["failed"] and not counts["errored"]:
+        # A nonzero exit that no failure explains is a crash, never a pass. It is decided on every
+        # case the run executed, before the selector filter, as the Rust adapter does: one run of two
+        # files also runs each file's same-named tests (-t is one pattern), and an unselected one that
+        # fails explains the exit while both selected tests passed (P38).
+        if exit_code not in (None, 0) and not any(c.outcome in ("failed", "errored") for c in cases):
             raise ValueError(f"the runner exited {exit_code} but its report counts no failure: "
                              "an unexplained exit, scored as a crash")
-        return counts, failures, outcomes
+        return _tally(cases, selector or [])
 
     def test_name(self, line: str) -> str | None:
         """The title of an `it(...)` or `test(...)` call opened on this line (also `.only`/`.skip`)."""

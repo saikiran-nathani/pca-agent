@@ -89,15 +89,15 @@ class Hunk:
                 inserted.setdefault(k, []).append(text)
         return deleted, inserted
 
-    def required(self, doc: set[int]) -> tuple[list[int], list[int]]:
+    def required(self, doc: set[int], comments: tuple[str, ...] = ("#",)) -> tuple[list[int], list[int]]:
         """The changes a fix NEEDS: (deleted lines, insertion points), leaving out blank lines,
         comments and docstring text. Documentation a fix updates in passing is not something a model
         must see to make the tests pass -- the first recall run counted five prose docstring edits
         as context misses (results/12). Those are reported separately, never hidden."""
         deleted, inserted = self.ops_text()
-        req_del = [k for k, t in deleted if not _trivial(t) and k not in doc]
+        req_del = [k for k, t in deleted if not _trivial(t, comments) and k not in doc]
         req_ins = [k for k, lines in inserted.items()
-                   if any(not _trivial(t) for t in lines) and not (k in doc and k + 1 in doc)]
+                   if any(not _trivial(t, comments) for t in lines) and not (k in doc and k + 1 in doc)]
         return req_del, sorted(req_ins)
 
 
@@ -121,9 +121,9 @@ def blank_lines(text: str) -> set[int]:
     return {i for i, ln in enumerate(text.split("\n"), 1) if not ln.strip()}
 
 
-def _trivial(line: str) -> bool:
+def _trivial(line: str, comments: tuple[str, ...] = ("#",)) -> bool:
     t = line.strip()
-    return not t or t.startswith("#")
+    return not t or t.startswith(comments)
 
 
 def _syntax_fn(adapter: Adapter | None, name: str) -> Callable | None:

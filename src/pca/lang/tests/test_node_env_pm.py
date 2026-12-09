@@ -291,7 +291,7 @@ def test_build_writes_each_source_and_copies_each(tmp_path):
     tag = node_env.image_tag(spec)
     assert res.ok and res.image == tag
     ctx = fake.calls[-1][-1]
-    assert fake.calls[-1] == ["docker", "build", "-q", "-t", tag, ctx]
+    assert fake.calls[-1] == ["docker", "build", "--progress=plain", "-t", tag, ctx]
     c, r = Path(ctx), Path(spec.repo)
     for rel in ["package.json", "yarn.lock", ".yarnrc.yml", ".yarn/patches/fx.patch"]:
         assert (c / rel).read_bytes() == (r / rel).read_bytes()

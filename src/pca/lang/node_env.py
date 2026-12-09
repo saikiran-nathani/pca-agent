@@ -413,7 +413,10 @@ def dockerfile(spec: NodeEnvSpec, key: str) -> str:
 
 
 def _tail(r: subprocess.CompletedProcess) -> str:
-    return (r.stderr or r.stdout or "")[-1500:]
+    # Plain progress puts the failing step's own output in the log; long RUN lines are clipped so
+    # the tool's last lines survive the cap.
+    lines = [ln[:300] for ln in (r.stderr or r.stdout or "").splitlines()]
+    return "\n".join(lines[-40:])[-3000:]
 
 
 def base_current(stamp: str, *, run: Runner = subprocess.run) -> bool:
@@ -429,7 +432,7 @@ def build_base(*, run: Runner = subprocess.run) -> BuildResult:
     stamp = base_stamp()
     if base_current(stamp, run=run):
         return BuildResult(True, NODE_IMAGE, "", "the node base image is current")
-    r = run(["docker", "build", "-q", "-t", NODE_IMAGE, "--label", f"pca.stamp={stamp}",
+    r = run(["docker", "build", "--progress=plain", "-t", NODE_IMAGE, "--label", f"pca.stamp={stamp}",
              "-f", str(ROOT / NODE_DOCKERFILE), str(ROOT / "docker")],
             capture_output=True, text=True, timeout=1800)
     if r.returncode != 0:
@@ -453,7 +456,7 @@ def build(spec: NodeEnvSpec, *, run: Runner = subprocess.run, cache: Path | None
         (ctx / name).write_bytes((root / name).read_bytes())
     (ctx / "Dockerfile").write_text(dockerfile(spec, key))
     # The network is allowed HERE and nowhere else: `docker build` uses the default build network.
-    r = run(["docker", "build", "-q", "-t", tag, str(ctx)], capture_output=True, text=True, timeout=1800)
+    r = run(["docker", "build", "--progress=plain", "-t", tag, str(ctx)], capture_output=True, text=True, timeout=1800)
     if r.returncode != 0:
         return BuildResult(False, tag, key, "dependency install failed", _tail(r))
     return BuildResult(True, tag, key, f"installed with {spec.install}")

@@ -356,7 +356,7 @@ def test_build_builds_base_then_project(tmp_path):
     assert fake.calls[2][:2] == ["docker", "build"]
     assert node_dockerfile in fake.calls[2] and "--label" in fake.calls[2]
     ctx = fake.calls[3][-1]
-    assert fake.calls[3] == ["docker", "build", "-q", "-t", tag, ctx]
+    assert fake.calls[3] == ["docker", "build", "--progress=plain", "-t", tag, ctx]
     assert res.ok and res.image == tag
     key = node_env.env_key(spec)
     c = Path(ctx)
@@ -371,7 +371,7 @@ def test_build_skips_a_current_base(tmp_path):
     fake = FakeRun({"pca.stamp": done(out=node_env.base_stamp() + "\n")})
     res = node_env.build(spec, run=fake, cache=tmp_path / "cache")
     assert not any("node.Dockerfile" in c for c in joined(fake))
-    assert any(c.startswith("docker build -q -t pca-node-env:") for c in joined(fake))
+    assert any(c.startswith("docker build --progress=plain -t pca-node-env:") for c in joined(fake))
     assert res.ok
 
 
@@ -518,3 +518,17 @@ def test_build_writes_the_vitest_recipe(tmp_path):
     assert node_env.build(spec, run=fake, cache=tmp_path / "cache").ok
     ctx = Path(fake.calls[-1][-1])
     assert ctx.name == node_env.env_key(spec) and VITEST_RUN in (ctx / "Dockerfile").read_text().splitlines()
+
+
+def test_a_failed_install_build_keeps_the_tools_own_last_lines(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "package.json").write_text('{"dependencies": {"a": "1"}}')
+    (repo / "package-lock.json").write_text("{}")
+    spec = node_env.detect(str(repo))
+    why = "npm error code EUSAGE"
+    log = "#7 RUN " + "x" * 5000 + "\n#7 3.2 " + why + "\n#7 ERROR: process did not complete\n" + "y" * 2000
+    fake = FakeRun({f"-t {node_env.image_tag(spec)}": done(1, err=log)})
+    res = node_env.build(spec, run=fake, cache=tmp_path / "cache")
+    assert not res.ok
+    assert why in res.log_tail

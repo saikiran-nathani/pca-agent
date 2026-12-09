@@ -485,11 +485,11 @@ def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4,
                       "plan_detail": "no attempt budget left for a plan"}
         return r
     else:
-        log(f"fallback  the loop is exhausted after {len(r.attempts)} attempt(s): a plan of up to {max_nodes} "
+        log(f"fallback  the loop is exhausted after {len(r.attempts)} attempt(s): a plan of up to {settings['max_nodes']} "
             f"node(s), with {left} model call(s) left, in {sub}")
         point("running")
-        p = fix_with_plan(repo, selector, propose, verifier, sub, budget=budget, max_nodes=max_nodes,
-                          attempts_per_node=attempts_per_node, suite=suite, max_calls=left, log=log)
+        p = fix_with_plan(repo, selector, propose, verifier, sub, budget=budget,
+                          max_nodes=settings["max_nodes"], attempts_per_node=settings["attempts_per_node"], suite=suite, max_calls=left, log=log)
         point(p.status, p.detail)
         status, detail = p.status, p.detail
     limit, spent = left, 0

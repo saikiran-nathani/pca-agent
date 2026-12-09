@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 
 import pca.lang.typescript as ts
-from pca.lang import for_repo
+from pca.lang import for_name, for_repo
 from pca.lang.junit import Failure, parse_junit
 from pca.lang.typescript import TYPESCRIPT, Runner, RunnerError, jest_report_path, js_regex
 
@@ -502,7 +502,8 @@ def test_prepare_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (nm / ".vite-temp").mkdir()  # what Vite does with a TS config
         (nm / ".vite" / "vitest").mkdir(parents=True)  # Vitest's cache
         assert not (deps / ".vite-temp").exists()
-        TYPESCRIPT.prepare_tree(str(tree))  # a tree that has a node_modules is left as it is
+        with pytest.warns(RuntimeWarning, match="already exists"):  # left as it is, and it says so
+            TYPESCRIPT.prepare_tree(str(tree))
         assert (nm / ".vite-temp").is_dir()
     finally:
         deps.chmod(0o755)
@@ -511,6 +512,29 @@ def test_prepare_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fresh.mkdir()
     TYPESCRIPT.prepare_tree(str(fresh))
     assert not os.path.lexists(fresh / "node_modules")
+
+
+def test_prepare_tree_says_when_it_keeps_an_existing_node_modules(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deps = tmp_path / "deps"
+    deps.mkdir()
+    monkeypatch.setattr(ts, "DEPS_NODE_MODULES", str(deps))
+    tree = tmp_path / "tree"
+    (tree / "node_modules").mkdir(parents=True)
+    with pytest.warns(RuntimeWarning, match="node_modules"):
+        TYPESCRIPT.prepare_tree(str(tree))
+    assert os.listdir(tree / "node_modules") == []
+
+
+def test_vitest_report_over_the_byte_limit_is_refused_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = tmp_path / "junit.xml"
+    report.write_text('<testsuite><testcase classname="a" name="b"/></testsuite>')
+    monkeypatch.setattr(ts, "VITEST_MAX_BYTES", report.stat().st_size - 1)
+    with pytest.raises(ValueError, match="byte limit"):
+        TYPESCRIPT.read_report(str(report))
 
 
 def test_as_limit_mb(tmp_path: Path) -> None:
@@ -778,3 +802,34 @@ def test_a_script_that_expands_without_bound_is_refused(tmp_path: Path) -> None:
     scripts["s10"] = "jest"
     with pytest.raises(RunnerError, match="more than 1000 runner invocations"):
         TYPESCRIPT.runner(_pkg(tmp_path, {"scripts": scripts}))
+
+
+P38_XML = """<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="3" failures="1" errors="0">
+  <testsuite name="src/a.test.ts" tests="1" failures="0" errors="0" skipped="0">
+    <testcase classname="src/a.test.ts" name="math &gt; adds"></testcase>
+  </testsuite>
+  <testsuite name="src/b.test.ts" tests="2" failures="1" errors="0" skipped="0">
+    <testcase classname="src/b.test.ts" name="math &gt; adds"><failure message="expected 1 to be 2" type="AssertionError">AssertionError: expected 1 to be 2</failure></testcase>
+    <testcase classname="src/b.test.ts" name="str &gt; trims"></testcase>
+  </testsuite>
+</testsuites>
+"""
+
+
+def test_an_unselected_failure_the_run_executed_explains_its_nonzero_exit(tmp_path):
+    """P38: one run of two files with one -t pattern also runs b.test.ts's own "math > adds". Its failure
+    explains the exit 1, so the two selected tests, which passed, are a pass and not a crash. A run whose
+    every executed case passed and that still exits 1 stays a crash (the V8 heap-limit abort)."""
+    ts = for_name("typescript")
+    p = tmp_path / "vitest.xml"
+    p.write_text(P38_XML)
+    selector = ["src/a.test.ts::math > adds", "src/b.test.ts::str > trims"]
+    counts, failures = ts.read_report(str(p), selector, exit_code=1)
+    assert counts == {"total": 2, "failed": 0, "errored": 0, "skipped": 0, "passed": 2} and failures == []
+    assert ts.read_outcomes(str(p), selector, exit_code=1) == {
+        "src/a.test.ts::math > adds": "passed", "src/b.test.ts::str > trims": "passed"}
+    p.write_text(P38_XML.replace('<failure message="expected 1 to be 2" type="AssertionError">'
+                                 "AssertionError: expected 1 to be 2</failure>", ""))
+    with pytest.raises(ValueError, match="an unexplained exit"):
+        ts.read_report(str(p), selector, exit_code=1)

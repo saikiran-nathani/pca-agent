@@ -249,3 +249,52 @@ def test_the_loop_refuses_a_patch_of_only_test_code(rust_repo, tmp_path, monkeyp
     assert r.status == "exhausted" and v.calls == [None]
     assert r.attempts[0].status == "refused" and r.attempts[0].detail.startswith("the patch changed only test code")
     assert r.attempts[0].protected
+
+
+P34_ORIG = ("fn a() -> i32 {\n    1\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n"
+            "    fn t() { assert_eq!(super::b(), 4); }\n}\nfn b() -> i32 {\n    3\n}\n")
+
+
+def _lib_repo(tmp_path, text):
+    (tmp_path / "Cargo.toml").write_text('[package]\nname = "x"\nversion = "0.1.0"\n')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "lib.rs").write_text(text)
+    return tmp_path
+
+
+def test_a_production_line_after_a_deleted_test_module_keeps_its_change_in_place(tmp_path):
+    """P34: one changed group deletes the test module and changes the next line, fn b's signature. The
+    module comes back in place and the new signature follows it; before, the signature line vanished."""
+    repo = _lib_repo(tmp_path, P34_ORIG)
+    assert rust_test_ranges(P34_ORIG) == [(4, 8)]
+    want = P34_ORIG.replace("fn b() -> i32 {", "fn b() -> i64 {")
+    got = infile.protect_texts(str(repo), _diff("src/lib.rs", P34_ORIG, "fn a() -> i32 {\n    1\n}\nfn b() -> i64 {\n"
+                                                "    3\n}\n"), for_path)
+    assert got.findings == ["protected in-file tests in src/lib.rs: lines 4-8 kept as in the repository"]
+    assert got.texts["src/lib.rs"] == want
+    assert _apply(repo, got.patch) == want
+
+
+def test_a_kept_line_that_switches_the_restored_tests_off_keeps_the_group_as_in_the_repository(tmp_path):
+    """P34's guard: replacing `#[cfg(test)]` by `#[cfg(not(test))]` would leave both attributes on the
+    restored module, which then never compiles under test. The protected file must hold every original
+    test range line for line, so that group stays as in the repository."""
+    repo = _lib_repo(tmp_path, P34_ORIG)
+    new = P34_ORIG.replace("#[cfg(test)]\n", "#[cfg(not(test))]\n")
+    got = infile.protect_texts(str(repo), _diff("src/lib.rs", P34_ORIG, new), for_path)
+    assert got.findings == ["protected in-file tests in src/lib.rs: lines 4-8 kept as in the repository"]
+    assert got.texts["src/lib.rs"] == P34_ORIG and "not(test)" not in got.patch
+
+
+def test_a_form_feed_in_an_added_line_keeps_the_test_protection_on(tmp_path):
+    """P35: git splits a patch on "\\n" only, str.splitlines also at a form feed. The hunks then stopped
+    matching, and the section, its test edit included, went through unprotected."""
+    orig = ("pub fn b() -> i32 {\n    3\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n"
+            "    fn t() { assert_eq!(super::b(), 4); }\n}\n")
+    repo = _lib_repo(tmp_path, orig)
+    patch = ("--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,8 +1,8 @@\n"
+             " pub fn b() -> i32 {\n-    3\n+    4 // \x0c page\n }\n #[cfg(test)]\n mod tests {\n     #[test]\n"
+             "-    fn t() { assert_eq!(super::b(), 4); }\n+    fn t() { assert_eq!(super::b(), 999); }\n }\n")
+    out, findings = infile.protect(str(repo), patch, for_path)
+    assert findings and "999" not in out
+    assert _apply(repo, out) == orig.replace("    3\n", "    4 // \x0c page\n")

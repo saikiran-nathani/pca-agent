@@ -314,6 +314,13 @@ def split_patch(patch: str, is_test: Callable[[str], bool] = is_test_or_config) 
     return "".join(keep), touched
 
 
+def protected_patch(checkout: Path, patch: str) -> str:
+    """`patch` as the verifier measures it: the bridge takes every in-file test edit out, so the saved
+    patch and the evidence's hash name what was measured, not what the agent wrote."""
+    from pca.agent.bridge import protect_patch
+    return protect_patch(str(checkout), patch).patch if patch.strip() else patch
+
+
 def _score(checkout: Path, selector: list[str], patch: str, verifier=None) -> tuple[dict, dict]:
     """score_patch's score, and the evidence it rests on (D2, D3). Where the item's tests pass with
     the patch, they run once more without it, so `before` and `after` are this check's own outcomes,
@@ -336,6 +343,7 @@ def _score(checkout: Path, selector: list[str], patch: str, verifier=None) -> tu
     if verifier is None:
         from pca.agent.bridge import ContainerVerifier
         verifier = ContainerVerifier(str(checkout))
+    patch = protected_patch(checkout, patch)
     if not patch.strip():
         return {"fixed": False, "selected": "empty patch"}, {}
     sel = verifier(patch, selector)
@@ -435,6 +443,7 @@ def run_rival(rival: Rival, item, checkout: Path, model: str, out_dir: Path, *,
     timed_out = timed_out or seconds >= timeout_s
     after = _tree(host_git, work, out_dir / "after.idx")
     patch, touched = split_patch(diff_trees(host_git, base, after))
+    patch = protected_patch(checkout, patch)
     (out_dir / "patch.diff").write_text(patch)
     (out_dir / "agent-output.txt").write_text(tail)
     score, evidence = (({"fixed": False, "selected": "timed out"}, {}) if timed_out
@@ -486,6 +495,7 @@ def run_pca(item, checkout: Path, model: str, out_dir: Path, *, timeout_s: int =
     timed_out = seconds >= timeout_s  # the rivals' rule, exactly
     raw = r.final_patch if r.status == "fixed" and not timed_out else ""
     patch, touched = split_patch(raw)
+    patch = protected_patch(checkout, patch)
     (out_dir / "patch.diff").write_text(patch)
     score, evidence = _score(checkout, item.selector, patch)
     row = {"agent": "pca", "version": code_hash(), "model": model, "item": item.id, "seconds": seconds,

@@ -118,9 +118,13 @@ def _path_words(path: str) -> str:
     return split_words(re.sub(r"[/_.\-]", " ", path))
 
 
-def _walk(root: str, is_source: Callable[[str], bool]):
+def _walk(root: str, is_source: Callable[[str], bool], adapter: Adapter | None = None):
+    # Python's own ignores are already in IGNORE, and a Python repo may have a real `target` package.
+    extra = shutil.ignore_patterns(*adapter.ignore) if adapter and adapter.name != "python" else None
     for dirpath, dirnames, filenames in os.walk(root):
         ignored = IGNORE(dirpath, dirnames + filenames)
+        if extra is not None:
+            ignored |= extra(dirpath, dirnames + filenames)
         dirnames[:] = sorted(d for d in dirnames if d not in ignored)
         for fn in sorted(filenames):
             if fn in ignored:
@@ -334,7 +338,7 @@ class ProjectIndex:
         with c:
             self._update_history()
             hist = self._history_words()
-            for full, rel in _walk(self.repo, self.adapter.is_source):
+            for full, rel in _walk(self.repo, self.adapter.is_source, self.adapter):
                 st.files_seen += 1
                 if _is_ignored(rel, rules):
                     st.files_skipped += 1

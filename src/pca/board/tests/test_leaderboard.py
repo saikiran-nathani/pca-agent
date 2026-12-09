@@ -362,3 +362,19 @@ def test_a_cell_mixing_code_versions_or_images_is_named_in_the_notes():
     same = [row(item="a", code="c1"), row(item="b", code="c1")]  # one code, no image anywhere: no note
     assert lb.cells(same, 2)[(M7, "pca")]["mixed"] == []
     assert "mix code versions" not in lb.render(same, generated="T", expected_items=2)
+
+
+def test_items_in_their_own_images_are_not_a_mix_but_a_stale_image_is():
+    """Each item of a set may have its own dependency image, one per commit or repository (D45). Given the
+    items' current keys, distinct images are no mix; a row measured in an image its item no longer has is.
+    Before, every Rust cell read as mixed because its six items have six images."""
+    keys = {"a": "ka", "b": "kb"}
+    own = [row(model=M30, agent="goose", item="a", code="c1", image_key="pca-rust-env:ka"),
+           row(model=M30, agent="goose", item="b", code="c1", image_key="pca-rust-env:kb")]
+    assert lb.cells(own, 2, keys)[(M30, "goose")]["mixed"] == []
+    assert lb.cells(own, 2)[(M30, "goose")]["mixed"] == ["image pca-rust-env:ka (1), pca-rust-env:kb (1)"]  # no keys: as before
+    stale = [*own[:1], row(model=M30, agent="goose", item="b", code="c1", image_key="pca-rust-env:old")]
+    assert lb.cells(stale, 2, keys)[(M30, "goose")]["mixed"] == [
+        "image not the item's current one: b (pca-rust-env:old, now kb)"]
+    notes = lb.render(stale, generated="T", expected_items=2, item_keys=keys).split("## Notes")[1]
+    assert "b (pca-rust-env:old, now kb)" in notes

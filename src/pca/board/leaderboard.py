@@ -37,15 +37,27 @@ def _order(name: str, known: tuple[str, ...]) -> tuple[int, str]:
     return (known.index(name), "") if name in known else (len(known), name)
 
 
-def _mixed(rows: list[dict]) -> list[str]:
-    """5c: when a cell's rows carry more than one code hash, or more than one image key, each distinct
-    value with its row count ("code a (12), b (10)"); [] for a uniform cell. A row with no value counts
-    as `unrecorded`, so a cell that mixes recorded and unrecorded rows is named too. Rows are never dropped."""
+def _mixed(rows: list[dict], item_keys: dict[str, str] | None = None) -> list[str]:
+    """5c: when a cell's rows carry more than one code hash, each distinct value with its row count
+    ("code a (12), b (10)"); [] for a uniform cell. A row with no value counts as `unrecorded`, so a cell
+    that mixes recorded and unrecorded rows is named too. Rows are never dropped.
+
+    Images: with `item_keys` (item -> the dependency key its labelled record carries now), a row is named only
+    when its image is not its own item's current one. The items of a set have one image per commit or
+    repository by design (D45), so distinct images alone say nothing: every Rust cell read as mixed.
+    Without `item_keys` (v1), more than one image key in a cell is named, as for code."""
     out = []
-    for label, field in (("code", "code"), ("image", "image_key")):
+    fields = (("code", "code"),) if item_keys is not None else (("code", "code"), ("image", "image_key"))
+    for label, field in fields:
         counts = Counter(str(r.get(field) or "unrecorded") for r in rows)
         if len(counts) > 1:
             out.append(f"{label} " + ", ".join(f"{v} ({counts[v]})" for v in sorted(counts)))
+    if item_keys is not None:
+        stale = sorted(f"{r.get('item')} ({r.get('image_key') or 'unrecorded'}, now {item_keys[str(r.get('item'))]})"
+                       for r in rows if item_keys.get(str(r.get("item")))
+                       and not str(r.get("image_key") or "").endswith(":" + item_keys[str(r.get("item"))]))
+        if stale:
+            out.append("image not the item's current one: " + ", ".join(stale))
     return out
 
 
@@ -56,7 +68,7 @@ def _kill(survived: list[bool]) -> str:
     return f"{word} {k}/{n}"
 
 
-def _cell(rows: list[dict], expected_items: int) -> dict:
+def _cell(rows: list[dict], expected_items: int, item_keys: dict[str, str] | None = None) -> dict:
     fixed_rows = [r for r in rows if tiers.is_counted(r)]
     fixed = len(fixed_rows)
     proxies = [r["proxy"] for r in rows if r.get("proxy")]
@@ -97,13 +109,14 @@ def _cell(rows: list[dict], expected_items: int) -> dict:
         "cpu_s": round(statistics.mean(cpus), 1) if cpus else None,
         "complete": len(rows) == expected_items,
         "by_item": by_item,
-        "mixed": _mixed(rows),
+        "mixed": _mixed(rows, item_keys),
         "unverified": tiers.counts(rows)["unverified"],
         "tiers": tiers.summary(rows),
     }
 
 
-def cells(records: list[dict], expected_items: int = 22) -> dict[tuple[str, str], dict]:
+def cells(records: list[dict], expected_items: int = 22,
+          item_keys: dict[str, str] | None = None) -> dict[tuple[str, str], dict]:
     groups: dict[tuple[str, str], list[dict]] = {}
     kills: dict[tuple[str, str], list[bool]] = {}
     for r in store.latest(records):
@@ -114,7 +127,7 @@ def cells(records: list[dict], expected_items: int = 22) -> dict[tuple[str, str]
     keys = sorted(groups, key=lambda k: (_order(k[0], MODELS), _order(k[1], AGENTS)))
     out = {}
     for k in keys:
-        c = _cell(groups[k], expected_items)
+        c = _cell(groups[k], expected_items, item_keys)
         ks = kills.get(k)
         c["kill"] = _kill(ks) if ks else "not measured"
         out[k] = c
@@ -191,8 +204,9 @@ def _s(v: float | None) -> str:
 
 
 def render(records: list[dict], *, generated: str, expected_items: int = 22,
-           all_records: list[dict] | None = None, set_name: str = store.DATASET) -> str:
-    cs = cells(records, expected_items)
+           all_records: list[dict] | None = None, set_name: str = store.DATASET,
+           item_keys: dict[str, str] | None = None) -> str:
+    cs = cells(records, expected_items, item_keys)
     out = [
         "# The board: PCA against goose, OpenCode and Cline on the same local models",
         "",
@@ -368,18 +382,29 @@ def ceiling(records: list[dict]) -> list[str]:
     return lines
 
 
+DEFAULT_PROCEDURE = "loop+plan-3"  # the board's procedure for an eval run (results/17)
+
+
 def set_rows(records: list[dict]) -> list[dict]:
     """The board's rows per labelled set (D6): one per (set, source, model), where the source is
-    `eval run` for kind model and `board: AGENT` for kind rival. Each item's newest record counts (file
-    order is time order), and a fix counts only as tiers.is_counted says. v1 first, then by name."""
+    `eval run` for kind model and `board: AGENT` for kind rival, with ", held-out" added for a record of
+    the held-out half, which is never counted with the dev half. An eval run counts only at the default
+    procedure with no opt-in features, as the headline and the held-out section count it: ladders,
+    other procedures and feature runs are experiments of their own (P37). Each item's newest record
+    counts (file order is time order), and a fix counts only as tiers.is_counted says. v1 first, then by
+    name."""
     groups: dict[tuple[str, str, str], dict[str, dict]] = {}
     for r in records:
         if r.get("kind") == "model":
+            if r.get("procedure") != DEFAULT_PROCEDURE or r.get("features"):
+                continue
             source = "eval run"
         elif r.get("kind") == "rival":
             source = f"board: {r.get('agent', '?')}"
         else:
             continue
+        if r.get("held_out_run") or r.get("split") == "held-out":
+            source += ", held-out"
         groups.setdefault((store.set_of(r), source, str(r.get("model", ""))), {})[str(r.get("item", ""))] = r
     keys = sorted(groups, key=lambda k: (k[0] != store.DATASET, k[0], _order(k[2], MODELS), k[1]))
     return [{"set": k[0], "source": k[1], "model": k[2], "items": len(groups[k]),
@@ -424,15 +449,17 @@ def cmd_leaderboard(a, log, *, out_path=None, store_path=None) -> tuple[dict, in
         where = "" if name is None else f" for set {name}"
         return ({"error": f"no board runs in the store{where}: run `pca eval rivals` first"}, 2)
     # v1's dev half is 22 items (PLAN 5.5); another set's is what its folder holds.
-    expected = 22 if board_set == store.DATASET else len(L.load_all(split="dev", set=board_set))
+    dev = [] if board_set == store.DATASET else L.load_all(split="dev", set=board_set)
+    expected = 22 if board_set == store.DATASET else len(dev)
+    item_keys = None if board_set == store.DATASET else {i.id: i.env_key for i in dev if i.env_key}
     text = render(records, generated=time.strftime("%Y-%m-%d %H:%M"), expected_items=expected,
-                  all_records=everything if name is None else None, set_name=board_set)
+                  all_records=everything if name is None else None, set_name=board_set, item_keys=item_keys)
     if board_set != store.DATASET:  # the page says which set it is, under its title
         text = text.replace("\n", f"\n\n*Labelled set `{board_set}` only (D6).*\n", 1)
     path = Path(out_path) if out_path else board_path(board_set)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
     log(f"leaderboard: {path}")
-    cs = cells(records, expected)
+    cs = cells(records, expected, item_keys)
     missing = missing_cells(cs, board_set)
     return ({"path": str(path), "set": board_set, "cells": len(cs), "missing": missing}, 1 if missing else 0)

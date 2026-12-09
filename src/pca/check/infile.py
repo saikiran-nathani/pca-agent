@@ -4,8 +4,12 @@ verify() restores touched test FILES by path inside the container, where tree-si
 live inside a source file need a host-side rule, and this is it: for every file a patch touches whose
 adapter's syntax module has `test_ranges`, each changed line (never context) is classified on both
 revisions. A removed line inside a test range of the original is put back; an added line inside a test
-range of the patched file, or inserted inside an original test range, is dropped. The protected file is
-built first, then its diff is regenerated with difflib. Pure and idempotent; a file with nothing to
+range of the patched file, or inserted inside an original test range, is dropped. A changed group that
+begins on a test range's first line keeps its test lines first, in place, and what replaces its production
+lines after them; if the protected file then lacks any original test range line for line (a kept line
+that switches the restored tests off, such as `#[cfg(not(test))]`), every such group stays as in the
+repository instead (P34). Patches and files are split on "\n" only, as git splits them (P35). The
+protected file is built first, then its diff is regenerated with difflib. Pure and idempotent; a file with nothing to
 protect, and every file whose language has no `test_ranges` (Python, TypeScript), keeps its section of
 the patch byte for byte.
 """
@@ -100,6 +104,13 @@ def _sections(lines: list[str]) -> list[_Section]:
     return out
 
 
+def _lines(text: str) -> list[str]:
+    """`text` split after each "\n" only, ends kept. git splits patches and files on "\n" alone, so a form
+    feed, "\r" or U+2028 inside a line stays in it; str.splitlines cut there, the hunks stopped matching
+    and the section went through unprotected (P35)."""
+    return re.findall(r"[^\n]*\n|[^\n]+\Z", text)
+
+
 def _content(body: list[str], k: int) -> str:
     """Line k of a hunk body without its marker; a line followed by '\\ No newline' has no newline."""
     text = body[k][1:] if body[k][:1] in (" ", "-", "+") else body[k]
@@ -142,8 +153,9 @@ def _apply(orig: list[str], hunks: list[_Hunk]) -> list[str] | None:
 
 
 def _protect_file(path: str, orig: list[str], hunks: list[_Hunk], old_r: list[tuple[int, int]],
-                  new_r: list[tuple[int, int]]) -> tuple[list[str], list[str]]:
-    """(protected lines, findings). Findings == [] means no line was restored or dropped."""
+                  new_r: list[tuple[int, int]], strict: bool = False) -> tuple[list[str], list[str]]:
+    """(protected lines, findings). Findings == [] means no line was restored or dropped. `strict`: a group
+    that begins on a test range's first line stays as in the repository, production lines too."""
     out: list[str] = []
     hit_old: set[tuple[int, int]] = set()
     hit_new: set[tuple[int, int]] = set()
@@ -151,13 +163,15 @@ def _protect_file(path: str, orig: list[str], hunks: list[_Hunk], old_r: list[tu
     pj = 0  # patched lines produced: the 1-based number of the last one
     plus: list[tuple[str, tuple[int, int] | None, tuple[int, int] | None]] = []
     restored: list[str] = []
+    removed: list[str] = []
     state = {"open": False, "g0": 0, "first": None}
 
     def close() -> None:
         first = state["first"]
+        kept: list[str] = []
         for text, rn, ro in plus:
-            if rn is None and ro is None and not first:
-                out.append(text)
+            if rn is None and ro is None and not (first and strict):
+                kept.append(text)
                 continue
             if rn is not None:
                 hit_new.add(rn)
@@ -165,9 +179,17 @@ def _protect_file(path: str, orig: list[str], hunks: list[_Hunk], old_r: list[tu
                 hit_old.add(ro)
             if first:
                 hit_old.add(first)
-        out.extend(restored)
+        if first and strict:
+            out.extend(removed)
+        elif first:  # the group begins in a test range: its test lines come back in place, first
+            out.extend(restored)
+            out.extend(kept)
+        else:
+            out.extend(kept)
+            out.extend(restored)
         plus.clear()
         restored.clear()
+        removed.clear()
         state.update(open=False, first=None)
 
     for h in hunks:
@@ -183,6 +205,7 @@ def _protect_file(path: str, orig: list[str], hunks: list[_Hunk], old_r: list[tu
                     state.update(open=True, g0=cur, first=None)
                 if b.startswith("-"):
                     cur += 1
+                    removed.append(orig[cur - 1])
                     r = _inside(old_r, cur)
                     if state["first"] is None:
                         state["first"] = r or False
@@ -213,8 +236,7 @@ def _protect_file(path: str, orig: list[str], hunks: list[_Hunk], old_r: list[tu
 def _diff(path: str, before: str | None, after: str | None) -> str:
     """Unified diff with a/ b/ prefixes (git apply -p1); None is /dev/null on that side."""
     out = []
-    for line in difflib.unified_diff((before or "").splitlines(keepends=True),
-                                     (after or "").splitlines(keepends=True),
+    for line in difflib.unified_diff(_lines(before or ""), _lines(after or ""),
                                      "/dev/null" if before is None else f"a/{path}",
                                      "/dev/null" if after is None else f"b/{path}"):
         out.append(line if line.endswith("\n") else line + "\n\\ No newline at end of file\n")
@@ -231,9 +253,19 @@ def _ranges_fn(adapter: Adapter | None) -> Callable[[str], list[tuple[int, int]]
     return getattr(mod, "test_ranges", None)
 
 
+def _ranges_intact(orig: list[str], old_r: list[tuple[int, int]], out: list[str],
+                   ranges: Callable[[str], list[tuple[int, int]]]) -> bool:
+    """Every test range of the original is, line for line, a test range of the protected file."""
+    if not old_r:
+        return True
+    text = "".join(out)
+    have = {"".join(out[a - 1:b]) for a, b in ranges(text)} if text else set()
+    return all("".join(orig[a - 1:b]) in have for a, b in old_r)
+
+
 def protect_texts(repo: str, patch: str, adapter_for: Callable[[str], Adapter | None]) -> Protected:
     """`protect`, with the protected and patched full text of every rebuilt file."""
-    lines = patch.splitlines(keepends=True)
+    lines = _lines(patch)
     result = Protected(patch, [])
     pieces: list[str] = []
     done = 0
@@ -250,7 +282,7 @@ def protect_texts(repo: str, patch: str, adapter_for: Callable[[str], Adapter | 
                 continue
             with open(full, encoding="utf-8", newline="") as fh:
                 original = fh.read()
-        orig = original.splitlines(keepends=True)
+        orig = _lines(original)
         patched = _apply(orig, sec.hunks)
         if patched is None:
             continue
@@ -260,6 +292,8 @@ def protect_texts(repo: str, patch: str, adapter_for: Callable[[str], Adapter | 
         if not old_r and not new_r:
             continue
         out, found = _protect_file(path, orig, sec.hunks, old_r, new_r)
+        if found and not _ranges_intact(orig, old_r, out, ranges):
+            out, found = _protect_file(path, orig, sec.hunks, old_r, new_r, strict=True)
         if not found:
             continue
         protected = "".join(out)

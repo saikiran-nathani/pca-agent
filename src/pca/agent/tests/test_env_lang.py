@@ -221,7 +221,7 @@ def test_typescript_build_goes_to_node_env(tmp_path):
     assert r.ok
     assert r.image == node_env.image_tag(node_env.detect(repo))
     assert (tmp_path / "cache" / r.key / "package-lock.json").is_file()
-    assert ["docker", "build", "-q", "-t", r.image, str(tmp_path / "cache" / r.key)] in run.calls
+    assert ["docker", "build", "--progress=plain", "-t", r.image, str(tmp_path / "cache" / r.key)] in run.calls
 
 
 def test_build_redetects_a_python_spec_for_a_typescript_repo(tmp_path):

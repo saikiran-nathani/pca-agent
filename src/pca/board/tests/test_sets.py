@@ -17,6 +17,7 @@ from pca.eval import labelled as L
 from pca.eval import oracle as O
 from pca.eval import store
 from pca.lang import tiers
+from pca.plan import loopstep as _loopstep  # noqa: F401  # bind the real fix before any test patches pca.agent.loop.fix
 from pca.sandbox.verify import Failure, Report
 
 M7 = "qwen2.5-coder:7b"
@@ -34,6 +35,14 @@ def _item(item_id: str, set_name: str, *, lang: str = "python", split: str = "de
                   src_patch=SRC_PATCH, test_patch="", src_files=["src/a.py"],
                   test_files=["tests/test_a.py"], selector=SEL, fail_to_pass=[TEST_ID],
                   baseline_failures=[], split=split, dataset=set_name, lang=lang)
+
+
+@pytest.fixture(autouse=True)
+def _restore_features_env(monkeypatch):
+    # cmd_run writes os.environ["PCA_FEATURES"] directly; setting it through monkeypatch makes teardown
+    # put back the value (or absence) it had, so later files in the same process do not inherit it.
+    monkeypatch.setenv("PCA_FEATURES", "")
+    monkeypatch.delenv("PCA_FEATURES")
 
 
 @pytest.fixture
@@ -327,3 +336,26 @@ def test_a_new_language_board_is_complete_with_the_30b_row_alone(sets):
     res, code = lb.cmd_leaderboard(Namespace(set="v2-ts"), lambda m: None, out_path=out, store_path=src)
     assert (res["missing"], code) == ([], 0)
     assert "Cells not run" not in out.read_text()
+
+
+def test_a_set_row_never_mixes_the_halves_or_the_experiments():
+    """P37: the held-out half is a row of its own, and an eval run counts only at the default procedure
+    with no opt-in features. Before, one row per (set, source, model) took the newest record of every
+    item whatever its half or procedure: v1 at 30B read k/114."""
+    def rec(item, **kw):
+        return {"kind": "model", "item": item, "model": "qwen3-coder:30b", "set": "v1", "dataset": "v1",
+                "status": "fixed", "procedure": "loop+plan-3", **kw}
+    recs = [rec("humanize-1"), rec("humanize-2", status="exhausted"),
+            rec("marshmallow-1", held_out_run="2026-12-01T14:09:42"),
+            rec("humanize-3", procedure="ladder[qwen2.5-coder:7b,qwen3-coder:30b] loop+plan-3"),
+            rec("humanize-4", features=["plan-first"]),
+            {"kind": "model", "item": "humanize-5", "model": "qwen3-coder:30b", "set": "v1", "dataset": "v1",
+             "status": "fixed"}]
+    rows = {(r["source"], r["model"]): r["items"] for r in lb.set_rows(recs) if r["set"] == "v1"}
+    assert rows == {("eval run", "qwen3-coder:30b"): 2, ("eval run, held-out", "qwen3-coder:30b"): 1}
+
+
+def test_running_a_set_leaves_the_loop_steps_binding_of_fix_real():
+    from pca.agent import loop
+    from pca.plan import loopstep
+    assert loopstep.fix is loop.fix

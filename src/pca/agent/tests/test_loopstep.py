@@ -525,6 +525,31 @@ def test_a_run_killed_in_the_loop_keeps_its_plan_node_count_on_resume(repo, base
     assert json.loads(Path(run, "plan-settings.json").read_text()) == {"max_nodes": 3, "attempts_per_node": 2}
 
 
+def test_a_resumed_plan_is_planned_with_the_settings_the_run_started_with(repo, baseline, tmp_path, monkeypatch):
+    from pca.plan import loopstep
+    run = str(tmp_path / "run")
+
+    def dies_on_the_second_attempt(p, n):
+        if n == 2:
+            raise KeyboardInterrupt
+        return WRONG_ANSWER.format(n=span_of_total(p))
+
+    with pytest.raises(KeyboardInterrupt):
+        loopstep.fix_then_plan(repo, SELECTOR, dies_on_the_second_attempt, FakeVerifier(baseline), run,
+                               max_attempts=2, max_nodes=3, attempts_per_node=2)
+    seen = {}
+    real = loopstep.fix_with_plan
+
+    def spy(*a, **kw):
+        seen.update(max_nodes=kw["max_nodes"], attempts_per_node=kw["attempts_per_node"])
+        return real(*a, **kw)
+
+    monkeypatch.setattr(loopstep, "fix_with_plan", spy)
+    loopstep.fix_then_plan(repo, SELECTOR, plan_only_fixes, FakeVerifier(baseline), run, max_attempts=2,
+                           max_nodes=6, attempts_per_node=5, resume=True)
+    assert seen == {"max_nodes": 3, "attempts_per_node": 2}
+
+
 # -- FX8: a plan saves exactly the bytes it checked (2e), and leaves the suite baseline promote reruns ------------
 
 LIB = (

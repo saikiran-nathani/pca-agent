@@ -413,6 +413,24 @@ def test_score_patch_a_skipped_target_is_not_fixed(tmp_path):
     assert evidence["after"] == {"t::sel": "skipped"} and evidence["after_from"] == "outcomes"
 
 
+def test_score_evidence_hashes_the_protected_patch_the_verifier_measured(tmp_path, monkeypatch):
+    import hashlib
+
+    from pca.agent import bridge
+    from pca.check.infile import Protected
+    measured = []
+
+    def verifier(patch, selector):
+        measured.append(patch)
+        return FakeVerifier(_report("pass"), _report("fail", ["old"]), _report("fail", ["old"]))(patch, selector)
+
+    monkeypatch.setattr(bridge, "protect_patch", lambda repo, patch: Protected("PROTECTED\n", []))
+    assert R.protected_patch(tmp_path, PATCH) == "PROTECTED\n"
+    _, evidence = R._score(tmp_path, ["t::sel"], PATCH, verifier=verifier)
+    assert evidence["patch_sha256"] == hashlib.sha256(b"PROTECTED\n").hexdigest()
+    assert set(filter(None, measured)) == {"PROTECTED\n"}
+
+
 def test_score_patch_suite_tests_that_skip_or_vanish_are_a_regression(tmp_path):
     """2c (review 2026-12-05): 3/3 passing -> 1 passing + 2 skipped was "nothing new failing"."""
     v = FakeVerifier(_report("pass"), Report(status="pass", applied=True, passed=3, total=3),

@@ -217,6 +217,25 @@ def _outcomes(after: Report, nodeid: Callable[[str], str] | None) -> dict[str, s
     return out
 
 
+def _target_outcome(target: str, outcomes: dict[str, str]) -> str:
+    """`target`'s outcome in `outcomes`. A target the run does not report under its own name and that
+    names no single test (no "::": pytest reports a module that failed to collect as `tests.test_x`,
+    and a TypeScript file that failed to run as its path) takes the outcome of the tests reported under
+    it, such as `tests.test_x::test_a` or `tests.test_x.TestC::test_a`: "passed" only when at least one
+    ran and every one passed, else the worst of them; "missing" when the run reported none (P36)."""
+    if target in outcomes:
+        return outcomes[target]
+    if "::" in target:
+        return "missing"
+    under = [o for name, o in outcomes.items()
+             if name.startswith(target + "::") or (name.startswith(target + ".") and "::" in name[len(target):])]
+    if not under:
+        return "missing"
+    if all(o == "passed" for o in under):
+        return "passed"
+    return next((o for o in ("errored", "failed", "skipped") if o in under), next(o for o in under if o != "passed"))
+
+
 def unverified_targets(target: list[str], after: Report,
                        nodeid: Callable[[str], str] | None = None) -> dict[str, str]:
     """Each target whose own outcome in `after` is not "passed", mapped to what it was ("failed",
@@ -225,7 +244,8 @@ def unverified_targets(target: list[str], after: Report,
     if not after.outcomes:
         return {}
     outcomes = _outcomes(after, nodeid)
-    return {t: outcomes.get(t, "missing") for t in target if outcomes.get(t) != "passed"}
+    got = {t: _target_outcome(t, outcomes) for t in target}
+    return {t: o for t, o in got.items() if o != "passed"}
 
 
 def describe_targets(unverified: dict[str, str]) -> str:
@@ -332,7 +352,7 @@ def _evidence(status: str, selector: list[str], baseline: Report, after: Report 
         after_map, after_from = dict.fromkeys(target, "absent"), "none"
     elif after.outcomes:
         word, outcomes = {"passed": "pass", "failed": "fail", "errored": "fail", "skipped": "skipped"}, _outcomes(after, nodeid)
-        after_map, after_from = {t: word.get(outcomes.get(t, ""), "absent") for t in target}, "outcomes"
+        after_map, after_from = {t: word.get(_target_outcome(t, outcomes), "absent") for t in target}, "outcomes"
     elif after.ok:
         after_map, after_from = dict.fromkeys(target, "pass"), "aggregate"
     else:

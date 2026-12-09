@@ -48,6 +48,7 @@ class Adapter:
     syntax_module: str = ""  # dotted path, imported only by syntax()
     skip_marks: tuple[str, ...] = ()
     assert_starts: tuple[str, ...] = ()
+    line_comment: tuple[str, ...] = ("#",)  # a line starting with one of these is a comment
 
     def is_source(self, rel: str) -> bool:
         return bool(self.extensions) and rel.endswith(self.extensions)
