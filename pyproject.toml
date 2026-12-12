@@ -6,13 +6,15 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 # The host side's imports. Keep equal to requirements/agent.txt (src/pca/lang/tests/test_packaging.py).
+# tree-sitter and the grammars are pinned exactly (SK, 2026-12-09): PCA names their node types, and
+# tree-sitter 0.27.0 (2026-11-23) is a version PCA never ran.
 dependencies = [
   "httpx>=0.27",
-  "tree-sitter>=0.23",
-  "tree-sitter-python>=0.23",
-  "tree-sitter-javascript>=0.25",
-  "tree-sitter-typescript>=0.23",
-  "tree-sitter-rust>=0.24",
+  "tree-sitter==0.26.1",
+  "tree-sitter-python==0.25.0",
+  "tree-sitter-javascript==0.25.0",
+  "tree-sitter-typescript==0.23.2",
+  "tree-sitter-rust==0.24.2",
 ]
 
 [project.scripts]
@@ -24,6 +26,18 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# Phase 10: the container runner and the Docker recipes ship inside the package. In a checkout pca/_assets/
+# holds two relative links (to scripts/ and docker/); setuptools copies the linked files into the sdist and
+# the wheel. Named one by one, never a glob, so an untracked file under docker/ can never ship.
+[tool.setuptools.package-data]
+pca = [
+  "_assets/scripts/run-in-container.sh",
+  "_assets/docker/Dockerfile",
+  "_assets/docker/entrypoint.sh",
+  "_assets/docker/node.Dockerfile",
+  "_assets/docker/rust.Dockerfile",
+]
 
 [tool.pytest.ini_options]
 # src-layout: the package is `pca`, so `pca.sandbox.executor` resolves without

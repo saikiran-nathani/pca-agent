@@ -36,14 +36,15 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from pca import assets
 from pca.check.infile import Protected, protect_texts
 from pca.lang import for_path
 from pca.sandbox.check_cli import MARKER as CHECK_MARKER
 from pca.sandbox.verify import DEFAULT_WALL_S, Failure, Report
 from pca.sandbox.verify_cli import MARKER
 
-ROOT = Path(__file__).resolve().parents[3]
-SCRIPT = ROOT / "scripts" / "run-in-container.sh"
+ROOT = assets.ROOT
+SCRIPT = assets.RUNNER
 # Never inherited by the container run: an inherited PCA_RW_DIRS would hand a run writable
 # mounts its language never asked for (D31), and PCA_DRY_RUN would print the argv instead of
 # running it.
@@ -72,9 +73,10 @@ class ContainerVerifier:
         if shutil.which("docker") is None:
             raise VerifierUnavailable("docker is not on PATH")
         if not SCRIPT.is_file():
-            # FX6: the runner ships only with a checkout; an installed PCA has none yet.
+            # FX6, phase 10: the package carries the runner in pca/_assets, so a missing one is a broken install.
             raise VerifierUnavailable(
-                f"the container runner {SCRIPT} is missing: the verifier runs from a PCA checkout"
+                f"the container runner {SCRIPT} is missing: reinstall PCA from its wheel, "
+                "or run it from a PCA checkout"
             )
         from pca.agent.env import image_for, language, rw_dirs
         from pca.lang import UnsupportedLanguage

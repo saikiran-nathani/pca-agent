@@ -3,8 +3,11 @@
 **A coding agent where code orchestrates and the model is one function it calls — so it wastes
 less of any model's work, and a model small enough for your own machine can finish real tasks.**
 
-Status, 2026-11-27: the sandbox, the exploit corpus, the model client, repo context, the repair
-loop and atomic promotion are built and tested (`results/01`–`07`). The design was widened on
+Status, 2026-12-11: the sandbox, the exploit corpus, the model client, repo context, the repair
+loop and atomic promotion are built and tested (`results/01`–`07`). `pca fix`, `promote`, `revert`
+and `pca doctor` run from an installed wheel outside a checkout, proven by `scripts/release_gate.py`
+on Python 3.12 and 3.14 ([`results/22`](results/22-phase10-packaging.md)); `pca eval`, the board
+and the phase 1 suite stay checkout tools. The design was widened on
 2026-11-27 to the model-independent infrastructure in
 [`docs/design/infrastructure-notes.md`](docs/design/infrastructure-notes.md); `PLAN.md` is the build
 order. Every number below that is not marked *measured* is a target, and stays blank until it is
@@ -151,6 +154,59 @@ Written now, while it is cheap to say.
   models need narrower questions than a span rewrite, which is what layers 3–5 are for.
 - **Agents run model-written code on your machine.** That is why the sandbox came first rather
   than last, and why M2 exists at all.
+
+---
+
+## Install from a wheel
+
+PCA installs as a uv tool, in an environment of its own, so its pinned dependencies never clash with
+those of the project it fixes. Build the wheel in the checkout; it lands in `dist/`:
+
+```bash
+uv build
+```
+
+Install it:
+
+```bash
+uv tool install --python 3.12 dist/pca-0.0.0-py3-none-any.whl
+```
+
+`scripts/release_gate.py` runs this same command offline, in a throwaway tool directory, on Python
+3.12 and 3.14.
+
+Build the sandbox image once, from the Docker recipes inside the wheel (`docker build`; it may use the
+network), then ask what this machine can run:
+
+```bash
+pca doctor --build
+```
+
+```bash
+pca doctor
+```
+
+On the Mac the gate ran on (2026-12-11, the installed `pca` run from outside the checkout; the paths
+are shortened to `…/venv-3.12`), every line is `ok` and it exits 0. A missing requirement makes it
+exit non-zero:
+
+```text
+  ok    pca       pca 0.0.0 · Python 3.12.13 · installed · …/venv-3.12/lib/python3.12/site-packages/pca
+  ok    assets    runner and 4 recipes under …/venv-3.12/lib/python3.12/site-packages/pca/_assets · recipe stamp 7f31e439f6ee6558
+  ok    docker    server 29.8.2
+  ok    sandbox   contained · pca-sandbox:dev stamp 7f31e439f6ee6558 · pca from /repo/src/pca/__init__.py
+  ok    model     qwen3-coder:30b on http://127.0.0.1:11434 · server 0.20.0
+  ok    languages python, typescript, tsx, javascript, rust parse · tree-sitter 0.26.1
+  ok    images    pca-node:dev (stamp cd1fed42861509cb) · pca-rust:dev (stamp bb6c97de193f50d6) · 15 pca-env image(s)
+```
+
+Then the first fix, on a failing test of your own repository. It writes nothing to the repository and
+names the run folder; `pca promote RUN` writes the fix and `pca revert RUN` undoes it. The model is
+Ollama's `qwen3-coder:30b` on `http://127.0.0.1:11434` unless `--model` and `--url` say otherwise:
+
+```bash
+pca fix tests/test_calc.py::test_total --repo ~/code/calc
+```
 
 ---
 
