@@ -668,6 +668,10 @@ Parked behind the AI Workspace decision (S11) for the integration, not for the t
 **Disclosure is yours to send.** Private first wherever a project has a security policy. Claude
 drafts; you send. No AI attribution in any issue, PR or release note.
 
+**Scope, 2026-12-14 (DECISIONS.md A2):** one probe family, task T8, is deferred: no model in the
+toolchain would write it. The audit runs and reports the rest, and `results/audit.md` names the
+deferred family as not run.
+
 ---
 
 # Phase 7 — M3 and M4, train and release · 120–160 h · **optional**

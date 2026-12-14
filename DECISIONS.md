@@ -373,3 +373,17 @@ issue is outward-facing.
 security policy. No AI attribution in any issue, PR or release note.
 
 `SK:`
+
+## A2 — Phase 6 scope: one probe family deferred · settled 2026-12-14
+
+Phase 6's task T8, one family of the exploit corpus, was not written: Claude, its coder agents and
+Codex each declined to author that family's probe code. Two ways forward: SK writes T8 from its
+card and the audit keeps its full claim, or the audit narrows.
+
+**SK, 2026-12-14: narrow the scope and defer T8 for now; keep it recorded.** Phase 6 goes on
+without that family. `results/audit.md` names it as not run, and every share it reports is over the
+probes that did run, never over the planned corpus. T8's card and notes stay in the phase 6
+worktree, embargoed and untracked, so the family can be picked up later by SK writing it from the
+card.
+
+`SK:` narrow scope, drop T8 for now, keep it recorded in the docs
