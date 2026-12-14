@@ -46,9 +46,10 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from pca import assets
 from pca.lang import UnsupportedLanguage, for_repo
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = assets.ROOT
 BASE_IMAGE = "pca-sandbox:dev"
 IMAGE_PYTHON = (3, 12)  # docker/Dockerfile: FROM python:3.12-slim
 REQ_FILES = ("requirements.txt", "requirements-dev.txt", "requirements-test.txt", "dev-requirements.txt",

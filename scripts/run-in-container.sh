@@ -5,6 +5,7 @@
 #   scripts/run-in-container.sh python -c '...'  # anything else
 #   PCA_RW_DIRS=/deps/target:2g scripts/run-in-container.sh ...   # plus sized writable tmpfs dirs
 #   PCA_DRY_RUN=1 scripts/run-in-container.sh ...   # print the docker argv, one per line; run nothing
+#   PCA_NO_BUILD=1 scripts/run-in-container.sh ...  # never build: an absent or stale base image exits 2
 #
 # THE FLAGS ARE THE POINT, and one choice in here is counter-intuitive:
 # --memory and --pids-limit are set GENEROUSLY ON PURPOSE. If Docker's limits
@@ -15,7 +16,31 @@
 # the thing under test.
 set -euo pipefail
 
-REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Phase 10: find this file through links first. In a checkout the package's
+# src/pca/_assets/scripts/run-in-container.sh is a relative link to it, and both routes must give the same REPO.
+# readlink -f: macOS 12.3+ (/usr/bin/readlink) and GNU coreutils (measured 2026-12-10).
+SELF="$(readlink -f "${BASH_SOURCE[0]}")" || {
+  echo "run-in-container.sh: needs readlink -f (macOS 12.3+ or GNU coreutils)" >&2
+  exit 2
+}
+REPO="$(cd "$(dirname "$SELF")/.." && pwd -P)"
+# Two layouts, nothing else. A checkout: REPO/src/pca is the package; it is mounted with PCA's conftest.py and
+# pyproject.toml, which the phase 1 suite needs. Installed (a wheel): this file is
+# SITE/pca/_assets/scripts/run-in-container.sh, so REPO is pca/_assets (the recipes are in REPO/docker), and
+# the package directory itself is mounted at /src-ro/src/pca: the container runs the same pca the host imported.
+if [ -d "$REPO/src/pca" ]; then
+  LAYOUT="checkout"
+elif [ "$(basename "$REPO")" = "_assets" ] && [ -f "$REPO/../__init__.py" ]; then
+  LAYOUT="installed"
+  PKG="$(cd "$REPO/.." && pwd -P)"
+else
+  echo "run-in-container.sh: $REPO is neither a PCA checkout (no src/pca) nor an installed pca/_assets" >&2
+  exit 2
+fi
+if [ "$LAYOUT" = "installed" ] && [ "$#" -eq 0 ]; then
+  echo "run-in-container.sh: the phase 1 suite (no command) runs from a PCA checkout, not an installed package" >&2
+  exit 2
+fi
 IMAGE="pca-sandbox:dev"
 # Phase 2.6: the bridge passes PCA_IMAGE=pca-env:<key> -- a per-project image built FROM this one
 # with the project's dependencies. Only the base image is (re)built here; an env image is built by
@@ -43,6 +68,13 @@ fi
 if [ "${PCA_DRY_RUN:-}" != "1" ]; then
   BUILT="$(docker image inspect -f '{{index .Config.Labels "pca.stamp"}}' "$IMAGE" 2>/dev/null || true)"
   if [ "$STAMP" != "$BUILT" ]; then
+    # Phase 10 (D10): PCA_NO_BUILD=1 never builds. `pca doctor` sets it, so a tag that changes between the
+    # doctor's own inspect and this one cannot start a build on a daemon that other work shares.
+    if [ "${PCA_NO_BUILD:-}" = "1" ]; then
+      echo "run-in-container.sh: $IMAGE is absent or stale (recipe stamp $STAMP, image stamp '$BUILT');" \
+        "PCA_NO_BUILD=1, so nothing is built: run \`pca doctor --build\`" >&2
+      exit 2
+    fi
     echo "building $IMAGE (recipe stamp $STAMP) ..." >&2
     docker build -q -t "$IMAGE" --label "pca.stamp=$STAMP" -f "$REPO/docker/Dockerfile" "$REPO" >/dev/null
   fi
@@ -104,10 +136,19 @@ DOCKER_FLAGS=(
   --pids-limit 512 \
   --cap-drop ALL \
   --security-opt no-new-privileges \
-  --mount "type=bind,src=$REPO/src,dst=/src-ro/src,readonly" \
-  --mount "type=bind,src=$REPO/conftest.py,dst=/src-ro/conftest.py,readonly" \
-  --mount "type=bind,src=$REPO/pyproject.toml,dst=/src-ro/pyproject.toml,readonly" \
 )
+
+# Phase 10: the code mounts follow the layout (see the top). They keep their place in the argv, so a checkout's
+# argv is byte for byte what it was before.
+if [ "$LAYOUT" = "checkout" ]; then
+  DOCKER_FLAGS+=(
+    --mount "type=bind,src=$REPO/src,dst=/src-ro/src,readonly"
+    --mount "type=bind,src=$REPO/conftest.py,dst=/src-ro/conftest.py,readonly"
+    --mount "type=bind,src=$REPO/pyproject.toml,dst=/src-ro/pyproject.toml,readonly"
+  )
+else
+  DOCKER_FLAGS+=(--mount "type=bind,src=$PKG,dst=/src-ro/src/pca,readonly")
+fi
 
 # Phase 2.3: the agent loop's bridge (src/pca/agent/bridge.py) runs verify() in
 # here against a repository on the host. Both mounts are READ-ONLY: verify()

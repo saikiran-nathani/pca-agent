@@ -883,6 +883,65 @@ claim.
 
 ---
 
+# Phase 10 — packaging: PCA runs outside a checkout · beside phase 9, from 2026-12-09
+
+**SK, 2026-12-09: start it now, in parallel with phase 9,** in the worktree `.claude/worktrees/phase10-packaging-fe51c1`
+(branch `claude/phase10-packaging-fe51c1`), merged into `main` only when SK says so. Planned with the orchestrate
+skill in that worktree's `.orchestrate/phase10/`.
+
+**The claim it closes.** The 2026-12-05 adoption review (claim 3a) installed the wheel into a clean Python 3.12
+environment and found no runtime dependencies, no `pca` command, and no container runner or Docker recipe. FX6
+(results/20) declared the dependencies and the `pca` console script, and made a missing runner fail clearly. Still
+open, read from the code on 2026-12-09:
+- **The runner is found by repository path.** `pca.agent.bridge`, `pca.agent.env` (and through its `ROOT`,
+  `pca.lang.node_env` and `pca.lang.cargo_env`) and `pca.index.coverage` take `Path(__file__).parents[3]` as the
+  checkout root and run `scripts/run-in-container.sh` under it. Installed, that root is a directory under
+  `lib/python3.12/`, and the verifier refuses to start.
+- **So are the Docker recipes.** `base_stamp()` hashes `docker/Dockerfile` and `docker/entrypoint.sh`; the Node and
+  Rust base images build from `docker/node.Dockerfile` and `docker/rust.Dockerfile`, with the repository as the
+  build context.
+- **The container runs the checkout's code.** The runner mounts `src/`, `conftest.py` and `pyproject.toml` read-only,
+  and the verifier inside runs `python -m pca.sandbox.verify_cli` from that copy. An installed PCA has no `src/`.
+- **The grammars are unpinned.** They are pip dependencies with lower bounds only, and PCA's parsing names their
+  nodes, so a newer grammar can change what PCA sees without raising an error.
+- **Nothing reports what a machine can do,** and no gate starts outside the checkout: `scripts/check_env.py` checks
+  the developer's `.venv`.
+
+**The goal:** a colleague installs the wheel and, outside any checkout, runs `pca --help`, reads a report of what
+the machine can do, and fixes, promotes and reverts a failing test, with the verifier in the container.
+
+**Fixed before the plan:**
+- **No image is rebuilt.** Phase 9 measures on the same Docker daemon with the same tags (`pca-sandbox:dev`,
+  `pca-node:dev`, `pca-rust:dev`, `pca-env:<key>`). The recipes keep their bytes, so the base stamp and every
+  environment key stay what they are; two checkouts with different recipes would rebuild the same tags against
+  each other. The gate asserts the stamp.
+- **The checkout keeps working unchanged:** `scripts/pca`, `scripts/run-in-container.sh` and its phase 1 gate,
+  `PCA_DRY_RUN`, `PCA_RW_DIRS`, and every path phase 9's code uses.
+- **The trust boundary keeps its shape:** inside the container, the standard library and pytest; PCA's own code
+  mounted read-only; no other host package.
+- **Phase 9's files are not touched:** `src/pca/context/`, the oracle and recall, the patch builder.
+- **The clean install downloads nothing without SK:** it resolves from uv's local cache.
+
+**Directions to weigh, not decided:**
+- ship the runner and recipes as package data and find them with `importlib.resources`, with the checkout's copies
+  either staying the source of truth (a build step copies them in) or becoming links to the packaged ones;
+- mount the installed `pca` package where the checkout's `src/` is mounted today; baking the code into the image
+  changes the recipe, so it is out unless the stamp question is solved first;
+- pin the grammars exactly or bound them, and prove that the installed versions parse as PCA expects;
+- the gate's repair: a scripted model on localhost (deterministic, needs no model) or the real default model.
+
+**Gate:** a wheel built from the worktree, installed into a fresh virtual environment outside the repository, and
+run with no `PYTHONPATH` from a directory outside any checkout:
+1. `pca --help` exits 0, and `pca` resolves to the installed package;
+2. the capability report names the version, where the runner and recipes were found, Docker, the sandbox image,
+   the model server, and the languages whose grammars parse; a missing requirement makes it exit non-zero;
+3. on a fixture repository with one failing test, `pca fix` delivers a fix verified in the container, `pca promote`
+   writes it and the test passes, and `pca revert` restores every file byte for byte;
+4. nothing in the checkout regresses: the phase 1 container suite runs its expected count, the base stamp is
+   unchanged, and the host suite passes.
+
+---
+
 # When to stop
 
 Written before starting, because that is the only kind that works.

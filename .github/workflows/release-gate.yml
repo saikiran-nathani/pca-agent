@@ -1,0 +1,55 @@
+# The release gate on GitHub Actions (phase 10, T6): build the wheel, install it outside the checkout on
+# Python 3.12 and 3.14, and drive the installed pca against a scripted model on localhost
+# (scripts/release_gate.py). Read-only: no secrets, no deploy, nothing written back to the repository.
+name: release-gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Every uv call, the gate's own included, uses a uv-managed Python, never the runner's python3 (D16).
+      UV_MANAGED_PYTHON: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv 0.11.8
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: false
+
+      - name: Assert uv is 0.11.8 (D12)
+        run: |
+          v="$(uv --version)"
+          echo "$v"
+          case "$v" in
+            "uv 0.11.8" | "uv 0.11.8 "*) ;;
+            *) echo "::error::expected uv 0.11.8, got: $v"; exit 1 ;;
+          esac
+
+      - name: Docker is up (D16)
+        run: docker version
+
+      - name: Release gate on Python 3.12 and 3.14
+        run: uv run --no-project --managed-python --python 3.12 scripts/release_gate.py --online --python 3.12 --python 3.14

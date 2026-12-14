@@ -12,12 +12,13 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pca import assets
 from pca.agent.env import image_for
 from pca.eval.labelled import parse_patch
 from pca.sandbox import verify
 from pca.sandbox.coverage_cli import MARKER
 
-SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "run-in-container.sh"
+SCRIPT = assets.RUNNER
 
 # The one coverage.py SK approved (2026-11-30), pinned by content: a project whose own test dependencies
 # lack coverage.py gets it from this file, installed offline in a layer used only to build the map.

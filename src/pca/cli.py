@@ -7,6 +7,7 @@
     pca recover RUN
     pca status [RUN]
     pca env [--repo DIR] [--check]     build the project's dependency image (the only network step)
+    pca doctor [--model NAME] [--url URL] [--build]   what this machine can run: assets, Docker, sandbox, model, grammars
     pca index | plan | explain | complete | check | rename ...   phase 4's engine (pca.engine_cli)
     pca call REQUEST_JSON              any command as one JSON object in, one JSON object out
 
@@ -34,14 +35,16 @@ import ipaddress
 import json
 import os
 import shlex
+import subprocess
 import sys
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 from urllib.parse import urlparse
 
+from pca import assets, doctor
 from pca.agent import promote as promotion
 from pca.agent.bridge import VerifierUnavailable
 from pca.agent.loop import TERMINAL, fix
@@ -68,6 +71,8 @@ class Deps:
     make_verifier: Callable[[str], object] = _default_verifier
     clock: Callable[[], float] = time.monotonic
     now: Callable[[], str] = field(default=lambda: time.strftime("%Y%m%d-%H%M%S"))
+    run: Callable[..., Any] = subprocess.run          # pca doctor's subprocesses
+    http_get: Callable[[str, float], Any] = doctor.http_get  # pca doctor's model-server GETs
 
 
 def make_backend(model: str, url: str):
@@ -509,7 +514,16 @@ def cmd_status(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
 # ------------------------------------------------------------------------------- rendering
 
 
+def cmd_doctor(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
+    report = doctor.diagnose(model=a.model, url=a.url, build=a.build, run=deps.run, get=deps.http_get)
+    return report, EXIT_DONE if report["ok"] else EXIT_NOT_DONE
+
+
 def _eval(a: argparse.Namespace, log) -> tuple[dict, int]:
+    if assets.mode() != "checkout":  # phase 10: eval reads data/ and writes results/ of a PCA checkout
+        return {"eval_command": a.eval_command,
+                "error": "pca eval runs from a checkout of the PCA repository (it reads data/ and writes "
+                         f"results/ there); this pca is installed at {assets.PACKAGE}"}, EXIT_ERROR
     from pca.eval import commands as eval_commands
     result, code = eval_commands.handle(a, log)
     return {"eval_command": a.eval_command, **result}, code
@@ -528,6 +542,8 @@ def render(command: str, d: dict) -> str:
         if d.get("resume"):
             lines.append(f"  resume    {d['resume']}")
         return "\n".join(lines)
+    if command == "doctor":
+        return doctor.render(d)
     if command == "fix":
         n = len(d["attempts"])
         lines = ["", f"  {d['status']:9} {d['detail']}",
@@ -652,6 +668,12 @@ def parser() -> argparse.ArgumentParser:
     en.add_argument("--repo", default=".")
     en.add_argument("--check", action="store_true", help="only report whether it is built")
 
+    dr = sub.add_parser("doctor", help="what this machine can run: assets, Docker, the sandbox, the model, grammars")
+    dr.add_argument("--model", default=DEFAULT_MODEL, help=f"the model to look for (default: {DEFAULT_MODEL})")
+    dr.add_argument("--url", default=OLLAMA_URL, help="model server URL")
+    dr.add_argument("--build", action="store_true",
+                    help="build pca-sandbox:dev first if it is absent or stale (docker build; may use the network)")
+
     from pca.eval import commands as eval_commands
     eval_commands.add_parser(sub)
 
@@ -705,7 +727,7 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None,
             print(f"  {msg}", file=out, flush=True)
 
     handlers = {
-        "fix": cmd_fix, "promote": cmd_promote, "status": cmd_status, "env": cmd_env, "approve": cmd_approve,
+        "fix": cmd_fix, "promote": cmd_promote, "status": cmd_status, "env": cmd_env, "doctor": cmd_doctor, "approve": cmd_approve,
         "revert": lambda a, _deps, _log: _undo(promotion.revert, a),
         "recover": lambda a, _deps, _log: _undo(promotion.recover, a),
         "eval": lambda a, _deps, log: _eval(a, log),
