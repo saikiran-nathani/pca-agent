@@ -10,7 +10,8 @@ adapter with no static_checks, or a project that configures none, is `none`: tie
 unavailable, which is not a pass. A check whose argv is empty is a tool the adapter found absent
 from the image (clippy): it is `skipped`, never run and never a pass, and summarize leaves it out
 of the overall status. A failed run with no issue keeps the last TAIL_LINES lines of stderr (D43).
-The report goes on ONE line prefixed with `MARKER`.
+The report goes on ONE line prefixed with `MARKER`. An inbox this side cannot read prints no report and exits 3,
+as in verify_cli: a harness failure, never a check of "no patch".
 """
 
 from __future__ import annotations
@@ -38,6 +39,7 @@ from pca.sandbox.verify import (
     _run_tests,
     require_containment,
 )
+from pca.sandbox.verify_cli import inbox_unreadable, read_inbox
 
 MARKER = "PCA-CHECK-JSON "
 PATCH_FILE = "/in/patch.diff"
@@ -235,10 +237,10 @@ def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print(USAGE, file=sys.stderr)
         return 2
-    patch = None
-    if os.path.exists(PATCH_FILE):
-        with open(PATCH_FILE) as fh:
-            patch = fh.read() or None
+    try:
+        patch = read_inbox(PATCH_FILE)
+    except OSError as e:  # never checked as "no patch": exit 3, no report line (verify_cli.inbox_unreadable)
+        return inbox_unreadable(e)
     try:
         rep = check(patch, argv[0], lang=lang)
     except Exception as e:  # NotContained included: report it, never print a fake pass

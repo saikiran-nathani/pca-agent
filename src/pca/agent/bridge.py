@@ -122,10 +122,17 @@ class ContainerVerifier:
         base = Path.home() / ".cache" / "pca"
         base.mkdir(parents=True, exist_ok=True)
         inbox = tempfile.mkdtemp(prefix="in-", dir=base)
+        # Readable by every uid, under any umask: the container reads /in as its own user (uid 1000,
+        # docker/Dockerfile) and the host user can be anyone. mkdtemp's 0700 hid the patch from the container on
+        # a GitHub runner (uid 1001), and the run tested the unpatched code (CI 2026-12-14). The cost: another
+        # local user can read the patch until the run returns and the folder is removed.
+        os.chmod(inbox, 0o755)
         try:
             for name, text in files.items():
-                with open(os.path.join(inbox, name), "w", encoding="utf-8", newline="") as fh:
+                path = os.path.join(inbox, name)
+                with open(path, "w", encoding="utf-8", newline="") as fh:
                     fh.write(text)
+                os.chmod(path, 0o644)
             env = {k: v for k, v in os.environ.items() if k not in CHILD_DROP}
             env.update({"PCA_TARGET": self.repo, "PCA_INPUT": inbox, "PCA_IMAGE": self.image})
             if self.rw_dirs:
