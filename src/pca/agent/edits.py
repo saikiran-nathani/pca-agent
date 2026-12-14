@@ -170,8 +170,15 @@ def _retarget(n: int, code: str, chosen: list[Chosen], lang: Adapter) -> int:
     `def total(` under the label of span 3 (a test file's imports). Only when the code's def/class
     name matches exactly one editable span, and the labelled span is not that name, is the edit
     moved -- and the move is reported, never silent. The tests still decide whether it was right.
+
+    A part (an editable piece of a span too big to show whole) is never moved from and never
+    moved onto: its label names the lines the model was shown, and its code is a slice of a larger
+    span, so a name that slice defines (a nested `fn other`) says nothing about which span the model
+    meant.
     """
     labelled = chosen[n - 1] if 1 <= n <= len(chosen) else None
+    if labelled is not None and labelled.part:
+        return n
     path = labelled.span.path if labelled is not None else ""
     a = _file_lang(path, lang) if path else (lang if lang.syntax_module else None)
     name = a.syntax().defined_name(code, path) if a is not None else ""
@@ -180,7 +187,8 @@ def _retarget(n: int, code: str, chosen: list[Chosen], lang: Adapter) -> int:
     if labelled is not None and labelled.span.short == name:
         return n
     matches = [i for i, c in enumerate(chosen, 1)
-               if c.span.kind in ("function", "method", "class") and c.span.short == name and _editable(c, lang)]
+               if not c.part and c.span.kind in ("function", "method", "class") and c.span.short == name
+               and _editable(c, lang)]
     return matches[0] if len(matches) == 1 else n
 
 
@@ -189,6 +197,13 @@ def _read(path: str) -> str:
     # the index (which reads bytes) and every edit to it was refused as stale.
     with open(path, encoding="utf-8", newline="") as fh:
         return fh.read()
+
+
+def _drop_eol(text: str) -> str:
+    """`text` without one terminal line ending (CRLF or LF): the one way a part's text may differ from its lines."""
+    if text.endswith("\r\n"):
+        return text[:-2]
+    return text[:-1] if text.endswith("\n") else text
 
 
 def _new_file_problem(repo: str, path: str, overlay: dict[str, str], lang: Adapter) -> str:
@@ -259,11 +274,24 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
                 return PatchResult(False, detail=f"EDIT {na} and EDIT {nb} overlap in {path}.")
         # Splice bottom-up so earlier line numbers stay valid.
         for c, code, n in reversed(items):
+            # A part's span.text is its original lines c.start..c.end (pca.context.spans.pick_parts), but a
+            # part that ends on its owner's last line has no line ending there. So a part is compared exactly,
+            # bar one terminal line ending: a space added to its last line is a change (P3). A whole span's
+            # text is its node's bytes (pca.lang.*_syntax), without the last line's ending or trailing
+            # whitespace, so a whole span is compared with trailing whitespace stripped on both sides.
+            # A part is never elided, so the docstring restoration below is for whole spans only.
             current = "".join(lines[c.start - 1:c.end])
-            if current.rstrip() != c.span.text.rstrip():
+            if c.part:
+                stale = _drop_eol(current) != _drop_eol(c.span.text)
+            else:
+                stale = current.rstrip() != c.span.text.rstrip()
+            if stale:
                 return PatchResult(False, detail=f"EDIT {n}: {path} changed since it was read; refusing a stale edit.")
-            new = _reindent(code, c.text if c.elided else c.span.text).rstrip("\n") + "\n"
-            if c.elided:
+            if not code.strip():
+                new = ""  # an empty or blank EDIT deletes the span's lines and leaves no blank line (P4)
+            else:
+                new = _reindent(code, c.text if c.elided else c.span.text).rstrip("\n") + "\n"
+            if c.elided and new:
                 # The model saw the docstring folded to ELIDED. Put the original back; a rewrite
                 # that dropped the marker would delete the docstring, so it is refused instead.
                 a, b = c.span.doc

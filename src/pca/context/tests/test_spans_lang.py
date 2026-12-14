@@ -662,8 +662,8 @@ def test_binary_test_offers_the_entry_and_the_command_line(tmp_path):
     assert ("src/main.rs", "run", S.S_ENTRY, "entry of the binary the test runs") in got
     assert ("src/main.rs", "set_working_dir", S.S_ENTRY - 2, "called by run") in got
     assert ("src/cli.rs", "Opts.parse_args", S.S_ENTRY - 2, "called by run") in got
-    assert ("src/main.rs", "<imports>", S.S_HEADER, "imports of a seed file") in got
-    assert ("src/cli.rs", "<imports>", S.S_HEADER, "imports of a seed file") in got
+    assert ("src/main.rs", "<imports>", S.S_HEADER, "imports of a file being edited") in got
+    assert ("src/cli.rs", "<imports>", S.S_HEADER, "imports of a file being edited") in got
 
 
 def test_binary_test_offers_the_spans_holding_its_strings(tmp_path):

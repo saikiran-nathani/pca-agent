@@ -35,8 +35,22 @@ def test_unknown_features_are_errors_not_silence(monkeypatch):
 
 @pytest.mark.parametrize("name", sorted(features.PROMOTED))
 def test_asking_for_a_promoted_feature_says_it_is_the_default(name):
-    with pytest.raises(ValueError, match=f"'{name}' is the default since 2026-11-"):
+    with pytest.raises(ValueError, match=f"'{name}' is the default since 2026-1[12]-"):
         features.turn_on([name])
+
+
+@pytest.mark.parametrize("name", ["context-parts", "imports-follow", "member-uses"])
+def test_the_phase_9_features_are_the_default(monkeypatch, name):
+    match = f"'{name}' is the default since 2026-12-10"
+    with pytest.raises(ValueError, match=match):
+        features.enabled(name)
+    with pytest.raises(ValueError, match=match):
+        features.turn_on([name])
+    monkeypatch.setenv("PCA_FEATURES", name)
+    with pytest.raises(ValueError, match=match):
+        features.active()
+    monkeypatch.delenv("PCA_FEATURES", raising=False)
+    assert features.active() == []
 
 
 # -- lenient-docstring -------------------------------------------------------------------------
@@ -81,8 +95,8 @@ def test_import_errors_bring_in_the_module_they_name(tmp_path):
         return {(c.span.path, c.span.kind): c.why for c in ctx.chosen}
 
     got = names()
-    assert got[("src/pkg/__init__.py", "imports")] == "named in an import error"
     assert got[("src/pkg/__init__.py", "module")] == "named in an import error"  # where __all__ lives
+    assert got[("src/pkg/__init__.py", "imports")] == "imports of a file being edited"
 
 
 # -- advertise-create and widen-retry --------------------------------------------------------------

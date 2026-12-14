@@ -520,17 +520,21 @@ def test_strings(text: str) -> list[str]:
     return out
 
 
-def string_match(value: str, text: str) -> int:
+def string_match(value: str, text: str, cli: bool | None = None) -> int:
     """How a span's text answers one test string: 2 when `value` is a flag that a clap struct declares
-    (`long = "name"`, a field `name_with_underscores:` in a struct carrying clap, `short = 'x'`), 1 when
+    (`long = "name"`, a field named `name_with_underscores` (`name:`, never a type path
+    `name::`) in a struct carrying clap, `short = 'x'`), 1 when
     the text contains it quoted (`"--name"` or `"name"` for a long flag, `"-x"` or `'x'` for a short
     one) or, for any other string, contains the value itself; else 0. A bare identifier `name` is not
-    a match outside a clap struct: fd's `glob` names a field of a 1,675-token Config as well."""
+    a match outside a clap struct: fd's `glob` names a field of a 1,675-token Config as well.
+    `cli`, when given, is the clap status of the struct the text belongs to, and replaces
+    `is_cli_struct(text)`: a single field's text is scored as its owner is."""
     if value.startswith("--") and _FLAG.fullmatch(value):
         name = value[2:]
         ident = re.escape(name.replace("-", "_"))
+        field = r"(?<![\w:.])" + ident + r"\s*:(?!:)"  # `name:` declares; `name::` is a type path
         if re.search(r'long\s*[=(]\s*"' + re.escape(name) + '"', text) or (
-            is_cli_struct(text) and re.search(r"\b" + ident + r"\s*:", text)
+            (is_cli_struct(text) if cli is None else cli) and re.search(field, text)
         ):
             return 2
         return int(f'"{value}"' in text or f'"{name}"' in text)
@@ -539,3 +543,49 @@ def string_match(value: str, text: str) -> int:
             return 2
         return int(f'"{value}"' in text or f"'{value[1]}'" in text)
     return int(value in text)
+
+
+_MEMBER_LISTS = ("field_declaration_list", "enum_variant_list")
+_MEMBERS = ("field_declaration", "enum_variant")
+
+
+def parts(text: str, start: int) -> list[tuple[int, int, str]]:
+    """The members of one struct or enum span as file-line ranges, [(first, last, name)] in source order.
+    `text` is the span's text and `start` its first file line. Each member keeps the attributes and doc
+    comments above it (`_units`). Members that share a physical line are one part named 'a+b', so no line
+    is ever in two parts. A tuple or unit struct, a union and any other item give []. One parse, one visit
+    per direct child of the member list; nothing is cached."""
+    root = PARSER.parse(text.encode()).root_node
+    items = [n for _lead, n in _units(root.named_children) if n.type not in _COMMENTS]
+    if not items or items[0].type not in ("struct_item", "enum_item"):
+        return []
+    body = items[0].child_by_field_name("body")
+    if body is None or body.type not in _MEMBER_LISTS:
+        return []
+    out: list[tuple[int, int, str]] = []
+    for unit in _units(body.named_children):
+        node = unit[1]
+        if node.type not in _MEMBERS:
+            continue
+        first = start + _head(unit).start_point[0]
+        last = start + node.end_point[0]
+        if out and first <= out[-1][1]:
+            a, b, name = out[-1]
+            out[-1] = (a, max(b, last), f"{name}+{_name(node)}")
+        else:
+            out.append((first, last, _name(node)))
+    return out
+
+
+def is_parametrised(text: str) -> bool:
+    """Does this test item carry `#[test_case(`? fd's runner appends the case name to the test id for these
+    (verified on fd's two test_case ids). rstest's runner ids are not verified, so `#[rstest]` is not
+    claimed and gives False. Only the attribute items attached to the first top-level function count
+    (`#[test_case(` or `#[test_case::test_case(`); its body, comments, strings and nested items never
+    do. A text with no top-level function gives False. One parse."""
+    root = PARSER.parse(text.encode()).root_node
+    for lead, node in _units(root.named_children):
+        if node.type == "function_item":
+            attrs = [_attribute(a) for a in lead if a.type == "attribute_item"]
+            return any(name == "test_case" and args.startswith("(") for name, args in attrs)
+    return False

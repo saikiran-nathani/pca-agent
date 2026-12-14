@@ -102,7 +102,8 @@ def test_windowed_spans_cannot_be_rewritten(repo, baseline):
     with open(f"{repo}/pkg/calc.py", "w") as fh:
         fh.write(src.replace('def total(items):\n    """Sum of item prices."""\n    return sum(i.price for i in items) - 1\n', big))
     tb = f"pkg/calc.py:{2 + 9 + 120}: AssertionError"  # the raising line, after the padding
-    ctx = build_context(index(repo), traceback=tb, budget=200)
+    # At 56 tokens the window (52) fits and the part (60) does not: the one span left windowed.
+    ctx = build_context(index(repo), traceback=tb, budget=56)
     w = next(i for i, c in enumerate(ctx.chosen, 1) if c.truncated)
     pr = build_patch(repo, ctx.chosen, [(w, "def total(items):\n    return 0")])
     assert not pr.ok and "windowed" in pr.detail

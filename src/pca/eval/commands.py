@@ -1,8 +1,8 @@
 """`pca eval ...` — the phase 3 commands. JSON first, like every other command.
 
     pca eval harvest --upstream DIR --repo OWNER/NAME --licence ID [COMMIT...] [--since DATE] [--build-env] [--set NAME]
-    pca eval recall  [--split dev] [--budgets 512,1024,2048,4096]
-    pca eval oracle  [--split dev] [--budget 2048]
+    pca eval recall  [--set NAME] [--split dev] [--budgets 512,1024,2048,4096] [--attempts 1|2] [--expect FILE [--require-gain]]
+    pca eval oracle  [--set NAME] [--split dev] [--budget 2048] [--expect FILE [--require-gain]]
     pca eval report
 
 Each returns (result dict, exit code) to `pca.cli`, which prints it. Exit 0 when the command ran,
@@ -42,6 +42,15 @@ def add_parser(sub) -> None:
     r = es.add_parser("recall", help="context recall at budget: does the context hold the lines the fix changed?")
     r.add_argument("--split", default="dev", choices=["dev", "held-out"])
     r.add_argument("--budgets", default="512,1024,2048,4096")
+    r.add_argument("--set", default=None, help="the labelled set: data/labelled/NAME (default v1)")
+    r.add_argument("--attempts", type=int, default=1, choices=[1, 2],
+                   help="2: shown when either of the loop's attempts ALONE shows the fix (attempt 2 at "
+                        "min(2b, max(b, 4096)), the widen-retry budget)")
+    r.add_argument("--expect", default=None, metavar="FILE",
+                   help="exit 2 naming every keep id of the set not shown (recall) or delivered (oracle); "
+                        "results/21-phase9-baseline.json")
+    r.add_argument("--require-gain", action="store_true",
+                   help="with --expect: also exit 2 when a gain id of the set is not shown or delivered")
 
     rv = es.add_parser("rivals", help="rival agents on labelled items, each in a no-network container that "
                                       "reaches the model only through the logging proxy (PLAN 5.2)")
@@ -76,6 +85,11 @@ def add_parser(sub) -> None:
     o.add_argument("--set", default=None, help="the labelled set: data/labelled/NAME (default v1)")
     o.add_argument("--budget", type=int, default=2048)
     o.add_argument("--items", default="", help="comma-separated item ids (default: the whole split)")
+    o.add_argument("--expect", default=None, metavar="FILE",
+                   help="exit 2 naming every keep id of the set not shown (recall) or delivered (oracle); "
+                        "results/21-phase9-baseline.json")
+    o.add_argument("--require-gain", action="store_true",
+                   help="with --expect: also exit 2 when a gain id of the set is not shown or delivered")
 
     m = es.add_parser("run", help="run the real loop with a real model on every labelled item")
     m.add_argument("--model", required=True)
@@ -428,6 +442,19 @@ def handle(a: argparse.Namespace, log) -> tuple[dict, int]:
     return {"error": f"unknown eval command {a.eval_command}"}, EXIT_ERROR
 
 
+def _expect_lines(d: dict) -> list[str]:
+    e = d.get("expect")
+    if not e:
+        return []
+    ok = not e["lost"] and not (e["require_gain"] and e["unshown_gains"])
+    lines = [f"  expect    {'ok' if ok else 'FAILED'} {e['set']}: {e['kept']}/{e['keep']} keep ids · "
+             f"gains {len(e['gained'])}/{len(e['gain'])}"]
+    for label, key in (("lost", "lost"), ("no row", "no_row"), ("not yet", "unshown_gains"), ("extra", "extra")):
+        if e[key]:
+            lines.append(f"  {label:9} {', '.join(e[key])}")
+    return lines
+
+
 def render(d: dict) -> str:
     if "error" in d:
         return f"  error     {d['error']}"
@@ -443,10 +470,15 @@ def render(d: dict) -> str:
         lines += [f"  skipped   {n} x {why}" for why, n in sorted(reasons.items(), key=lambda kv: -kv[1])]
         return "\n".join(lines)
     if d.get("eval_command") == "recall":
-        lines = [f"  recall    {d['split']} split · share of items whose context shows every required fix line"]
+        lines = [f"  recall    {d.get('set', L.DATASET)} {d['split']} split · share of items whose context shows every required fix line"]
         lines += [f"  {s['budget']:>6} tok  {s['full_recall']:>3}/{s['items']} items · hunks {s['hunk_recall']}"
                   f" · mean {s['mean_tokens']} tok" for s in d["summary"]]
+        if "attempts" in d:
+            lines += [f"  shown     {s['shown']}/{s['items']} at {s['budget']} tok by the oracle's rule · "
+                      f"{d['attempts']} attempt(s) · failures from {d['failures_from']} · {d['seconds']} s"
+                      for s in d["summary"]]
         lines += [f"  missed    {n} x {why}" for why, n in sorted(d["missed_at_largest_budget"].items(), key=lambda kv: -kv[1])]
+        lines += _expect_lines(d)
         return "\n".join(lines)
     if d.get("eval_command") == "leaderboard":
         miss = d.get("missing") or []
@@ -515,6 +547,7 @@ def render(d: dict) -> str:
         lines += [f"  lost      {n} x {where}" for where, n in sorted(d["by_layer"].items(), key=lambda kv: -kv[1])
                   if where != "delivered"]
         lines += [f"  {r['item']:20} {r['status']:10} {r['layer']}" for r in d["rows"] if r["layer"] != "delivered"]
+        lines += _expect_lines(d)
         return "\n".join(lines)
     if d.get("eval_command") == "run":
         lines = [f"  run       {d['model']} · {d['fixed']}/{d['items']} fixed on the {d['split']} split"]

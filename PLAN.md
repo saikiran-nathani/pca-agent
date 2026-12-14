@@ -40,7 +40,7 @@ From `docs/design/infrastructure-notes.md` §2. Every layer has a measurement th
 | Layer | Its job | Built | Model-free measurement |
 |---|---|---|---|
 | **1 · Understand** | A project index: symbols, call and import graph, per-test coverage, full-text search, incremental | 🟡 `pca.index` v1 (4.1): symbols, call edges, full-text search, incremental; no coverage map or import graph yet | build time · update time after one edit · query time |
-| **2 · Context** | Spans by structure, zoom levels, under a budget | ✅ `pca.context.spans` (2.2), import seeds and the wider retry promoted (results/13); zoom levels not built | **context recall at budget** |
+| **2 · Context** | Spans by structure, zoom levels, under a budget | ✅ `pca.context.spans` (2.2), import seeds and the wider retry promoted (results/13); a span too big to show whole is shown as its editable parts, with imports-follow and member-uses (phase 9, results/21); zoom levels not built | **context recall at budget** |
 | **3 · Plan** | A graph of small nodes from requirement-type templates | 🟡 `pca.plan` v1 (4.6): a model-free fix planner; requirement-type templates not built | **site recall** |
 | **4 · Run** | State machine over the graph, budgets, journal, resume | 🟡 the repair loop (2.3); `pca.plan.run` v1 (4.6): journal, resume, adaptive step size, parallel steps — proven with a fake model, not yet driving the real loop | tasks/hour with a fixed-speed fake model · work lost after a random kill (target 0) |
 | **5 · Check** | Cheapest checks first, affected tests only, cached, tamper-guarded, atomic promotion | 🟡 sandbox, corpus, `verify()`, promotion (1.x, 2.4); `pca.check` v1 (4.3), not in the loop yet | seconds per check · test runs avoided · tests wrongly skipped (0) · exploits accepted (0) |
@@ -826,7 +826,25 @@ on the lean board's terms (B2: one seed, temperature 0, a 300 s cap).
 
 ---
 
-# Phase 9 — context for code bigger than the budget · runs after phase 8
+# Phase 9 — context for code bigger than the budget · **dev gate met 2026-12-12**
+
+> ✅ **The dev gate is met, 2026-12-12** (results/21). Under the container oracle on the dev halves, v1 stays at 22/22
+> and v2-ts at 8/10, and v2-rust goes from 2/6 to 4/6 with both `Opts` items (`fd-cffdbfe`, `fd-8e7a1ab`).
+> - **What does it:** three features together, the default since T9. `context-parts` shows a span too big to show
+>   whole as the editable parts holding its evidence. `imports-follow` packs a file's imports right after its first
+>   editable span or part. `member-uses` ranks the readers of the members the failing test's flags name as evidence.
+>   No one of them gains alone.
+> - **The final run on the default, T12, ran twice,** by SK's decision. Run 2 delivered v2-rust 4/6. Run 1 delivered
+>   2/6: both `Opts` patches passed their target tests, and then fd's exec tests flaked in the container and the
+>   whole-suite check refused them.
+> - **Not run:** the held-out check (SK, 2026-12-12). The 1/8 `READER_SHARE` threshold is checked on dev only, and
+>   the unbiased check waits for each new set's one-time model run (`pca eval run --held-out-once`). No held-out
+>   guard was loosened, and nothing was spent.
+> - **Open:** `cheerio-815ba8a` and `fd-90f6ada` (budget) and the two call-graph losses are still lost. fd's
+>   exec-test flake can outlast `recheck_flaky`'s one rerun, and that rerun's own report is not saved. Packaging is
+>   phase 10.
+> - **Correction to the paragraph below,** which was written before the measurement: `dayjs-b575c81` is a call-graph
+>   loss alone, and `insta-c688b96` is both budget and call graph (results/21).
 
 **SK, 2026-12-06: context work first, then packaging.** Planned with the orchestrate skill in `.orchestrate/phase9/`
 (15 tasks, Codex's design findings folded in) and approved by SK on 2026-12-08; wave 1 starts after phase 8 is

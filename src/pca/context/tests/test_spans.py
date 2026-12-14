@@ -155,11 +155,12 @@ def test_render_never_exceeds_the_budget(repo, tb, budget):
     assert ctx.tokens <= budget
 
 
-def test_tiny_budget_windows_the_raiser_around_the_failing_line(repo, tb):
+def test_tiny_budget_shows_the_raiser_as_a_part_around_the_failing_line(repo, tb):
     ctx = build_context(index(repo), nodeid=NODE, traceback=tb, budget=96)  # < the ~125-token method
     raiser = next(c for c in ctx.chosen if c.span.name == "Parser._block")
-    assert raiser.truncated and "raise ValueError" in raiser.text
-    assert raiser.text.startswith("    def _block")  # the signature is kept
+    got = (raiser.span.kind, raiser.part, raiser.truncated, raiser.start, raiser.end)
+    assert got == ("part", True, False, 31, 31)
+    assert "raise ValueError" in raiser.text
     assert ctx.dropped  # and what did not fit is listed
 
 

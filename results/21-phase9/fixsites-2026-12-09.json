@@ -1,0 +1,5165 @@
+[
+ {
+  "set": "v1",
+  "id": "humanize-08cf2c3",
+  "lang": "python",
+  "run": "oracle-humanize-08cf2c3-20261206-201515",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 24,
+  "index_spans": 141,
+  "needs": 3,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1742,
+   "chosen": 9,
+   "candidates": 9,
+   "candidate_tokens": 1745,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 1742,
+   "chosen": 9,
+   "candidates": 9,
+   "candidate_tokens": 1745,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/number.py",
+    "name": "fractional",
+    "kind": "function",
+    "lines": [
+     311,
+     377
+    ],
+    "alt_only": false,
+    "span_lines": 67,
+    "whole_tokens": 462,
+    "needed_lines": [
+     364,
+     367,
+     369
+    ],
+    "needed_spread": 6,
+    "window_tokens": 229,
+    "clusters": 1,
+    "cluster_window_tokens": 229,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 9,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 331,
+     "all_ahead": 331,
+     "left_for_it": 1717,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 9,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 331,
+     "all_ahead": 331,
+     "left_for_it": 3765,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 462,
+  "need_window": 229,
+  "need_clusters": 229
+ },
+ {
+  "set": "v1",
+  "id": "humanize-0a06a3d",
+  "lang": "python",
+  "run": "oracle-humanize-0a06a3d-20261206-201529",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 13,
+  "index_spans": 141,
+  "needs": 1,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 585,
+   "chosen": 6,
+   "candidates": 6,
+   "candidate_tokens": 588,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 585,
+   "chosen": 6,
+   "candidates": 6,
+   "candidate_tokens": 588,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/lists.py",
+    "name": "natural_list",
+    "kind": "function",
+    "lines": [
+     12,
+     36
+    ],
+    "alt_only": false,
+    "span_lines": 25,
+    "whole_tokens": 154,
+    "needed_lines": [
+     30,
+     31
+    ],
+    "needed_spread": 2,
+    "window_tokens": 133,
+    "clusters": 1,
+    "cluster_window_tokens": 133,
+    "evidence_lines": [
+     36
+    ],
+    "evidence_count": 1,
+    "evidence_to_fix_lines": 5,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 1,
+     "of": 6,
+     "why": "raised here, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 2048,
+     "evidence_window_covers": "2/2"
+    },
+    "b4096": {
+     "rank": 1,
+     "of": 6,
+     "why": "raised here, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 4096,
+     "evidence_window_covers": "2/2"
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 154,
+  "need_window": 133,
+  "need_clusters": 133
+ },
+ {
+  "set": "v1",
+  "id": "humanize-0f5d294",
+  "lang": "python",
+  "run": "oracle-humanize-0f5d294-20261206-201544",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 2,
+  "index_ms": 11,
+  "index_spans": 119,
+  "needs": 58,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2043,
+   "chosen": 5,
+   "candidates": 24,
+   "candidate_tokens": 7014,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4080,
+   "chosen": 12,
+   "candidates": 24,
+   "candidate_tokens": 7014,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/time.py",
+    "name": "_date_and_delta",
+    "kind": "function",
+    "lines": [
+     68,
+     90
+    ],
+    "alt_only": false,
+    "span_lines": 23,
+    "whole_tokens": 300,
+    "needed_lines": [
+     68,
+     69,
+     85,
+     86
+    ],
+    "needed_spread": 19,
+    "window_tokens": 285,
+    "clusters": 1,
+    "cluster_window_tokens": 285,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 10,
+     "of": 24,
+     "why": "called by precisedelta",
+     "outcome": "dropped: budget",
+     "used_ahead": 2044,
+     "all_ahead": 4817,
+     "left_for_it": 4,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 10,
+     "of": 24,
+     "why": "called by precisedelta",
+     "outcome": "whole",
+     "used_ahead": 3245,
+     "all_ahead": 4817,
+     "left_for_it": 851,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/time.py",
+    "name": "_quotient_and_remainder",
+    "kind": "function",
+    "lines": [
+     342,
+     379
+    ],
+    "alt_only": false,
+    "span_lines": 38,
+    "whole_tokens": 176,
+    "needed_lines": [
+     347,
+     348,
+     374,
+     376,
+     379
+    ],
+    "needed_spread": 33,
+    "window_tokens": 502,
+    "clusters": 2,
+    "cluster_window_tokens": 261,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 11,
+     "of": 24,
+     "why": "called by precisedelta, docstring folded",
+     "outcome": "dropped: budget",
+     "used_ahead": 2044,
+     "all_ahead": 5117,
+     "left_for_it": 4,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 11,
+     "of": 24,
+     "why": "called by precisedelta, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 3545,
+     "all_ahead": 5117,
+     "left_for_it": 551,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/time.py",
+    "name": "_carry",
+    "kind": "function",
+    "lines": [
+     382,
+     418
+    ],
+    "alt_only": false,
+    "span_lines": 37,
+    "whole_tokens": 174,
+    "needed_lines": [
+     382,
+     383,
+     384,
+     385,
+     386,
+     387,
+     388,
+     389,
+     390,
+     392,
+     393,
+     394,
+     396,
+     397,
+     398,
+     400,
+     401,
+     402,
+     404,
+     405,
+     407,
+     409,
+     410,
+     411,
+     412,
+     413,
+     415,
+     416,
+     418
+    ],
+    "needed_spread": 37,
+    "window_tokens": 425,
+    "clusters": 1,
+    "cluster_window_tokens": 425,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 12,
+     "of": 24,
+     "why": "called by precisedelta, docstring folded",
+     "outcome": "dropped: budget",
+     "used_ahead": 2044,
+     "all_ahead": 5293,
+     "left_for_it": 4,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 12,
+     "of": 24,
+     "why": "called by precisedelta, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 3721,
+     "all_ahead": 5293,
+     "left_for_it": 375,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/time.py",
+    "name": "_suitable_minimum_unit",
+    "kind": "function",
+    "lines": [
+     421,
+     447
+    ],
+    "alt_only": true,
+    "span_lines": 27,
+    "whole_tokens": 190,
+    "needed_lines": [
+     421
+    ],
+    "needed_spread": 1,
+    "window_tokens": 105,
+    "clusters": 1,
+    "cluster_window_tokens": 105,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 13,
+     "of": 24,
+     "why": "called by precisedelta, docstring folded",
+     "outcome": "dropped: budget",
+     "used_ahead": 2044,
+     "all_ahead": 5467,
+     "left_for_it": 4,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 13,
+     "of": 24,
+     "why": "called by precisedelta, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 3895,
+     "all_ahead": 5467,
+     "left_for_it": 201,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/time.py",
+    "name": "precisedelta",
+    "kind": "function",
+    "lines": [
+     466,
+     634
+    ],
+    "alt_only": false,
+    "span_lines": 169,
+    "whole_tokens": 1388,
+    "needed_lines": [
+     467,
+     468,
+     538,
+     539,
+     575,
+     576,
+     578,
+     583,
+     585,
+     586,
+     588,
+     590,
+     591,
+     592,
+     595,
+     597,
+     618,
+     619,
+     634
+    ],
+    "needed_spread": 168,
+    "window_tokens": 2045,
+    "clusters": 4,
+    "cluster_window_tokens": 928,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 24,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 222,
+     "all_ahead": 222,
+     "left_for_it": 1826,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 24,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 222,
+     "all_ahead": 222,
+     "left_for_it": 3874,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": true,
+  "need_whole": 2228,
+  "need_window": 2128,
+  "need_clusters": 1668
+ },
+ {
+  "set": "v1",
+  "id": "humanize-11e62ee",
+  "lang": "python",
+  "run": "oracle-humanize-11e62ee-20261206-201547",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 12,
+  "index_spans": 118,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1123,
+   "chosen": 5,
+   "candidates": 7,
+   "candidate_tokens": 1958,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 1639,
+   "chosen": 5,
+   "candidates": 7,
+   "candidate_tokens": 1958,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/filesize.py",
+    "name": "naturalsize",
+    "kind": "function",
+    "lines": [
+     34,
+     105
+    ],
+    "alt_only": false,
+    "span_lines": 72,
+    "whole_tokens": 344,
+    "needed_lines": [
+     97,
+     99
+    ],
+    "needed_spread": 3,
+    "window_tokens": 126,
+    "clusters": 1,
+    "cluster_window_tokens": 126,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 7,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 507,
+     "all_ahead": 1229,
+     "left_for_it": 1541,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 7,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 1022,
+     "all_ahead": 1229,
+     "left_for_it": 3074,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 344,
+  "need_window": 126,
+  "need_clusters": 126
+ },
+ {
+  "set": "v1",
+  "id": "humanize-318888d",
+  "lang": "python",
+  "run": "oracle-humanize-318888d-20261206-201550",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 14,
+  "index_spans": 150,
+  "needs": 5,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2044,
+   "chosen": 3,
+   "candidates": 26,
+   "candidate_tokens": 8780,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4078,
+   "chosen": 7,
+   "candidates": 26,
+   "candidate_tokens": 8780,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/time.py",
+    "name": "_abs_timedelta",
+    "kind": "function",
+    "lines": [
+     55,
+     67
+    ],
+    "alt_only": false,
+    "span_lines": 13,
+    "whole_tokens": 115,
+    "needed_lines": [
+     64,
+     65,
+     66,
+     67
+    ],
+    "needed_spread": 4,
+    "window_tokens": 118,
+    "clusters": 1,
+    "cluster_window_tokens": 118,
+    "evidence_lines": [
+     66
+    ],
+    "evidence_count": 1,
+    "evidence_to_fix_lines": 0,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 26,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 1748,
+     "all_ahead": 1748,
+     "left_for_it": 300,
+     "evidence_window_covers": "4/4"
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 26,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 1748,
+     "all_ahead": 1748,
+     "left_for_it": 2348,
+     "evidence_window_covers": "4/4"
+    }
+   },
+   {
+    "path": "src/humanize/time.py",
+    "name": "_date_and_delta",
+    "kind": "function",
+    "lines": [
+     70,
+     94
+    ],
+    "alt_only": true,
+    "span_lines": 25,
+    "whole_tokens": 321,
+    "needed_lines": [
+     70
+    ],
+    "needed_spread": 1,
+    "window_tokens": 108,
+    "clusters": 1,
+    "cluster_window_tokens": 108,
+    "evidence_lines": [
+     94
+    ],
+    "evidence_count": 1,
+    "evidence_to_fix_lines": 24,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 3,
+     "of": 26,
+     "why": "called on the failing line",
+     "outcome": "window (read-only)",
+     "used_ahead": 1863,
+     "all_ahead": 1863,
+     "left_for_it": 185,
+     "evidence_window_covers": "0/1"
+    },
+    "b4096": {
+     "rank": 3,
+     "of": 26,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 1863,
+     "all_ahead": 1863,
+     "left_for_it": 2233,
+     "evidence_window_covers": "1/1"
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 436,
+  "need_window": 223,
+  "need_clusters": 223
+ },
+ {
+  "set": "v1",
+  "id": "humanize-38c9968",
+  "lang": "python",
+  "run": "oracle-humanize-38c9968-20261206-201603",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 12,
+  "index_spans": 119,
+  "needs": 22,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1893,
+   "chosen": 9,
+   "candidates": 11,
+   "candidate_tokens": 2309,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 2305,
+   "chosen": 11,
+   "candidates": 11,
+   "candidate_tokens": 2309,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/number.py",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     3,
+     8
+    ],
+    "alt_only": false,
+    "span_lines": 6,
+    "whole_tokens": 109,
+    "needed_lines": [
+     3,
+     5
+    ],
+    "needed_spread": 3,
+    "window_tokens": 109,
+    "clusters": 1,
+    "cluster_window_tokens": 109,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 5,
+     "of": 11,
+     "why": "imports of a seed file",
+     "outcome": "whole",
+     "used_ahead": 1297,
+     "all_ahead": 1594,
+     "left_for_it": 751,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 5,
+     "of": 11,
+     "why": "imports of a seed file",
+     "outcome": "whole",
+     "used_ahead": 1594,
+     "all_ahead": 1594,
+     "left_for_it": 2502,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/number.py",
+    "name": "intword",
+    "kind": "function",
+    "lines": [
+     193,
+     266
+    ],
+    "alt_only": false,
+    "span_lines": 74,
+    "whole_tokens": 550,
+    "needed_lines": [
+     244,
+     246,
+     247,
+     248,
+     249,
+     250,
+     251,
+     252,
+     253,
+     254,
+     255,
+     256,
+     257,
+     258,
+     260,
+     261,
+     262,
+     263,
+     264,
+     266
+    ],
+    "needed_spread": 23,
+    "window_tokens": 420,
+    "clusters": 1,
+    "cluster_window_tokens": 420,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 11,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 501,
+     "all_ahead": 798,
+     "left_for_it": 1547,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 11,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 798,
+     "all_ahead": 798,
+     "left_for_it": 3298,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/number.py",
+    "name": "apnumber",
+    "kind": "function",
+    "lines": [
+     269,
+     318
+    ],
+    "alt_only": true,
+    "span_lines": 50,
+    "whole_tokens": 240,
+    "needed_lines": [
+     269
+    ],
+    "needed_spread": 1,
+    "window_tokens": 74,
+    "clusters": 1,
+    "cluster_window_tokens": 74,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 11,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 1897,
+     "all_ahead": 2309,
+     "left_for_it": 151,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 11,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 2309,
+     "all_ahead": 2309,
+     "left_for_it": 1787,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 899,
+  "need_window": 603,
+  "need_clusters": 603
+ },
+ {
+  "set": "v1",
+  "id": "humanize-392aef7",
+  "lang": "python",
+  "run": "oracle-humanize-392aef7-20261206-201606",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 14,
+  "index_spans": 148,
+  "needs": 1,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2018,
+   "chosen": 2,
+   "candidates": 15,
+   "candidate_tokens": 4275,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 3865,
+   "chosen": 12,
+   "candidates": 15,
+   "candidate_tokens": 4275,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/time.py",
+    "name": "naturaldelta",
+    "kind": "function",
+    "lines": [
+     97,
+     259
+    ],
+    "alt_only": false,
+    "span_lines": 163,
+    "whole_tokens": 1522,
+    "needed_lines": [
+     257,
+     259
+    ],
+    "needed_spread": 3,
+    "window_tokens": 120,
+    "clusters": 1,
+    "cluster_window_tokens": 120,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 15,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 496,
+     "all_ahead": 942,
+     "left_for_it": 1552,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 15,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 942,
+     "all_ahead": 942,
+     "left_for_it": 3154,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 1522,
+  "need_window": 120,
+  "need_clusters": 120
+ },
+ {
+  "set": "v1",
+  "id": "humanize-6d89dfa",
+  "lang": "python",
+  "run": "oracle-humanize-6d89dfa-20261206-201620",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 12,
+  "index_spans": 119,
+  "needs": 22,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1990,
+   "chosen": 5,
+   "candidates": 24,
+   "candidate_tokens": 8732,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4064,
+   "chosen": 13,
+   "candidates": 24,
+   "candidate_tokens": 8732,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/time.py",
+    "name": "naturaldelta",
+    "kind": "function",
+    "lines": [
+     95,
+     231
+    ],
+    "alt_only": false,
+    "span_lines": 137,
+    "whole_tokens": 1237,
+    "needed_lines": [
+     158,
+     160,
+     161,
+     184,
+     185,
+     187,
+     188,
+     191,
+     192,
+     194,
+     195,
+     205,
+     206,
+     209,
+     211,
+     214,
+     215,
+     217,
+     218,
+     222,
+     224
+    ],
+    "needed_spread": 67,
+    "window_tokens": 897,
+    "clusters": 2,
+    "cluster_window_tokens": 741,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 24,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 496,
+     "all_ahead": 917,
+     "left_for_it": 1552,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 24,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 917,
+     "all_ahead": 917,
+     "left_for_it": 3179,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 1237,
+  "need_window": 897,
+  "need_clusters": 741
+ },
+ {
+  "set": "v1",
+  "id": "humanize-7574e0c",
+  "lang": "python",
+  "run": "oracle-humanize-7574e0c-20261206-201624",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 15,
+  "index_spans": 141,
+  "needs": 4,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1939,
+   "chosen": 8,
+   "candidates": 10,
+   "candidate_tokens": 2401,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 2398,
+   "chosen": 10,
+   "candidates": 10,
+   "candidate_tokens": 2401,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/number.py",
+    "name": "metric",
+    "kind": "function",
+    "lines": [
+     502,
+     559
+    ],
+    "alt_only": false,
+    "span_lines": 58,
+    "whole_tokens": 350,
+    "needed_lines": [
+     546,
+     547,
+     553,
+     554
+    ],
+    "needed_spread": 9,
+    "window_tokens": 248,
+    "clusters": 1,
+    "cluster_window_tokens": 248,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 10,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 505,
+     "all_ahead": 850,
+     "left_for_it": 1543,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 10,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 850,
+     "all_ahead": 850,
+     "left_for_it": 3246,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 350,
+  "need_window": 248,
+  "need_clusters": 248
+ },
+ {
+  "set": "v1",
+  "id": "humanize-823ad60",
+  "lang": "python",
+  "run": "oracle-humanize-823ad60-20261206-201637",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 13,
+  "index_spans": 141,
+  "needs": 1,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1114,
+   "chosen": 5,
+   "candidates": 7,
+   "candidate_tokens": 2162,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 1630,
+   "chosen": 5,
+   "candidates": 7,
+   "candidate_tokens": 2162,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/filesize.py",
+    "name": "naturalsize",
+    "kind": "function",
+    "lines": [
+     38,
+     102
+    ],
+    "alt_only": false,
+    "span_lines": 65,
+    "whole_tokens": 328,
+    "needed_lines": [
+     99,
+     100
+    ],
+    "needed_spread": 2,
+    "window_tokens": 145,
+    "clusters": 1,
+    "cluster_window_tokens": 145,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 7,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 498,
+     "all_ahead": 1433,
+     "left_for_it": 1550,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 7,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 1014,
+     "all_ahead": 1433,
+     "left_for_it": 3082,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 328,
+  "need_window": 145,
+  "need_clusters": 145
+ },
+ {
+  "set": "v1",
+  "id": "humanize-906a38c",
+  "lang": "python",
+  "run": "oracle-humanize-906a38c-20261206-201653",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 12,
+  "index_spans": 119,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1891,
+   "chosen": 10,
+   "candidates": 17,
+   "candidate_tokens": 5644,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4065,
+   "chosen": 11,
+   "candidates": 17,
+   "candidate_tokens": 5644,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/time.py",
+    "name": "_date_and_delta",
+    "kind": "function",
+    "lines": [
+     68,
+     92
+    ],
+    "alt_only": false,
+    "span_lines": 25,
+    "whole_tokens": 319,
+    "needed_lines": [
+     87,
+     88
+    ],
+    "needed_spread": 2,
+    "window_tokens": 136,
+    "clusters": 1,
+    "cluster_window_tokens": 136,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 5,
+     "of": 17,
+     "why": "called by naturaltime",
+     "outcome": "whole",
+     "used_ahead": 899,
+     "all_ahead": 2362,
+     "left_for_it": 1149,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 5,
+     "of": 17,
+     "why": "called by naturaltime",
+     "outcome": "whole",
+     "used_ahead": 1388,
+     "all_ahead": 2362,
+     "left_for_it": 2708,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 319,
+  "need_window": 136,
+  "need_clusters": 136
+ },
+ {
+  "set": "v1",
+  "id": "humanize-9627694",
+  "lang": "python",
+  "run": "oracle-humanize-9627694-20261206-201656",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 11,
+  "index_spans": 110,
+  "needs": 12,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1246,
+   "chosen": 9,
+   "candidates": 13,
+   "candidate_tokens": 1644,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 1639,
+   "chosen": 13,
+   "candidates": 13,
+   "candidate_tokens": 1644,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/i18n.py",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     3,
+     7
+    ],
+    "alt_only": false,
+    "span_lines": 5,
+    "whole_tokens": 72,
+    "needed_lines": [
+     6,
+     7
+    ],
+    "needed_spread": 2,
+    "window_tokens": 72,
+    "clusters": 1,
+    "cluster_window_tokens": 72,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 7,
+     "of": 13,
+     "why": "imports of a seed file",
+     "outcome": "whole",
+     "used_ahead": 831,
+     "all_ahead": 1012,
+     "left_for_it": 1217,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 7,
+     "of": 13,
+     "why": "imports of a seed file",
+     "outcome": "whole",
+     "used_ahead": 1012,
+     "all_ahead": 1012,
+     "left_for_it": 3084,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/i18n.py",
+    "name": "_get_default_locale_path",
+    "kind": "function",
+    "lines": [
+     35,
+     41
+    ],
+    "alt_only": false,
+    "span_lines": 7,
+    "whole_tokens": 118,
+    "needed_lines": [
+     35,
+     36,
+     37,
+     38,
+     39,
+     40,
+     41
+    ],
+    "needed_spread": 7,
+    "window_tokens": 116,
+    "clusters": 1,
+    "cluster_window_tokens": 116,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 13,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 126,
+     "all_ahead": 126,
+     "left_for_it": 1922,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 13,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 126,
+     "all_ahead": 126,
+     "left_for_it": 3970,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/i18n.py",
+    "name": "get_translation",
+    "kind": "function",
+    "lines": [
+     44,
+     48
+    ],
+    "alt_only": true,
+    "span_lines": 5,
+    "whole_tokens": 99,
+    "needed_lines": [
+     44
+    ],
+    "needed_spread": 1,
+    "window_tokens": 89,
+    "clusters": 1,
+    "cluster_window_tokens": 89,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 13,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 1250,
+     "all_ahead": 1644,
+     "left_for_it": 798,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 13,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 1644,
+     "all_ahead": 1644,
+     "left_for_it": 2452,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/i18n.py",
+    "name": "activate",
+    "kind": "function",
+    "lines": [
+     51,
+     79
+    ],
+    "alt_only": false,
+    "span_lines": 29,
+    "whole_tokens": 281,
+    "needed_lines": [
+     51,
+     52
+    ],
+    "needed_spread": 2,
+    "window_tokens": 105,
+    "clusters": 1,
+    "cluster_window_tokens": 105,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 6,
+     "of": 13,
+     "why": "called by test_default_locale_path_null__spec__, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 550,
+     "all_ahead": 731,
+     "left_for_it": 1498,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 6,
+     "of": 13,
+     "why": "called by test_default_locale_path_null__spec__, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 731,
+     "all_ahead": 731,
+     "left_for_it": 3365,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 570,
+  "need_window": 382,
+  "need_clusters": 382
+ },
+ {
+  "set": "v1",
+  "id": "humanize-984526c",
+  "lang": "python",
+  "run": "oracle-humanize-984526c-20261206-201658",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 13,
+  "index_spans": 145,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1730,
+   "chosen": 11,
+   "candidates": 11,
+   "candidate_tokens": 1735,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 1730,
+   "chosen": 11,
+   "candidates": 11,
+   "candidate_tokens": 1735,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/number.py",
+    "name": "intcomma",
+    "kind": "function",
+    "lines": [
+     116,
+     176
+    ],
+    "alt_only": false,
+    "span_lines": 61,
+    "whole_tokens": 416,
+    "needed_lines": [
+     163,
+     164
+    ],
+    "needed_spread": 2,
+    "window_tokens": 161,
+    "clusters": 1,
+    "cluster_window_tokens": 161,
+    "evidence_lines": [
+     164
+    ],
+    "evidence_count": 1,
+    "evidence_to_fix_lines": 0,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 1,
+     "of": 11,
+     "why": "raised here, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 2048,
+     "evidence_window_covers": "2/2"
+    },
+    "b4096": {
+     "rank": 1,
+     "of": 11,
+     "why": "raised here, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 4096,
+     "evidence_window_covers": "2/2"
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 416,
+  "need_window": 161,
+  "need_clusters": 161
+ },
+ {
+  "set": "v1",
+  "id": "humanize-a47a89e",
+  "lang": "python",
+  "run": "oracle-humanize-a47a89e-20261206-201713",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 13,
+  "index_spans": 122,
+  "needs": 10,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1502,
+   "chosen": 9,
+   "candidates": 12,
+   "candidate_tokens": 1923,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 1918,
+   "chosen": 12,
+   "candidates": 12,
+   "candidate_tokens": 1923,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/time.py",
+    "name": "naturalday",
+    "kind": "function",
+    "lines": [
+     311,
+     340
+    ],
+    "alt_only": false,
+    "span_lines": 30,
+    "whole_tokens": 278,
+    "needed_lines": [
+     321,
+     322,
+     329,
+     331
+    ],
+    "needed_spread": 11,
+    "window_tokens": 216,
+    "clusters": 1,
+    "cluster_window_tokens": 216,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 4,
+     "of": 12,
+     "why": "called by naturaldate, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 808,
+     "all_ahead": 808,
+     "left_for_it": 1240,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 4,
+     "of": 12,
+     "why": "called by naturaldate, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 808,
+     "all_ahead": 808,
+     "left_for_it": 3288,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/time.py",
+    "name": "naturaldate",
+    "kind": "function",
+    "lines": [
+     343,
+     358
+    ],
+    "alt_only": false,
+    "span_lines": 16,
+    "whole_tokens": 254,
+    "needed_lines": [
+     345,
+     347,
+     348,
+     355,
+     356,
+     357,
+     358
+    ],
+    "needed_spread": 14,
+    "window_tokens": 252,
+    "clusters": 1,
+    "cluster_window_tokens": 252,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 12,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 441,
+     "all_ahead": 441,
+     "left_for_it": 1607,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 12,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 441,
+     "all_ahead": 441,
+     "left_for_it": 3655,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/time.py",
+    "name": "_quotient_and_remainder",
+    "kind": "function",
+    "lines": [
+     361,
+     403
+    ],
+    "alt_only": true,
+    "span_lines": 43,
+    "whole_tokens": 272,
+    "needed_lines": [
+     361
+    ],
+    "needed_spread": 1,
+    "window_tokens": 68,
+    "clusters": 1,
+    "cluster_window_tokens": 68,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 12,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 1506,
+     "all_ahead": 1923,
+     "left_for_it": 542,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 12,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 1923,
+     "all_ahead": 1923,
+     "left_for_it": 2173,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 804,
+  "need_window": 536,
+  "need_clusters": 536
+ },
+ {
+  "set": "v1",
+  "id": "humanize-a79fb3a",
+  "lang": "python",
+  "run": "oracle-humanize-a79fb3a-20261206-201716",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 12,
+  "index_spans": 118,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1122,
+   "chosen": 5,
+   "candidates": 7,
+   "candidate_tokens": 1992,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 1632,
+   "chosen": 5,
+   "candidates": 7,
+   "candidate_tokens": 1992,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/filesize.py",
+    "name": "naturalsize",
+    "kind": "function",
+    "lines": [
+     34,
+     105
+    ],
+    "alt_only": false,
+    "span_lines": 72,
+    "whole_tokens": 348,
+    "needed_lines": [
+     94,
+     96
+    ],
+    "needed_spread": 3,
+    "window_tokens": 127,
+    "clusters": 1,
+    "cluster_window_tokens": 127,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 7,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 502,
+     "all_ahead": 1259,
+     "left_for_it": 1546,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 7,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 1012,
+     "all_ahead": 1259,
+     "left_for_it": 3084,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 348,
+  "need_window": 127,
+  "need_clusters": 127
+ },
+ {
+  "set": "v1",
+  "id": "humanize-b48b37b",
+  "lang": "python",
+  "run": "oracle-humanize-b48b37b-20261206-201718",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 13,
+  "index_spans": 143,
+  "needs": 1,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2036,
+   "chosen": 4,
+   "candidates": 15,
+   "candidate_tokens": 3319,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 3312,
+   "chosen": 15,
+   "candidates": 15,
+   "candidate_tokens": 3319,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/time.py",
+    "name": "naturaldelta",
+    "kind": "function",
+    "lines": [
+     97,
+     248
+    ],
+    "alt_only": false,
+    "span_lines": 152,
+    "whole_tokens": 1351,
+    "needed_lines": [
+     155,
+     157
+    ],
+    "needed_spread": 3,
+    "window_tokens": 128,
+    "clusters": 1,
+    "cluster_window_tokens": 128,
+    "evidence_lines": [
+     151
+    ],
+    "evidence_count": 1,
+    "evidence_to_fix_lines": 4,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 1,
+     "of": 15,
+     "why": "raised here, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 2048,
+     "evidence_window_covers": "2/2"
+    },
+    "b4096": {
+     "rank": 1,
+     "of": 15,
+     "why": "raised here, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 4096,
+     "evidence_window_covers": "2/2"
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 1351,
+  "need_window": 128,
+  "need_clusters": 128
+ },
+ {
+  "set": "v1",
+  "id": "humanize-ba532d9",
+  "lang": "python",
+  "run": "oracle-humanize-ba532d9-20261206-201733",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 12,
+  "index_spans": 119,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1330,
+   "chosen": 9,
+   "candidates": 11,
+   "candidate_tokens": 1463,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 1459,
+   "chosen": 11,
+   "candidates": 11,
+   "candidate_tokens": 1463,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/i18n.py",
+    "name": "activate",
+    "kind": "function",
+    "lines": [
+     58,
+     93
+    ],
+    "alt_only": false,
+    "span_lines": 36,
+    "whole_tokens": 328,
+    "needed_lines": [
+     88,
+     89
+    ],
+    "needed_spread": 2,
+    "window_tokens": 174,
+    "clusters": 1,
+    "cluster_window_tokens": 174,
+    "evidence_lines": [
+     88
+    ],
+    "evidence_count": 1,
+    "evidence_to_fix_lines": 0,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 11,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 164,
+     "all_ahead": 164,
+     "left_for_it": 1884,
+     "evidence_window_covers": "2/2"
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 11,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 164,
+     "all_ahead": 164,
+     "left_for_it": 3932,
+     "evidence_window_covers": "2/2"
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 328,
+  "need_window": 174,
+  "need_clusters": 174
+ },
+ {
+  "set": "v1",
+  "id": "humanize-c2c410c",
+  "lang": "python",
+  "run": "oracle-humanize-c2c410c-20261206-201735",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 13,
+  "index_spans": 141,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1577,
+   "chosen": 9,
+   "candidates": 9,
+   "candidate_tokens": 1581,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 1577,
+   "chosen": 9,
+   "candidates": 9,
+   "candidate_tokens": 1581,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/number.py",
+    "name": "fractional",
+    "kind": "function",
+    "lines": [
+     309,
+     370
+    ],
+    "alt_only": false,
+    "span_lines": 62,
+    "whole_tokens": 352,
+    "needed_lines": [
+     370
+    ],
+    "needed_spread": 1,
+    "window_tokens": 106,
+    "clusters": 1,
+    "cluster_window_tokens": 106,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 9,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 288,
+     "all_ahead": 288,
+     "left_for_it": 1760,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 9,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 288,
+     "all_ahead": 288,
+     "left_for_it": 3808,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/number.py",
+    "name": "scientific",
+    "kind": "function",
+    "lines": [
+     373,
+     417
+    ],
+    "alt_only": true,
+    "span_lines": 45,
+    "whole_tokens": 254,
+    "needed_lines": [
+     373
+    ],
+    "needed_spread": 1,
+    "window_tokens": 87,
+    "clusters": 1,
+    "cluster_window_tokens": 87,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 9,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 1581,
+     "all_ahead": 1581,
+     "left_for_it": 467,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 9,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 1581,
+     "all_ahead": 1581,
+     "left_for_it": 2515,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 606,
+  "need_window": 193,
+  "need_clusters": 193
+ },
+ {
+  "set": "v1",
+  "id": "humanize-ca892b3",
+  "lang": "python",
+  "run": "oracle-humanize-ca892b3-20261206-201749",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 14,
+  "index_spans": 148,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1867,
+   "chosen": 9,
+   "candidates": 12,
+   "candidate_tokens": 2541,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 2536,
+   "chosen": 12,
+   "candidates": 12,
+   "candidate_tokens": 2541,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/number.py",
+    "name": "intword",
+    "kind": "function",
+    "lines": [
+     223,
+     294
+    ],
+    "alt_only": false,
+    "span_lines": 72,
+    "whole_tokens": 494,
+    "needed_lines": [
+     285,
+     286,
+     287
+    ],
+    "needed_spread": 3,
+    "window_tokens": 171,
+    "clusters": 1,
+    "cluster_window_tokens": 171,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 12,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 502,
+     "all_ahead": 516,
+     "left_for_it": 1546,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 12,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 516,
+     "all_ahead": 516,
+     "left_for_it": 3580,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 494,
+  "need_window": 171,
+  "need_clusters": 171
+ },
+ {
+  "set": "v1",
+  "id": "humanize-d7f5dc5",
+  "lang": "python",
+  "run": "oracle-humanize-d7f5dc5-20261206-201804",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 11,
+  "index_spans": 112,
+  "needs": 2,
+  "new_files": [
+   "src/humanize/lists.py"
+  ],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 680,
+   "chosen": 5,
+   "candidates": 5,
+   "candidate_tokens": 682,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 680,
+   "chosen": 5,
+   "candidates": 5,
+   "candidate_tokens": 682,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/__init__.py",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     3,
+     25
+    ],
+    "alt_only": false,
+    "span_lines": 23,
+    "whole_tokens": 202,
+    "needed_lines": [
+     6,
+     7
+    ],
+    "needed_spread": 2,
+    "window_tokens": 119,
+    "clusters": 1,
+    "cluster_window_tokens": 119,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 3,
+     "of": 5,
+     "why": "named in an import error",
+     "outcome": "whole",
+     "used_ahead": 259,
+     "all_ahead": 259,
+     "left_for_it": 1789,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 3,
+     "of": 5,
+     "why": "named in an import error",
+     "outcome": "whole",
+     "used_ahead": 259,
+     "all_ahead": 259,
+     "left_for_it": 3837,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/__init__.py",
+    "name": "<module>",
+    "kind": "module",
+    "lines": [
+     27,
+     47
+    ],
+    "alt_only": false,
+    "span_lines": 21,
+    "whole_tokens": 166,
+    "needed_lines": [
+     40,
+     41
+    ],
+    "needed_spread": 2,
+    "window_tokens": 93,
+    "clusters": 1,
+    "cluster_window_tokens": 93,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 4,
+     "of": 5,
+     "why": "named in an import error",
+     "outcome": "whole",
+     "used_ahead": 461,
+     "all_ahead": 461,
+     "left_for_it": 1587,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 4,
+     "of": 5,
+     "why": "named in an import error",
+     "outcome": "whole",
+     "used_ahead": 461,
+     "all_ahead": 461,
+     "left_for_it": 3635,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 368,
+  "need_window": 212,
+  "need_clusters": 212
+ },
+ {
+  "set": "v1",
+  "id": "humanize-e46732e",
+  "lang": "python",
+  "run": "oracle-humanize-e46732e-20261206-201807",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 13,
+  "index_spans": 145,
+  "needs": 3,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1835,
+   "chosen": 7,
+   "candidates": 10,
+   "candidate_tokens": 2659,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 2542,
+   "chosen": 8,
+   "candidates": 10,
+   "candidate_tokens": 2659,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/number.py",
+    "name": "metric",
+    "kind": "function",
+    "lines": [
+     506,
+     571
+    ],
+    "alt_only": false,
+    "span_lines": 66,
+    "whole_tokens": 455,
+    "needed_lines": [
+     553,
+     554,
+     555
+    ],
+    "needed_spread": 3,
+    "window_tokens": 194,
+    "clusters": 1,
+    "cluster_window_tokens": 194,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 10,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 505,
+     "all_ahead": 992,
+     "left_for_it": 1543,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 10,
+     "why": "called on the failing line, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 992,
+     "all_ahead": 992,
+     "left_for_it": 3104,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 455,
+  "need_window": 194,
+  "need_clusters": 194
+ },
+ {
+  "set": "v1",
+  "id": "humanize-ffdf407",
+  "lang": "python",
+  "run": "oracle-humanize-ffdf407-20261206-201822",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 13,
+  "index_spans": 147,
+  "needs": 12,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 720,
+   "chosen": 6,
+   "candidates": 6,
+   "candidate_tokens": 723,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 720,
+   "chosen": 6,
+   "candidates": 6,
+   "candidate_tokens": 723,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/humanize/lists.py",
+    "name": "<module>",
+    "kind": "module",
+    "lines": [
+     5,
+     9
+    ],
+    "alt_only": false,
+    "span_lines": 5,
+    "whole_tokens": 67,
+    "needed_lines": [
+     6,
+     7
+    ],
+    "needed_spread": 2,
+    "window_tokens": 65,
+    "clusters": 1,
+    "cluster_window_tokens": 65,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 6,
+     "of": 6,
+     "why": "module code of a seed file",
+     "outcome": "whole",
+     "used_ahead": 656,
+     "all_ahead": 656,
+     "left_for_it": 1392,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 6,
+     "of": 6,
+     "why": "module code of a seed file",
+     "outcome": "whole",
+     "used_ahead": 656,
+     "all_ahead": 656,
+     "left_for_it": 3440,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/humanize/lists.py",
+    "name": "natural_list",
+    "kind": "function",
+    "lines": [
+     12,
+     38
+    ],
+    "alt_only": false,
+    "span_lines": 27,
+    "whole_tokens": 167,
+    "needed_lines": [
+     12,
+     13,
+     31,
+     32,
+     33,
+     34,
+     35,
+     36,
+     37,
+     38
+    ],
+    "needed_spread": 27,
+    "window_tokens": 313,
+    "clusters": 1,
+    "cluster_window_tokens": 313,
+    "evidence_lines": [
+     33,
+     36
+    ],
+    "evidence_count": 2,
+    "evidence_to_fix_lines": 0,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 1,
+     "of": 6,
+     "why": "raised here, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 2048,
+     "evidence_window_covers": "10/10"
+    },
+    "b4096": {
+     "rank": 1,
+     "of": 6,
+     "why": "raised here, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 4096,
+     "evidence_window_covers": "10/10"
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 234,
+  "need_window": 232,
+  "need_clusters": 232
+ },
+ {
+  "set": "v2-ts",
+  "id": "cheerio-0aecc7c",
+  "lang": "typescript",
+  "run": "oracle-cheerio-0aecc7c-20261206-201836",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 181,
+  "index_spans": 1086,
+  "needs": 5,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 1986,
+   "chosen": 8,
+   "candidates": 29,
+   "candidate_tokens": 10599,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4006,
+   "chosen": 20,
+   "candidates": 29,
+   "candidate_tokens": 10599,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/api/attributes.ts",
+    "name": "val",
+    "kind": "function",
+    "lines": [
+     783,
+     828
+    ],
+    "alt_only": false,
+    "span_lines": 46,
+    "whole_tokens": 459,
+    "needed_lines": [
+     802,
+     804,
+     805,
+     806,
+     807
+    ],
+    "needed_spread": 6,
+    "window_tokens": 157,
+    "clusters": 1,
+    "cluster_window_tokens": 157,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 1,
+     "of": 29,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 160,
+     "all_ahead": 0,
+     "left_for_it": 1888,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 1,
+     "of": 29,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 160,
+     "all_ahead": 0,
+     "left_for_it": 3936,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 459,
+  "need_window": 157,
+  "need_clusters": 157
+ },
+ {
+  "set": "v2-ts",
+  "id": "cheerio-0f10a16",
+  "lang": "typescript",
+  "run": "oracle-cheerio-0f10a16-20261206-201845",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 153,
+  "index_spans": 1087,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2006,
+   "chosen": 6,
+   "candidates": 29,
+   "candidate_tokens": 10761,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4069,
+   "chosen": 18,
+   "candidates": 29,
+   "candidate_tokens": 10761,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/api/attributes.ts",
+    "name": "val",
+    "kind": "function",
+    "lines": [
+     783,
+     838
+    ],
+    "alt_only": false,
+    "span_lines": 56,
+    "whole_tokens": 626,
+    "needed_lines": [
+     805,
+     806
+    ],
+    "needed_spread": 2,
+    "window_tokens": 176,
+    "clusters": 1,
+    "cluster_window_tokens": 176,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 1,
+     "of": 29,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 202,
+     "all_ahead": 0,
+     "left_for_it": 1846,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 1,
+     "of": 29,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 202,
+     "all_ahead": 0,
+     "left_for_it": 3894,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 626,
+  "need_window": 176,
+  "need_clusters": 176
+ },
+ {
+  "set": "v2-ts",
+  "id": "cheerio-815ba8a",
+  "lang": "typescript",
+  "run": "oracle-cheerio-815ba8a-20261206-201854",
+  "status": "exhausted",
+  "run_budget": 2048,
+  "delivered_at": null,
+  "index_ms": 153,
+  "index_spans": 1084,
+  "needs": 31,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2044,
+   "chosen": 4,
+   "candidates": 32,
+   "candidate_tokens": 12105,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4050,
+   "chosen": 15,
+   "candidates": 32,
+   "candidate_tokens": 12105,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/api/manipulation.ts",
+    "name": "uniqueSplice",
+    "kind": "function",
+    "lines": [
+     112,
+     184
+    ],
+    "alt_only": false,
+    "span_lines": 73,
+    "whole_tokens": 584,
+    "needed_lines": [
+     137,
+     138,
+     139,
+     140,
+     141,
+     147,
+     148,
+     149,
+     151,
+     152,
+     153,
+     155,
+     156,
+     157,
+     158,
+     159,
+     160,
+     161,
+     163,
+     165,
+     166,
+     167,
+     169,
+     170,
+     171,
+     173,
+     178,
+     179,
+     181,
+     182
+    ],
+    "needed_spread": 46,
+    "window_tokens": 484,
+    "clusters": 1,
+    "cluster_window_tokens": 484,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 15,
+     "of": 32,
+     "why": "called by wrap, two hops, docstring folded",
+     "outcome": "dropped: budget",
+     "used_ahead": 2045,
+     "all_ahead": 2795,
+     "left_for_it": 3,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 15,
+     "of": 32,
+     "why": "called by wrap, two hops, docstring folded",
+     "outcome": "dropped: budget",
+     "used_ahead": 4057,
+     "all_ahead": 2795,
+     "left_for_it": 39,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": false,
+  "need_whole": 584,
+  "need_window": 484,
+  "need_clusters": 484
+ },
+ {
+  "set": "v2-ts",
+  "id": "cheerio-87ae2f3",
+  "lang": "typescript",
+  "run": "oracle-cheerio-87ae2f3-20261206-201858",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 143,
+  "index_spans": 1092,
+  "needs": 1,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2002,
+   "chosen": 6,
+   "candidates": 36,
+   "candidate_tokens": 10807,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4075,
+   "chosen": 17,
+   "candidates": 36,
+   "candidate_tokens": 10807,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/api/attributes.ts",
+    "name": "setProp",
+    "kind": "function",
+    "lines": [
+     261,
+     285
+    ],
+    "alt_only": false,
+    "span_lines": 25,
+    "whole_tokens": 185,
+    "needed_lines": [
+     270,
+     271
+    ],
+    "needed_spread": 2,
+    "window_tokens": 146,
+    "clusters": 1,
+    "cluster_window_tokens": 146,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 3,
+     "of": 36,
+     "why": "called by prop, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 1268,
+     "all_ahead": 1149,
+     "left_for_it": 780,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 3,
+     "of": 36,
+     "why": "called by prop, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 1268,
+     "all_ahead": 1149,
+     "left_for_it": 2828,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 185,
+  "need_window": 146,
+  "need_clusters": 146
+ },
+ {
+  "set": "v2-ts",
+  "id": "cheerio-d44af0f",
+  "lang": "typescript",
+  "run": "oracle-cheerio-d44af0f-20261206-201907",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 146,
+  "index_spans": 1090,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2022,
+   "chosen": 10,
+   "candidates": 25,
+   "candidate_tokens": 8773,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4075,
+   "chosen": 16,
+   "candidates": 25,
+   "candidate_tokens": 8773,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/api/attributes.ts",
+    "name": "setProp",
+    "kind": "function",
+    "lines": [
+     253,
+     278
+    ],
+    "alt_only": false,
+    "span_lines": 26,
+    "whole_tokens": 206,
+    "needed_lines": [
+     263,
+     264
+    ],
+    "needed_spread": 2,
+    "window_tokens": 151,
+    "clusters": 1,
+    "cluster_window_tokens": 151,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 9,
+     "of": 25,
+     "why": "called by prop, two hops, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 1706,
+     "all_ahead": 2507,
+     "left_for_it": 342,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 9,
+     "of": 25,
+     "why": "called by prop, two hops, docstring folded",
+     "outcome": "whole",
+     "used_ahead": 2675,
+     "all_ahead": 2507,
+     "left_for_it": 1421,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 206,
+  "need_window": 151,
+  "need_clusters": 151
+ },
+ {
+  "set": "v2-ts",
+  "id": "dayjs-361be5c",
+  "lang": "typescript",
+  "run": "oracle-dayjs-361be5c-20261206-201915",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 2,
+  "index_ms": 258,
+  "index_spans": 1413,
+  "needs": 1,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2044,
+   "chosen": 10,
+   "candidates": 29,
+   "candidate_tokens": 7299,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4082,
+   "chosen": 20,
+   "candidates": 29,
+   "candidate_tokens": 7299,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/locale/ar.js",
+    "name": "<module>",
+    "kind": "module",
+    "lines": [
+     4,
+     80
+    ],
+    "alt_only": false,
+    "span_lines": 77,
+    "whole_tokens": 662,
+    "needed_lines": [
+     38,
+     39
+    ],
+    "needed_spread": 2,
+    "window_tokens": 165,
+    "clusters": 1,
+    "cluster_window_tokens": 165,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 9,
+     "of": 29,
+     "why": "module code of a file a seed imports",
+     "outcome": "dropped: budget",
+     "used_ahead": 1902,
+     "all_ahead": 2668,
+     "left_for_it": 146,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 9,
+     "of": 29,
+     "why": "module code of a file a seed imports",
+     "outcome": "whole",
+     "used_ahead": 2804,
+     "all_ahead": 2668,
+     "left_for_it": 1292,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": true,
+  "need_whole": 662,
+  "need_window": 165,
+  "need_clusters": 165
+ },
+ {
+  "set": "v2-ts",
+  "id": "dayjs-4f45012",
+  "lang": "typescript",
+  "run": "oracle-dayjs-4f45012-20261206-201924",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 2,
+  "index_ms": 259,
+  "index_spans": 1420,
+  "needs": 4,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2045,
+   "chosen": 5,
+   "candidates": 38,
+   "candidate_tokens": 10040,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4091,
+   "chosen": 13,
+   "candidates": 38,
+   "candidate_tokens": 10040,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/plugin/timezone/index.js",
+    "name": "proto.tz",
+    "kind": "method",
+    "lines": [
+     95,
+     108
+    ],
+    "alt_only": false,
+    "span_lines": 14,
+    "whole_tokens": 260,
+    "needed_lines": [
+     100,
+     101
+    ],
+    "needed_spread": 2,
+    "window_tokens": 211,
+    "clusters": 1,
+    "cluster_window_tokens": 211,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 5,
+     "of": 38,
+     "why": "called by startOf and endOf > preserves locality when tz is called",
+     "outcome": "dropped: budget",
+     "used_ahead": 1987,
+     "all_ahead": 1909,
+     "left_for_it": 61,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 5,
+     "of": 38,
+     "why": "called by startOf and endOf > preserves locality when tz is called",
+     "outcome": "whole",
+     "used_ahead": 2113,
+     "all_ahead": 1909,
+     "left_for_it": 1983,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/plugin/timezone/index.js",
+    "name": "proto.startOf",
+    "kind": "method",
+    "lines": [
+     118,
+     126
+    ],
+    "alt_only": false,
+    "span_lines": 9,
+    "whole_tokens": 178,
+    "needed_lines": [
+     123,
+     124
+    ],
+    "needed_spread": 2,
+    "window_tokens": 149,
+    "clusters": 1,
+    "cluster_window_tokens": 149,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 6,
+     "of": 38,
+     "why": "called by startOf and endOf > preserves locality when tz is called",
+     "outcome": "dropped: budget",
+     "used_ahead": 1987,
+     "all_ahead": 2169,
+     "left_for_it": 61,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 6,
+     "of": 38,
+     "why": "called by startOf and endOf > preserves locality when tz is called",
+     "outcome": "whole",
+     "used_ahead": 2373,
+     "all_ahead": 2169,
+     "left_for_it": 1723,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": true,
+  "need_whole": 438,
+  "need_window": 360,
+  "need_clusters": 360
+ },
+ {
+  "set": "v2-ts",
+  "id": "dayjs-5470a15",
+  "lang": "typescript",
+  "run": "oracle-dayjs-5470a15-20261206-201932",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 2,
+  "index_ms": 260,
+  "index_spans": 1416,
+  "needs": 15,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2031,
+   "chosen": 14,
+   "candidates": 26,
+   "candidate_tokens": 4336,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 3977,
+   "chosen": 23,
+   "candidates": 26,
+   "candidate_tokens": 4336,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/locale/sl.js",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     2,
+     2
+    ],
+    "alt_only": true,
+    "span_lines": 1,
+    "whole_tokens": 33,
+    "needed_lines": [
+     2
+    ],
+    "needed_spread": 1,
+    "window_tokens": 37,
+    "clusters": 1,
+    "cluster_window_tokens": 37,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 26,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 1530,
+     "all_ahead": 4336,
+     "left_for_it": 518,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 26,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 2968,
+     "all_ahead": 4336,
+     "left_for_it": 1128,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/locale/sl.js",
+    "name": "<module>",
+    "kind": "module",
+    "lines": [
+     4,
+     40
+    ],
+    "alt_only": false,
+    "span_lines": 37,
+    "whole_tokens": 385,
+    "needed_lines": [
+     4,
+     19,
+     20,
+     24,
+     25,
+     26,
+     27,
+     28,
+     29,
+     30,
+     31,
+     32,
+     33,
+     34,
+     35
+    ],
+    "needed_spread": 32,
+    "window_tokens": 371,
+    "clusters": 1,
+    "cluster_window_tokens": 371,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 15,
+     "of": 26,
+     "why": "module code of a file a seed imports",
+     "outcome": "dropped: budget",
+     "used_ahead": 1961,
+     "all_ahead": 1999,
+     "left_for_it": 87,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 15,
+     "of": 26,
+     "why": "module code of a file a seed imports",
+     "outcome": "whole",
+     "used_ahead": 2932,
+     "all_ahead": 1999,
+     "left_for_it": 1164,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": true,
+  "need_whole": 418,
+  "need_window": 404,
+  "need_clusters": 404
+ },
+ {
+  "set": "v2-ts",
+  "id": "dayjs-a9d7d03",
+  "lang": "typescript",
+  "run": "oracle-dayjs-a9d7d03-20261206-201941",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 1,
+  "index_ms": 258,
+  "index_spans": 1412,
+  "needs": 2,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2039,
+   "chosen": 18,
+   "candidates": 36,
+   "candidate_tokens": 6965,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4057,
+   "chosen": 30,
+   "candidates": 36,
+   "candidate_tokens": 6965,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/plugin/duration/index.js",
+    "name": "Duration.toISOString",
+    "kind": "method",
+    "lines": [
+     127,
+     160
+    ],
+    "alt_only": false,
+    "span_lines": 34,
+    "whole_tokens": 398,
+    "needed_lines": [
+     142,
+     143
+    ],
+    "needed_spread": 2,
+    "window_tokens": 115,
+    "clusters": 1,
+    "cluster_window_tokens": 115,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 2,
+     "of": 36,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 358,
+     "all_ahead": 102,
+     "left_for_it": 1690,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 2,
+     "of": 36,
+     "why": "called on the failing line",
+     "outcome": "whole",
+     "used_ahead": 358,
+     "all_ahead": 102,
+     "left_for_it": 3738,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": true,
+  "all_needs_whole_4096": true,
+  "need_whole": 398,
+  "need_window": 115,
+  "need_clusters": 115
+ },
+ {
+  "set": "v2-ts",
+  "id": "dayjs-b575c81",
+  "lang": "typescript",
+  "run": "oracle-dayjs-b575c81-20261206-201949",
+  "status": "exhausted",
+  "run_budget": 2048,
+  "delivered_at": null,
+  "index_ms": 255,
+  "index_spans": 1435,
+  "needs": 8,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [],
+  "ctx_2048": {
+   "tokens": 2035,
+   "chosen": 8,
+   "candidates": 33,
+   "candidate_tokens": 8773,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4050,
+   "chosen": 16,
+   "candidates": 33,
+   "candidate_tokens": 8773,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/index.js",
+    "name": "wrapper",
+    "kind": "function",
+    "lines": [
+     50,
+     56
+    ],
+    "alt_only": false,
+    "span_lines": 7,
+    "whole_tokens": 109,
+    "needed_lines": [
+     53,
+     54
+    ],
+    "needed_spread": 2,
+    "window_tokens": 113,
+    "clusters": 1,
+    "cluster_window_tokens": 113,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 33,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 1817,
+     "all_ahead": 8773,
+     "left_for_it": 231,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 33,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 3836,
+     "all_ahead": 8773,
+     "left_for_it": 260,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/plugin/timezone/index.js",
+    "name": "proto.tz",
+    "kind": "method",
+    "lines": [
+     95,
+     108
+    ],
+    "alt_only": false,
+    "span_lines": 14,
+    "whole_tokens": 257,
+    "needed_lines": [
+     100,
+     101,
+     102,
+     103,
+     104,
+     105
+    ],
+    "needed_spread": 6,
+    "window_tokens": 240,
+    "clusters": 1,
+    "cluster_window_tokens": 240,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 3,
+     "of": 33,
+     "why": "called by UTC timezone > TZ with UTC",
+     "outcome": "whole",
+     "used_ahead": 1272,
+     "all_ahead": 1051,
+     "left_for_it": 776,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 3,
+     "of": 33,
+     "why": "called by UTC timezone > TZ with UTC",
+     "outcome": "whole",
+     "used_ahead": 1272,
+     "all_ahead": 1051,
+     "left_for_it": 2824,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": false,
+  "need_whole": 366,
+  "need_window": 349,
+  "need_clusters": 349
+ },
+ {
+  "set": "v2-rust",
+  "id": "fd-8e7a1ab",
+  "lang": "rust",
+  "run": "oracle-fd-8e7a1ab-20261209-013913",
+  "status": "exhausted",
+  "run_budget": 2048,
+  "delivered_at": null,
+  "index_ms": 38,
+  "index_spans": 504,
+  "needs": 25,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": false,
+  "strings_if_resolved": [
+   "-u",
+   "--ignore",
+   "--hidden",
+   "u ignore",
+   "--no-hidden",
+   "--no-ignore",
+   "u no-hidden",
+   "u last"
+  ],
+  "ctx_2048": {
+   "tokens": 2010,
+   "chosen": 9,
+   "candidates": 70,
+   "candidate_tokens": 31551,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4085,
+   "chosen": 18,
+   "candidates": 70,
+   "candidate_tokens": 31551,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/cli.rs",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     1,
+     18
+    ],
+    "alt_only": false,
+    "span_lines": 18,
+    "whole_tokens": 188,
+    "needed_lines": [
+     7,
+     8,
+     9
+    ],
+    "needed_spread": 3,
+    "window_tokens": 122,
+    "clusters": 1,
+    "cluster_window_tokens": 122,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 23,
+     "of": 70,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 2015,
+     "all_ahead": 16401,
+     "left_for_it": 33,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 23,
+     "of": 70,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 3965,
+     "all_ahead": 16401,
+     "left_for_it": 131,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/cli.rs",
+    "name": "Opts",
+    "kind": "class",
+    "lines": [
+     20,
+     694
+    ],
+    "alt_only": false,
+    "span_lines": 675,
+    "whole_tokens": 9259,
+    "needed_lines": [
+     123,
+     124,
+     125,
+     126,
+     127
+    ],
+    "needed_spread": 5,
+    "window_tokens": 208,
+    "clusters": 1,
+    "cluster_window_tokens": 208,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [
+     47,
+     123
+    ],
+    "if_resolved_to_fix_lines": 0,
+    "b2048": {
+     "rank": 4,
+     "of": 70,
+     "why": "command line of the binary the test runs",
+     "outcome": "dropped: budget",
+     "used_ahead": 505,
+     "all_ahead": 581,
+     "left_for_it": 1543,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 4,
+     "of": 70,
+     "why": "command line of the binary the test runs",
+     "outcome": "dropped: budget",
+     "used_ahead": 581,
+     "all_ahead": 581,
+     "left_for_it": 3515,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/cli.rs",
+    "name": "Opts",
+    "kind": "class",
+    "lines": [
+     696,
+     696
+    ],
+    "alt_only": true,
+    "span_lines": 1,
+    "whole_tokens": 26,
+    "needed_lines": [
+     696
+    ],
+    "needed_spread": 1,
+    "window_tokens": 30,
+    "clusters": 1,
+    "cluster_window_tokens": 30,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 70,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 2015,
+     "all_ahead": 31551,
+     "left_for_it": 33,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 70,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 4092,
+     "all_ahead": 31551,
+     "left_for_it": 4,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/cli.rs",
+    "name": "Opts.search_paths",
+    "kind": "method",
+    "lines": [
+     697,
+     724
+    ],
+    "alt_only": true,
+    "span_lines": 28,
+    "whole_tokens": 442,
+    "needed_lines": [
+     697
+    ],
+    "needed_spread": 1,
+    "window_tokens": 100,
+    "clusters": 1,
+    "cluster_window_tokens": 100,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 7,
+     "of": 70,
+     "why": "called by run",
+     "outcome": "whole",
+     "used_ahead": 1100,
+     "all_ahead": 10435,
+     "left_for_it": 948,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 7,
+     "of": 70,
+     "why": "called by run",
+     "outcome": "whole",
+     "used_ahead": 1176,
+     "all_ahead": 10435,
+     "left_for_it": 2920,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/cli.rs",
+    "name": "Opts.rg_alias_ignore",
+    "kind": "method",
+    "lines": [
+     745,
+     748
+    ],
+    "alt_only": false,
+    "span_lines": 4,
+    "whole_tokens": 75,
+    "needed_lines": [
+     745,
+     746,
+     747,
+     748
+    ],
+    "needed_spread": 4,
+    "window_tokens": 70,
+    "clusters": 1,
+    "cluster_window_tokens": 70,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 32,
+     "of": 70,
+     "why": "called by construct_config, two hops",
+     "outcome": "dropped: budget",
+     "used_ahead": 2015,
+     "all_ahead": 20144,
+     "left_for_it": 33,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 32,
+     "of": 70,
+     "why": "called by construct_config, two hops",
+     "outcome": "dropped: budget",
+     "used_ahead": 4092,
+     "all_ahead": 20144,
+     "left_for_it": 4,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/main.rs",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     20,
+     39
+    ],
+    "alt_only": false,
+    "span_lines": 20,
+    "whole_tokens": 255,
+    "needed_lines": [
+     26,
+     27
+    ],
+    "needed_spread": 2,
+    "window_tokens": 113,
+    "clusters": 1,
+    "cluster_window_tokens": 113,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 24,
+     "of": 70,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 2015,
+     "all_ahead": 16589,
+     "left_for_it": 33,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 24,
+     "of": 70,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 3965,
+     "all_ahead": 16589,
+     "left_for_it": 131,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/main.rs",
+    "name": "run",
+    "kind": "function",
+    "lines": [
+     80,
+     117
+    ],
+    "alt_only": false,
+    "span_lines": 38,
+    "whole_tokens": 419,
+    "needed_lines": [
+     81,
+     83
+    ],
+    "needed_spread": 3,
+    "window_tokens": 97,
+    "clusters": 1,
+    "cluster_window_tokens": 97,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 6,
+     "of": 70,
+     "why": "entry of the binary the test runs",
+     "outcome": "whole",
+     "used_ahead": 681,
+     "all_ahead": 10016,
+     "left_for_it": 1367,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 6,
+     "of": 70,
+     "why": "entry of the binary the test runs",
+     "outcome": "whole",
+     "used_ahead": 757,
+     "all_ahead": 10016,
+     "left_for_it": 3339,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/main.rs",
+    "name": "construct_config",
+    "kind": "function",
+    "lines": [
+     253,
+     374
+    ],
+    "alt_only": false,
+    "span_lines": 122,
+    "whole_tokens": 1691,
+    "needed_lines": [
+     318,
+     319,
+     320,
+     321,
+     323,
+     324,
+     325,
+     326
+    ],
+    "needed_spread": 9,
+    "window_tokens": 317,
+    "clusters": 1,
+    "cluster_window_tokens": 317,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 13,
+     "of": 70,
+     "why": "called by run",
+     "outcome": "dropped: budget",
+     "used_ahead": 1953,
+     "all_ahead": 12043,
+     "left_for_it": 95,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 13,
+     "of": 70,
+     "why": "called by run",
+     "outcome": "dropped: budget",
+     "used_ahead": 2784,
+     "all_ahead": 12043,
+     "left_for_it": 1312,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": false,
+  "need_whole": 12355,
+  "need_window": 1053,
+  "need_clusters": 1053
+ },
+ {
+  "set": "v2-rust",
+  "id": "fd-90f6ada",
+  "lang": "rust",
+  "run": "oracle-fd-90f6ada-20261209-013921",
+  "status": "exhausted",
+  "run_budget": 2048,
+  "delivered_at": null,
+  "index_ms": 31,
+  "index_spans": 531,
+  "needs": 18,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [
+   "--glob",
+   "c.foo*",
+   "one/two/C.Foo2\n        one/two/c.foo",
+   "C.Foo*",
+   "one/two/C.Foo2",
+   "*.Foo*"
+  ],
+  "ctx_2048": {
+   "tokens": 2044,
+   "chosen": 8,
+   "candidates": 81,
+   "candidate_tokens": 33356,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4076,
+   "chosen": 17,
+   "candidates": 81,
+   "candidate_tokens": 33356,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/main.rs",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     21,
+     41
+    ],
+    "alt_only": false,
+    "span_lines": 21,
+    "whole_tokens": 261,
+    "needed_lines": [
+     40,
+     41
+    ],
+    "needed_spread": 2,
+    "window_tokens": 113,
+    "clusters": 1,
+    "cluster_window_tokens": 113,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 31,
+     "of": 81,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 1978,
+     "all_ahead": 18712,
+     "left_for_it": 70,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 31,
+     "of": 81,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 4085,
+     "all_ahead": 18712,
+     "left_for_it": 11,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/main.rs",
+    "name": "<module>",
+    "kind": "module",
+    "lines": [
+     43,
+     65
+    ],
+    "alt_only": true,
+    "span_lines": 23,
+    "whole_tokens": 2456,
+    "needed_lines": [
+     43
+    ],
+    "needed_spread": 1,
+    "window_tokens": 133,
+    "clusters": 1,
+    "cluster_window_tokens": 133,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 37,
+     "of": 81,
+     "why": "module code of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 1978,
+     "all_ahead": 19552,
+     "left_for_it": 70,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 37,
+     "of": 81,
+     "why": "module code of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 4085,
+     "all_ahead": 19552,
+     "left_for_it": 11,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/main.rs",
+    "name": "run",
+    "kind": "function",
+    "lines": [
+     82,
+     115
+    ],
+    "alt_only": false,
+    "span_lines": 34,
+    "whole_tokens": 458,
+    "needed_lines": [
+     106,
+     108
+    ],
+    "needed_spread": 3,
+    "window_tokens": 194,
+    "clusters": 1,
+    "cluster_window_tokens": 194,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 11,
+     "of": 81,
+     "why": "entry of the binary the test runs",
+     "outcome": "whole",
+     "used_ahead": 667,
+     "all_ahead": 11718,
+     "left_for_it": 1381,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 11,
+     "of": 81,
+     "why": "entry of the binary the test runs",
+     "outcome": "whole",
+     "used_ahead": 1193,
+     "all_ahead": 11718,
+     "left_for_it": 2903,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/main.rs",
+    "name": "patterns_match_strings_with_leading_dots",
+    "kind": "function",
+    "lines": [
+     505,
+     517
+    ],
+    "alt_only": false,
+    "span_lines": 13,
+    "whole_tokens": 252,
+    "needed_lines": [
+     505,
+     506,
+     507,
+     508,
+     509,
+     510,
+     511,
+     513,
+     515,
+     516,
+     517
+    ],
+    "needed_spread": 13,
+    "window_tokens": 235,
+    "clusters": 1,
+    "cluster_window_tokens": 235,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 65,
+     "of": 81,
+     "why": "called by ensure_use_hidden_option_for_leading_dot_pattern, two hops",
+     "outcome": "dropped: budget",
+     "used_ahead": 2048,
+     "all_ahead": 27378,
+     "left_for_it": 0,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 65,
+     "of": 81,
+     "why": "called by ensure_use_hidden_option_for_leading_dot_pattern, two hops",
+     "outcome": "dropped: budget",
+     "used_ahead": 4085,
+     "all_ahead": 27378,
+     "left_for_it": 11,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/patterns.rs",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     1,
+     6
+    ],
+    "alt_only": true,
+    "span_lines": 6,
+    "whole_tokens": 95,
+    "needed_lines": [
+     6
+    ],
+    "needed_spread": 1,
+    "window_tokens": 101,
+    "clusters": 1,
+    "cluster_window_tokens": 101,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 81,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 2048,
+     "all_ahead": 33356,
+     "left_for_it": 0,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 81,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 4085,
+     "all_ahead": 33356,
+     "left_for_it": 11,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/patterns.rs",
+    "name": "Matcher",
+    "kind": "class",
+    "lines": [
+     8,
+     8
+    ],
+    "alt_only": true,
+    "span_lines": 1,
+    "whole_tokens": 30,
+    "needed_lines": [
+     8
+    ],
+    "needed_spread": 1,
+    "window_tokens": 34,
+    "clusters": 1,
+    "cluster_window_tokens": 34,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 81,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 2048,
+     "all_ahead": 33356,
+     "left_for_it": 0,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 81,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 4085,
+     "all_ahead": 33356,
+     "left_for_it": 11,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/patterns.rs",
+    "name": "build_patterns",
+    "kind": "function",
+    "lines": [
+     71,
+     100
+    ],
+    "alt_only": true,
+    "span_lines": 30,
+    "whole_tokens": 513,
+    "needed_lines": [
+     100
+    ],
+    "needed_spread": 1,
+    "window_tokens": 75,
+    "clusters": 1,
+    "cluster_window_tokens": 75,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 26,
+     "of": 81,
+     "why": "called by run",
+     "outcome": "dropped: budget",
+     "used_ahead": 1978,
+     "all_ahead": 17120,
+     "left_for_it": 70,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 26,
+     "of": 81,
+     "why": "called by run",
+     "outcome": "dropped: budget",
+     "used_ahead": 4085,
+     "all_ahead": 17120,
+     "left_for_it": 11,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/patterns.rs",
+    "name": "build_glob_matcher",
+    "kind": "function",
+    "lines": [
+     102,
+     112
+    ],
+    "alt_only": true,
+    "span_lines": 11,
+    "whole_tokens": 184,
+    "needed_lines": [
+     102
+    ],
+    "needed_spread": 1,
+    "window_tokens": 109,
+    "clusters": 1,
+    "cluster_window_tokens": 109,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 68,
+     "of": 81,
+     "why": "called by build_patterns, two hops",
+     "outcome": "dropped: budget",
+     "used_ahead": 2048,
+     "all_ahead": 27744,
+     "left_for_it": 0,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 68,
+     "of": 81,
+     "why": "called by build_patterns, two hops",
+     "outcome": "dropped: budget",
+     "used_ahead": 4085,
+     "all_ahead": 27744,
+     "left_for_it": 11,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": false,
+  "need_whole": 4249,
+  "need_window": 984,
+  "need_clusters": 984
+ },
+ {
+  "set": "v2-rust",
+  "id": "fd-cffdbfe",
+  "lang": "rust",
+  "run": "oracle-fd-cffdbfe-20261209-013928",
+  "status": "exhausted",
+  "run_budget": 2048,
+  "delivered_at": null,
+  "index_ms": 29,
+  "index_spans": 504,
+  "needs": 26,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": false,
+  "strings_if_resolved": [
+   "-u",
+   "--ignore",
+   "--hidden",
+   "u ignore",
+   "--no-hidden",
+   "--no-ignore",
+   "u no-hidden",
+   "no-hidden u"
+  ],
+  "ctx_2048": {
+   "tokens": 2043,
+   "chosen": 8,
+   "candidates": 66,
+   "candidate_tokens": 30561,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4080,
+   "chosen": 17,
+   "candidates": 66,
+   "candidate_tokens": 30561,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/cli.rs",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     1,
+     18
+    ],
+    "alt_only": false,
+    "span_lines": 18,
+    "whole_tokens": 208,
+    "needed_lines": [
+     7,
+     8,
+     9
+    ],
+    "needed_spread": 3,
+    "window_tokens": 142,
+    "clusters": 1,
+    "cluster_window_tokens": 142,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 22,
+     "of": 66,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 2046,
+     "all_ahead": 15656,
+     "left_for_it": 2,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 22,
+     "of": 66,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 4086,
+     "all_ahead": 15656,
+     "left_for_it": 10,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/cli.rs",
+    "name": "Opts",
+    "kind": "class",
+    "lines": [
+     20,
+     698
+    ],
+    "alt_only": false,
+    "span_lines": 679,
+    "whole_tokens": 9253,
+    "needed_lines": [
+     42,
+     43,
+     57,
+     58,
+     126,
+     131,
+     133
+    ],
+    "needed_spread": 92,
+    "window_tokens": 1258,
+    "clusters": 2,
+    "cluster_window_tokens": 447,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [
+     47,
+     125
+    ],
+    "if_resolved_to_fix_lines": 1,
+    "b2048": {
+     "rank": 4,
+     "of": 66,
+     "why": "command line of the binary the test runs",
+     "outcome": "dropped: budget",
+     "used_ahead": 505,
+     "all_ahead": 581,
+     "left_for_it": 1543,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 4,
+     "of": 66,
+     "why": "command line of the binary the test runs",
+     "outcome": "dropped: budget",
+     "used_ahead": 581,
+     "all_ahead": 581,
+     "left_for_it": 3515,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/cli.rs",
+    "name": "Opts.from_matches",
+    "kind": "method",
+    "lines": [
+     701,
+     715
+    ],
+    "alt_only": false,
+    "span_lines": 15,
+    "whole_tokens": 310,
+    "needed_lines": [
+     703,
+     704,
+     705,
+     707,
+     708,
+     709,
+     710,
+     711,
+     712,
+     713,
+     714,
+     715
+    ],
+    "needed_spread": 13,
+    "window_tokens": 313,
+    "clusters": 1,
+    "cluster_window_tokens": 313,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [
+     713
+    ],
+    "if_resolved_to_fix_lines": 0,
+    "b2048": {
+     "rank": 7,
+     "of": 66,
+     "why": "called by run",
+     "outcome": "whole",
+     "used_ahead": 1113,
+     "all_ahead": 10442,
+     "left_for_it": 935,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 7,
+     "of": 66,
+     "why": "called by run",
+     "outcome": "whole",
+     "used_ahead": 1189,
+     "all_ahead": 10442,
+     "left_for_it": 2907,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/main.rs",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     20,
+     39
+    ],
+    "alt_only": false,
+    "span_lines": 20,
+    "whole_tokens": 252,
+    "needed_lines": [
+     26,
+     27
+    ],
+    "needed_spread": 2,
+    "window_tokens": 109,
+    "clusters": 1,
+    "cluster_window_tokens": 109,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 23,
+     "of": 66,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 2046,
+     "all_ahead": 15864,
+     "left_for_it": 2,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 23,
+     "of": 66,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 4086,
+     "all_ahead": 15864,
+     "left_for_it": 10,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "src/main.rs",
+    "name": "run",
+    "kind": "function",
+    "lines": [
+     80,
+     117
+    ],
+    "alt_only": false,
+    "span_lines": 38,
+    "whole_tokens": 432,
+    "needed_lines": [
+     81,
+     83
+    ],
+    "needed_spread": 3,
+    "window_tokens": 110,
+    "clusters": 1,
+    "cluster_window_tokens": 110,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 6,
+     "of": 66,
+     "why": "entry of the binary the test runs",
+     "outcome": "whole",
+     "used_ahead": 681,
+     "all_ahead": 10010,
+     "left_for_it": 1367,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 6,
+     "of": 66,
+     "why": "entry of the binary the test runs",
+     "outcome": "whole",
+     "used_ahead": 757,
+     "all_ahead": 10010,
+     "left_for_it": 3339,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": false,
+  "need_whole": 10455,
+  "need_window": 1929,
+  "need_clusters": 1118
+ },
+ {
+  "set": "v2-rust",
+  "id": "fd-ed47664",
+  "lang": "rust",
+  "run": "oracle-fd-ed47664-20261209-013934",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 2,
+  "index_ms": 28,
+  "index_spans": 438,
+  "needs": 8,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [
+   "nonexistent/path",
+   "[fd error]: The search pattern 'nonexistent/path' contains a path-separation character and will not lead to any search results.",
+   "one/two/three",
+   "[fd error]: The search pattern 'one/two/three' contains a path-separation character and will not lead to any search results."
+  ],
+  "ctx_2048": {
+   "tokens": 2018,
+   "chosen": 9,
+   "candidates": 74,
+   "candidate_tokens": 31647,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4080,
+   "chosen": 16,
+   "candidates": 74,
+   "candidate_tokens": 31647,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "src/main.rs",
+    "name": "ensure_search_pattern_is_not_a_path",
+    "kind": "function",
+    "lines": [
+     148,
+     167
+    ],
+    "alt_only": false,
+    "span_lines": 20,
+    "whole_tokens": 354,
+    "needed_lines": [
+     150,
+     151,
+     152,
+     153,
+     154,
+     155,
+     156,
+     162
+    ],
+    "needed_spread": 13,
+    "window_tokens": 354,
+    "clusters": 1,
+    "cluster_window_tokens": 354,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 15,
+     "of": 74,
+     "why": "called by run",
+     "outcome": "dropped: budget",
+     "used_ahead": 1805,
+     "all_ahead": 12415,
+     "left_for_it": 243,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 15,
+     "of": 74,
+     "why": "called by run",
+     "outcome": "whole",
+     "used_ahead": 2587,
+     "all_ahead": 12415,
+     "left_for_it": 1509,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": true,
+  "need_whole": 354,
+  "need_window": 354,
+  "need_clusters": 354
+ },
+ {
+  "set": "v2-rust",
+  "id": "insta-24f32aa",
+  "lang": "rust",
+  "run": "oracle-insta-24f32aa-20261209-013946",
+  "status": "fixed",
+  "run_budget": 2048,
+  "delivered_at": 2,
+  "index_ms": 65,
+  "index_spans": 959,
+  "needs": 21,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [
+   "use insta::assert_snapshot;\n\nfn test_function() {\n\tassert_snapshot!(\"test\\ntest\", @r###\"\n\ttest\n\ttest\n\t\"###);\n\t// visitor shouldn't panic because of macro at column > start_line_len\n\t                                       assert_snapshot!(\"\", @\"\");\n}\n",
+   "[\n            \"\\tassert_snapshot!(\\\"test\\\\ntest\\\", @r###\\\"\",\n            \"\\ttest\",\n            \"\\ttest\",\n            \"\\t\\\"###);\",\n        ]\n        ",
+   "\"\\t\""
+  ],
+  "ctx_2048": {
+   "tokens": 2036,
+   "chosen": 1,
+   "candidates": 70,
+   "candidate_tokens": 17608,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4078,
+   "chosen": 16,
+   "candidates": 70,
+   "candidate_tokens": 17608,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "cargo-insta/src/inline.rs",
+    "name": "<imports>",
+    "kind": "imports",
+    "lines": [
+     1,
+     11
+    ],
+    "alt_only": false,
+    "span_lines": 11,
+    "whole_tokens": 122,
+    "needed_lines": [
+     8,
+     10
+    ],
+    "needed_spread": 3,
+    "window_tokens": 108,
+    "clusters": 1,
+    "cluster_window_tokens": 108,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 15,
+     "of": 70,
+     "why": "imports of a seed file",
+     "outcome": "dropped: budget",
+     "used_ahead": 2036,
+     "all_ahead": 7956,
+     "left_for_it": 12,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 15,
+     "of": 70,
+     "why": "imports of a seed file",
+     "outcome": "whole",
+     "used_ahead": 3702,
+     "all_ahead": 7956,
+     "left_for_it": 394,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "cargo-insta/src/inline.rs",
+    "name": "FilePatcher.find_snapshot_macro",
+    "kind": "method",
+    "lines": [
+     126,
+     270
+    ],
+    "alt_only": false,
+    "span_lines": 145,
+    "whole_tokens": 2295,
+    "needed_lines": [
+     127,
+     129,
+     130,
+     131,
+     133,
+     134,
+     151,
+     152,
+     154,
+     155,
+     163,
+     164,
+     222,
+     223,
+     238,
+     255,
+     257,
+     266,
+     267,
+     268
+    ],
+    "needed_spread": 142,
+    "window_tokens": 2299,
+    "clusters": 2,
+    "cluster_window_tokens": 1695,
+    "evidence_lines": [
+     130
+    ],
+    "evidence_count": 1,
+    "evidence_to_fix_lines": 0,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 1,
+     "of": 70,
+     "why": "raised here",
+     "outcome": "window (read-only)",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 2048,
+     "evidence_window_covers": "14/20"
+    },
+    "b4096": {
+     "rank": 1,
+     "of": 70,
+     "why": "raised here",
+     "outcome": "whole",
+     "used_ahead": 0,
+     "all_ahead": 0,
+     "left_for_it": 4096,
+     "evidence_window_covers": "20/20"
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": true,
+  "need_whole": 2417,
+  "need_window": 2403,
+  "need_clusters": 1803
+ },
+ {
+  "set": "v2-rust",
+  "id": "insta-c688b96",
+  "lang": "rust",
+  "run": "oracle-insta-c688b96-20261209-014251",
+  "status": "exhausted",
+  "run_budget": 2048,
+  "delivered_at": null,
+  "index_ms": 87,
+  "index_spans": 1214,
+  "needs": 27,
+  "new_files": [],
+  "uncovered_needs": 0,
+  "nodeid_resolves": true,
+  "strings_if_resolved": [
+   "{\n      \"9223372036854775808\": true,\n      \"18446744073709551615\": false,\n      \"170141183460469231731687303715884105728\": true,\n      \"340282366920938463463374607431768211455\": false\n    }\n    "
+  ],
+  "ctx_2048": {
+   "tokens": 2043,
+   "chosen": 7,
+   "candidates": 48,
+   "candidate_tokens": 18834,
+   "seeded": true
+  },
+  "ctx_4096": {
+   "tokens": 4047,
+   "chosen": 11,
+   "candidates": 48,
+   "candidate_tokens": 18834,
+   "seeded": true
+  },
+  "sites": [
+   {
+    "path": "insta/src/content/json.rs",
+    "name": "Serializer.serialize",
+    "kind": "method",
+    "lines": [
+     107,
+     189
+    ],
+    "alt_only": false,
+    "span_lines": 83,
+    "whole_tokens": 1568,
+    "needed_lines": [
+     168,
+     169
+    ],
+    "needed_spread": 2,
+    "window_tokens": 222,
+    "clusters": 1,
+    "cluster_window_tokens": 222,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": 18,
+     "of": 48,
+     "why": "called by to_string_pretty, two hops",
+     "outcome": "dropped: budget",
+     "used_ahead": 2046,
+     "all_ahead": 5132,
+     "left_for_it": 2,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": 18,
+     "of": 48,
+     "why": "called by to_string_pretty, two hops",
+     "outcome": "dropped: budget",
+     "used_ahead": 4052,
+     "all_ahead": 5132,
+     "left_for_it": 44,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "insta/src/content/mod.rs",
+    "name": "Content.as_i64",
+    "kind": "method",
+    "lines": [
+     284,
+     320
+    ],
+    "alt_only": false,
+    "span_lines": 37,
+    "whole_tokens": 455,
+    "needed_lines": [
+     290,
+     291,
+     292,
+     293,
+     294,
+     295,
+     296,
+     297,
+     298,
+     299,
+     300,
+     301,
+     302,
+     303,
+     304,
+     305,
+     306
+    ],
+    "needed_spread": 17,
+    "window_tokens": 337,
+    "clusters": 1,
+    "cluster_window_tokens": 337,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 48,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 2046,
+     "all_ahead": 18834,
+     "left_for_it": 2,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 48,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 4052,
+     "all_ahead": 18834,
+     "left_for_it": 44,
+     "evidence_window_covers": null
+    }
+   },
+   {
+    "path": "insta/src/content/mod.rs",
+    "name": "Content.as_i128",
+    "kind": "method",
+    "lines": [
+     322,
+     336
+    ],
+    "alt_only": false,
+    "span_lines": 15,
+    "whole_tokens": 193,
+    "needed_lines": [
+     325,
+     326,
+     327,
+     328,
+     329,
+     330,
+     331,
+     332,
+     333
+    ],
+    "needed_spread": 9,
+    "window_tokens": 197,
+    "clusters": 1,
+    "cluster_window_tokens": 197,
+    "evidence_lines": [],
+    "evidence_count": 0,
+    "evidence_to_fix_lines": null,
+    "string_lines_if_resolved": [],
+    "if_resolved_to_fix_lines": null,
+    "b2048": {
+     "rank": null,
+     "of": 48,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 2046,
+     "all_ahead": 18834,
+     "left_for_it": 2,
+     "evidence_window_covers": null
+    },
+    "b4096": {
+     "rank": null,
+     "of": 48,
+     "why": null,
+     "outcome": "not offered",
+     "used_ahead": 4052,
+     "all_ahead": 18834,
+     "left_for_it": 44,
+     "evidence_window_covers": null
+    }
+   }
+  ],
+  "all_needs_whole_2048": false,
+  "all_needs_whole_4096": false,
+  "need_whole": 2216,
+  "need_window": 752,
+  "need_clusters": 752
+ }
+]

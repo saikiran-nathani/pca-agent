@@ -29,7 +29,7 @@ KNOWN = {
 # None at present: multi-node-fallback, the one that clashed with multi-node, is the default now.
 EXCLUSIVE: list[tuple[str, str]] = []
 
-# Measured on the development set and made the default (results/13, 2026-11-29). Asking for one is an
+# Measured on the development set and made the default (results/13, 16 and 21). Asking for one is an
 # error that says so: it is always on now, and "turning it on" would measure nothing.
 PROMOTED = {
     "import-seeds": "2026-11-29: context recall 20 -> 21 of 22 at 2,048 tokens",
@@ -39,6 +39,15 @@ PROMOTED = {
     "multi-node-fallback": "2026-11-30: 8 -> 10 of 22 fixed on dev, none lost, with a 3-node plan after "
                            "an exhausted loop (22.5 min against the loop's 14.3; results/16). "
                            "--plan-nodes 0 runs the plain loop alone",
+    "context-parts": "2026-12-10, with imports-follow and member-uses (none gains alone): v2-rust "
+                     "2 -> 4 of 6 at 2,048 tokens in context recall and in the container oracle "
+                     "(fd-cffdbfe, fd-8e7a1ab); v1 22/22 and v2-ts 8/10 kept (results/21)",
+    "imports-follow": "2026-12-10, with context-parts: v2-rust context recall 2 -> 3 of 6 at 2,048 "
+                      "tokens (fd-cffdbfe); with member-uses too, 4 of 6, and the container oracle "
+                      "2 -> 4 (results/21)",
+    "member-uses": "2026-12-10, with context-parts and imports-follow: v2-rust context recall "
+                   "3 -> 4 of 6 at 2,048 tokens (fd-8e7a1ab); the container oracle 2 -> 4 of 6 "
+                   "with all three (results/21)",
 }
 
 

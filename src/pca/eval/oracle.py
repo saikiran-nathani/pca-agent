@@ -19,6 +19,7 @@ finding by hand, one painful model run per bug, now with no model, no GPU and no
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import time
 from dataclasses import dataclass, field
@@ -29,7 +30,8 @@ from pca.eval import labelled as L
 from pca.lang import for_name
 from pca.sandbox.verify import TEST_PATH
 
-_HDR = re.compile(r"^\[(\d+)\] (\S+):(\d+)-(\d+) (\S+)  \((.*)\)$")
+# The path and the name may contain spaces (P5): the path runs to the last ":a-b ", the name to "  (".
+_HDR = re.compile(r"^\[(\d+)\] (.+):(\d+)-(\d+) (.+?)  \((.*)\)$")
 CANNOT_SEE = "I cannot see the code that needs to change."
 
 
@@ -139,15 +141,21 @@ class Oracle:
                                        self.adapter)
             self.required.append((h.path, *h.required(doc, self.adapter.line_comment)))
 
-    def __call__(self, prompt: str, attempt: int) -> str:
-        spans = [s for s in parse_spans(prompt) if s.editable]
+    def sees(self, spans: list[Shown]) -> bool:
+        """Is every required fix line visible and editable in these shown spans? The coverage rule of one
+        prompt, shared by `__call__` and `pca eval recall` so the two cannot drift apart (phase 9 T1)."""
         vis: dict[str, set[int]] = {}
         for s in spans:
-            vis.setdefault(s.path, set()).update(self._deletable(s))
-        ok = all(
+            if s.editable:
+                vis.setdefault(s.path, set()).update(self._deletable(s))
+        return all(
             all(d in vis.get(p, set()) for d in dels)
             and all(any(x in vis.get(p, set()) for x in L.anchors(k, self.blank[p])) for k in ins)
             for p, dels, ins in self.required)
+
+    def __call__(self, prompt: str, attempt: int) -> str:
+        spans = [s for s in parse_spans(prompt) if s.editable]
+        ok = self.sees(spans)
         self.covered.append(ok)
         if not ok:
             self.expressible.append(None)  # one entry per call, aligned with `covered`
@@ -301,6 +309,32 @@ def layer(oracle: Oracle, result) -> tuple[str, str]:
     return f"check: the real fix did not pass ({first.status})", first.detail
 
 
+def load_expect(path: str | Path, set_name: str) -> tuple[list[str], list[str]]:
+    """(keep ids, gain ids) of one labelled set from an expectations file
+    {"keep": {set: [ids]}, "gain": {set: [ids]}} (results/21-phase9-baseline.json). A set with no keep ids is
+    an error: a check with nothing to check must not pass. A set with no gain entry expects no gain."""
+    d = json.loads(Path(path).read_text())
+    keep = d.get("keep") if isinstance(d, dict) else None
+    if not isinstance(keep, dict) or not keep.get(set_name):
+        raise ValueError(f"{path} lists no keep ids for set {set_name!r}")
+    return list(keep[set_name]), list((d.get("gain") or {}).get(set_name, []))
+
+
+def expect_verdict(shown: set[str], ran: set[str], path: str | Path, set_name: str,
+                   require_gain: bool) -> tuple[dict, bool]:
+    """The --expect check of one run: every keep id must be shown (an id with no row is lost too), and with
+    `require_gain` every gain id. Returns (the report, failed). Ids shown beyond both lists are `extra`:
+    reported, never a failure."""
+    keep, gain = load_expect(path, set_name)
+    lost = [i for i in keep if i not in shown]
+    unshown = [i for i in gain if i not in shown]
+    report = {"file": str(path), "set": set_name, "keep": len(keep), "kept": len(keep) - len(lost),
+              "lost": lost, "no_row": [i for i in keep + gain if i not in ran], "gain": gain,
+              "gained": [i for i in gain if i in shown], "unshown_gains": unshown,
+              "extra": sorted(shown - set(keep) - set(gain)), "require_gain": require_gain}
+    return report, bool(lost) or (require_gain and bool(unshown))
+
+
 def cmd_oracle(a: argparse.Namespace, log) -> tuple[dict, int]:
     """`pca eval oracle`: the loop with the oracle on every item of a split, of v1 or of `--set NAME`
     (D6). Each record carries the set, split, language and image key, and the run's evidence (D3)."""
@@ -315,13 +349,31 @@ def cmd_oracle(a: argparse.Namespace, log) -> tuple[dict, int]:
             L.set_dir(set_name)
         except ValueError as e:
             return {"error": str(e)}, 2
+    label = set_name or L.DATASET
+    expect = getattr(a, "expect", None)
+    require_gain = getattr(a, "require_gain", False)
+    if require_gain and not expect:
+        return {"error": "--require-gain needs --expect FILE"}, 2
+    if expect:
+        try:
+            load_expect(expect, label)
+        except (OSError, ValueError) as e:
+            return {"error": f"--expect: {e}"}, 2
     items = L.load_all(split=a.split, set=set_name)
+    total = len(items)
     if getattr(a, "items", ""):
         wanted = set(a.items.split(","))
         items = [i for i in items if i.id in wanted]
     if not items:
-        return {"error": f"no {a.split} items in {L.set_dir(set_name or L.DATASET)}; "
-                         "run `pca eval harvest` first"}, 2
+        where = L.set_dir(label)
+        if total:
+            msg = f"the --items filter selected none of the {total} {a.split} items in {where}"
+        else:
+            msg = f"no {a.split} items in {where}; run `pca eval harvest` first"
+        empty: dict = {"error": msg}
+        if expect:
+            empty["expect"], _ = expect_verdict(set(), set(), expect, label, require_gain)
+        return empty, 2
     rows = []
     for item in items:
         checkout = L.checkout_path(item, L.default_root())
@@ -355,5 +407,11 @@ def cmd_oracle(a: argparse.Namespace, log) -> tuple[dict, int]:
     lost: dict[str, int] = {}
     for r in rows:
         lost[r["layer"]] = lost.get(r["layer"], 0) + 1
-    return {"split": a.split, "set": set_name or L.DATASET, "items": len(items),
-            "delivered": lost.get("delivered", 0), "by_layer": lost, "rows": rows}, 0
+    out = {"split": a.split, "set": label, "items": len(items),
+           "delivered": lost.get("delivered", 0), "by_layer": lost, "rows": rows}
+    if expect:
+        report, failed = expect_verdict({r["item"] for r in rows if r["layer"] == "delivered"},
+                                        {r["item"] for r in rows}, expect, label, require_gain)
+        out["expect"] = report
+        return out, 2 if failed else 0
+    return out, 0

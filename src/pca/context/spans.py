@@ -35,6 +35,7 @@ import re
 import shutil
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
 from pca.lang import Adapter, for_name, for_repo, to_repo
 from pca.sandbox.verify import IGNORE, TEST_PATH
@@ -54,6 +55,13 @@ READONLY_SHARE = 0.25
 # what was dropped can fit: without it the greedy packer left room for one in 1 attempt of 69 (results/14).
 ZOOM_RESERVE = 0.06
 
+# Parts: a span too big to show whole is shown as the editable parts holding its evidence.
+# Evidence lines at most PART_GAP apart are one window, shown with PART_MARGIN lines either side.
+PART_GAP = 20
+PART_MARGIN = 3
+# Imports follow: the reason an import block carries when packed right after its file's first edit.
+FOLLOW_WHY = "imports of a file being edited"
+
 # Scores. Seeds dominate, the innermost frame most of all; expansion decays per hop.
 S_INNERMOST, S_FAILLINE, S_TEST, S_FRAME = 100, 97, 95, 90
 S_HEADER, S_CALLEE, S_CALLEE2 = 40, 50, 20
@@ -62,6 +70,14 @@ S_HEADER, S_CALLEE, S_CALLEE2 = 40, 50, 20
 # are evidence by kind, not by a call path; one above (46) for a flag a clap struct declares. The callees
 # of `main`/`run`: 43 in main.rs or a clap struct's file, 41 elsewhere, both above imports (40).
 S_ENTRY = 45
+# Member uses: the score floor of a non-test candidate that reads a member of a struct or enum the
+# failing test's flags name (`opts.hidden`, `hidden:`). Above every callee (50), below every seed (90 and up).
+S_USES = 60
+# Member uses and parts: a reader lifted to S_USES whose whole cost exceeds this share of
+# the budget is shown as the parts around its reading lines, even when it would fit whole. Measured on fd
+# (2026-12-10): construct_config costs 1,704 tokens whole against 274 as parts, and Opts.from_matches (319) must
+# stay whole; shares from 1/10 to 1/5 show both Opts items, 1/16 and 1/4 do not.
+READER_SHARE = 0.125
 
 
 # Bytes per Qwen2.5 token, measured over all 239 spans in this repository on 2026-11-21 against
@@ -85,7 +101,7 @@ def estimate_tokens(text: str) -> int:
 @dataclass(frozen=True)
 class Span:
     path: str  # repo-relative, forward slashes
-    kind: str  # function | method | class | imports
+    kind: str  # function | method | class | imports | module | test | part
     name: str  # qualified: "parse", "Parser.parse", "Parser", "<imports>"
     start: int  # 1-based, inclusive
     end: int
@@ -235,6 +251,17 @@ def span_for_nodeid(idx: Index, nodeid: str) -> Span | None:
     for s in candidates:
         if s.name == name:
             return s
+    # A parametrised Rust test's id carries its case name (`tests/t.rs::test_x::a` names `test_x`),
+    # so trailing `::` segments are stripped and a span carrying `#[test_case(` is accepted.
+    parametrised: Callable[[str], bool] | None = (
+        getattr(adapter.syntax(), "is_parametrised", None) if idx.lang != "python" else None)
+    if parametrised is not None:
+        segs = name.split("::")
+        for i in range(len(segs) - 1, 0, -1):
+            base = "::".join(segs[:i])
+            found = next((s for s in candidates if s.name == base and parametrised(s.text)), None)
+            if found is not None:
+                return found
     # A table test (`it.each`) is indexed under its template title ("emits %s") while the runner
     # reports the expanded one ("emits a</b "). Only an adapter that can match the two has
     # `title_matches`; Python and Rust do not, so their lookups end here as before.
@@ -260,6 +287,8 @@ class Chosen:
     tokens: int
     truncated: bool = False
     elided: bool = False  # the docstring is shown as ELIDED; pca.agent.edits puts it back
+    part: bool = False  # a piece of `owner` shown editable; `span` is the piece itself
+    owner: Span | None = None  # the span a part was cut from; None for every other Chosen
 
 
 @dataclass
@@ -425,6 +454,131 @@ def _window(span: Span, line: int, budget: int, count: Callable[[str], int]) -> 
     return body(lo, hi), span.start + lo, span.start + hi
 
 
+def physical_lines(text: str) -> list[str]:
+    """The lines of `text` split only at line feeds, each keeping its line feed (the last line keeps
+    none when `text` does not end in one), with no empty piece after a final line feed; "" gives [].
+    This is how tree-sitter counts rows. `str.splitlines` also splits at carriage returns, U+000B,
+    U+000C, U+001C to U+001E, U+0085, U+2028 and U+2029, so its indexes drift from the rows that
+    `rust_syntax.parts` reports."""
+    pieces = text.split("\n")
+    out = [p + "\n" for p in pieces[:-1]]
+    if pieces[-1]:
+        out.append(pieces[-1])
+    return out
+
+
+
+def part_evidence(s: Span, units: list[tuple[int, int, str]], frame_lines: Iterable[int],
+                  strings: list[str], syntax: Any = None) -> list[tuple[int, int, int, int, str]]:
+    """Parts: the pieces of `s` holding evidence, best first, as (a, b, lo, hi, name): show
+    file lines a..b; lo..hi is the piece with no margin (equal to a..b for a member unit).
+
+    Evidence is each line of `frame_lines` inside `s`, and each of `strings` that `syntax.string_match`es
+    with the clap status of `s` itself (`cli=syntax.is_cli_struct(s.text)`). With member `units`
+    (rust_syntax.parts) a piece is one whole unit, attributes and docs included, named `<s.name>.<member>`;
+    lines outside every unit are not evidence. Without units a piece is a window: evidence lines at most
+    PART_GAP apart are one cluster lo..hi, shown widened by PART_MARGIN lines and clamped to `s`, named
+    `s.name`. Order: a match of 2 first, then a frame line, then a match of 1; ties in file order. No
+    evidence gives []. Cost: one string_match per string on the whole text, and only if that hits, one per
+    string per unit or line: linear in the bytes inspected times len(strings)."""
+    lines = physical_lines(s.text)
+    frames = {ln for ln in frame_lines if s.start <= ln <= s.end}
+    use = syntax is not None and bool(strings)
+    cli = use and syntax.is_cli_struct(s.text)
+
+    def hit(text: str) -> int:
+        best = 0
+        for v in strings:
+            best = max(best, syntax.string_match(v, text, cli=cli))
+            if best == 2:
+                break
+        return best
+
+    matched = use and hit(s.text) > 0
+    ranked: list[tuple[int, int, int, int, int, str]] = []  # (priority, a, b, lo, hi, name)
+    if units:
+        for a, b, member in units:
+            h = hit("".join(lines[a - s.start:b - s.start + 1])) if matched else 0
+            framed = any(a <= ln <= b for ln in frames)
+            prio = 0 if h == 2 else 1 if framed else 2 if h == 1 else None
+            if prio is not None:
+                ranked.append((prio, a, b, a, b, f"{s.name}.{member}"))
+    else:
+        ev = dict.fromkeys(frames, 1)  # line -> priority
+        if matched:
+            for i, text in enumerate(lines):
+                if h := hit(text):
+                    ev[s.start + i] = min(ev.get(s.start + i, 2), 0 if h == 2 else 2)
+        clusters: list[list[int]] = []
+        for ln in sorted(ev):
+            if clusters and ln - clusters[-1][-1] <= PART_GAP:
+                clusters[-1].append(ln)
+            else:
+                clusters.append([ln])
+        for cl in clusters:
+            lo, hi = cl[0], cl[-1]
+            ranked.append((min(ev[ln] for ln in cl), max(s.start, lo - PART_MARGIN),
+                           min(s.end, hi + PART_MARGIN), lo, hi, s.name))
+    ranked.sort(key=lambda r: (r[0], r[1]))
+    return [(a, b, lo, hi, name) for _, a, b, lo, hi, name in ranked]
+
+
+def evidence_members(cands: Iterable[Span], strings: list[str], syntax: Any,
+                     cache: dict[tuple[str, int], list[tuple[int, int, str]]] | None = None,
+                     ) -> tuple[list[str], set[tuple[str, int]]]:
+    """Member uses: M, the sorted member names of the struct and enum spans in `cands` whose member
+    unit (`syntax.parts`) `syntax.string_match`es one of `strings` with score 2 under the owner's clap status
+    (`cli=syntax.is_cli_struct(s.text)`), and the keys of the spans they came from. A unit named 'a+b'
+    (members sharing a line) gives both names. The whole text is matched first; its units only on a 2.
+    `cache`, when given, maps an owner span's key to its units: a key already in it is not parsed again,
+    and every owner parsed here is stored in it."""
+    names: set[str] = set()
+    owners: set[tuple[str, int]] = set()
+    if not strings:
+        return [], owners
+    for s in cands:
+        if s.kind != "class":
+            continue
+        cli = syntax.is_cli_struct(s.text)
+        if not any(syntax.string_match(v, s.text, cli=cli) == 2 for v in strings):
+            continue
+        lines = physical_lines(s.text)
+        units = cache.get(s.key) if cache is not None else None
+        if units is None:
+            units = syntax.parts(s.text, s.start)
+            if cache is not None:
+                cache[s.key] = units
+        for a, b, member in units:
+            unit = "".join(lines[a - s.start:b - s.start + 1])
+            if any(syntax.string_match(v, unit, cli=cli) == 2 for v in strings):
+                names.update(member.split("+"))
+                owners.add(s.key)
+    return sorted(names), owners
+
+
+def member_pattern(names: Iterable[str]) -> re.Pattern[str] | None:
+    """Member uses: one compiled alternation matching a read of any of `names`: `.name` not followed
+    by an identifier character, or `name:` (not `name::`) not preceded by an identifier character or a dot.
+    Names are escaped and tried longest first. None for no names."""
+    alt = "|".join(re.escape(n) for n in sorted(set(names), key=lambda n: (-len(n), n)))
+    if not alt:
+        return None
+    return re.compile(rf"\.(?:{alt})(?!\w)|(?<![\w.])(?:{alt})[ \t]*:(?!:)")
+
+
+def member_lines(s: Span, pat: re.Pattern[str]) -> list[int]:
+    """Member uses: the file lines of `s` where `pat` matches, ascending, each once. One scan; each
+    line number is counted on from the previous match, so the cost is linear in the text at any hit count."""
+    out: list[int] = []
+    line, last = s.start, 0
+    for m in pat.finditer(s.text):
+        line += s.text.count("\n", last, m.start())
+        last = m.start()
+        if not out or out[-1] != line:
+            out.append(line)
+    return out
+
+
 def build_context(
     idx: Index,
     *,
@@ -433,8 +587,17 @@ def build_context(
     budget: int = 1024,
     count: Callable[[str], int] = estimate_tokens,
     extra_seeds: Iterable[tuple[str, int]] = (),
+    on_decision: Callable[[int, tuple[str, int], str, int, int | None], None] | None = None,
 ) -> Context:
-    """Choose and render spans for a failure, within `budget` tokens including headers."""
+    """Choose and render spans for a failure, within `budget` tokens including headers.
+
+    `on_decision`, if given, is called once per candidate in rank order with (rank from 1, span key,
+    decision, tokens packed before it, its tokens or None if never costed); it changes nothing in the
+    result. A candidate shown as parts is reported once, as
+    'parts: K chosen, U units, owner B bytes' with the parts' tokens.
+    An import block packed right after its file's first editable span or part
+    is reported then, out of rank order, as 'whole, imports of a file being edited'.
+    """
     scored: dict[tuple[str, int], tuple[int, str, Span, int | None]] = {}  # key -> (score, why, span, focus line)
 
     def offer(s: Span, score: int, why: str, focus: int | None = None) -> None:
@@ -454,6 +617,7 @@ def build_context(
     if t is not None:
         offer(t, S_TEST, "the failing test")
 
+    frame_at: dict[tuple[str, int], list[int]] = {}  # span key -> its frame lines
     fr = frames(traceback, idx.root) + list(extra_seeds)
     resolved = 0
     for i, (path, line) in enumerate(fr):
@@ -461,6 +625,7 @@ def build_context(
         if s is None:
             continue
         resolved += 1
+        frame_at.setdefault(s.key, []).append(line)
         innermost = i == len(fr) - 1
         offer(s, S_INNERMOST if innermost else S_FRAME - (len(fr) - 1 - i),
               "raised here" if innermost else f"traceback frame, line {line}", line)
@@ -594,6 +759,30 @@ def build_context(
                     if h.kind == "module":
                         offer(h, module_score(h.path), "module code of a file a seed imports")
 
+    # Lazy: the context package stays importable on its own.
+    from pca.agent.features import enabled as _feature_on
+    # Member uses (Rust): a candidate that reads a member the failing test's flags name ranks at
+    # least S_USES, keeping a higher score with its reason and focus; its reading lines are part evidence.
+    uses_at: dict[tuple[str, int], list[int]] = {}  # span key -> its lines that read a member of M
+    lifted: set[tuple[str, int]] = set()  # keys raised to S_USES by member uses
+    # Owner span key -> its member units (syntax.parts), for this build only: each owner is parsed once.
+    units_of: dict[tuple[str, int], list[tuple[int, int, str]]] = {}
+    msyn: Any = for_name(idx.lang).syntax() if idx.lang != "python" else None
+    if msyn is not None and t is not None and all(
+            hasattr(msyn, f) for f in ("parts", "string_match", "is_cli_struct", "test_strings")):
+        cands = [v[2] for v in scored.values() if not TEST_PATH.search(v[2].path)]
+        members, owners = evidence_members(cands, msyn.test_strings(t.text), msyn, cache=units_of)
+        pat = member_pattern(members)
+        if pat is not None:
+            for s in cands:
+                if s.key in owners or s.kind not in ("function", "method") or not (hit := member_lines(s, pat)):
+                    continue
+                uses_at[s.key] = hit
+                score, why, _, focus = scored[s.key]
+                if score < S_USES:
+                    scored[s.key] = (S_USES, f"reads a member the failing test names, line {hit[0]}", s, focus)
+                    lifted.add(s.key)
+
     # Pack greedily, best first; ties broken by position so the result is deterministic.
     order = sorted(scored.values(), key=lambda v: (-v[0], v[2].path, v[2].start))
     chosen: list[Chosen] = []
@@ -601,28 +790,107 @@ def build_context(
     dropped_spans: list[Span] = []
     used = 0
     readonly_used = 0  # tokens spent on test spans, all of them together
-    # Lazy: the context package stays importable on its own.
-    from pca.agent.features import enabled as _feature_on
     zoom = _feature_on("zoom-signatures")
+    psyn: Any = for_name(idx.lang).syntax() if idx.lang != "python" else None
+    if psyn is not None and not all(
+            hasattr(psyn, f) for f in ("parts", "string_match", "is_cli_struct", "test_strings")):
+        psyn = None  # only Rust's syntax module has member units and test strings
+    part_strings = psyn.test_strings(t.text) if psyn is not None and t is not None else []
+    have_parts = False  # once a part is chosen, every language checks overlaps against it
+    # Imports follow: path -> its import-block candidates as (rank, span), in rank order.
+    imports_of: dict[str, list[tuple[int, Span]]] = {}
+    for r, v in enumerate(order, 1):
+        if v[2].kind == "imports":
+            imports_of.setdefault(v[2].path, []).append((r, v[2]))
+    followed: set[tuple[str, int]] = set()  # keys of import blocks packed by follow_imports
     full_budget = budget
     if zoom:  # the spans pack into the rest; the signatures get the reserve plus whatever the spans left
         budget = full_budget - int(full_budget * ZOOM_RESERVE)
     # TS/JS spans nest (`proto.tz = function` inside its plugin's <module> span); two overlapping
     # editable spans would make the patch builder refuse the pair ("EDIT a and EDIT b overlap").
-    for score, why, s, focus in order:
+    def decide(rank: int, s: Span, decision: str, before: int, tokens: int | None) -> None:
+        if on_decision is not None:
+            on_decision(rank, s.key, decision, before, tokens)
+
+    def pick_parts(s: Span, score: int, why: str) -> tuple[list[Chosen], int]:
+        """The parts of `s` that fit in what is left, best evidence first, and
+        how many member units `s` has. ([], n) when `s` has no evidence or none of its parts fits."""
+        units: list[tuple[int, int, str]] = []
+        if psyn is not None and s.kind == "class":
+            got = units_of.get(s.key)
+            if got is None:
+                got = units_of[s.key] = psyn.parts(s.text, s.start)
+            units = got
+        found = part_evidence(s, units, [*frame_at.get(s.key, ()), *uses_at.get(s.key, ())], part_strings, psyn)
+        if not found:
+            return [], len(units)
+        lines = physical_lines(s.text)
+        pwhy = f"{why}; part of {s.name} {s.start}-{s.end}, an EDIT replaces only these lines"
+        out: list[Chosen] = []
+        spent = 0
+        for a, b, lo, hi, name in found:
+            for x, y in dict.fromkeys(((a, b), (lo, hi))):  # with the margin, then without it
+                if any(c.span.path == s.path and c.start <= y and x <= c.end for c in chosen + out):
+                    continue
+                text = "".join(lines[x - s.start:y - s.start + 1])
+                tok = count(_chunk(s.path, x, y, name, pwhy, text, lang=idx.lang))
+                if used + spent + tok <= budget:
+                    out.append(Chosen(Span(s.path, "part", name, x, y, text), score, pwhy, text, x, y,
+                                      tok, part=True, owner=s))
+                    spent += tok
+                    break
+        return out, len(units)
+
+    def follow_imports(path: str, now: int) -> None:
+        """Pack `path`'s import blocks right after its first editable span or part
+        (chosen at rank `now`), each whole if it fits; one that does not fit, overlaps a chosen span or was
+        already decided stays at its own rank, as before."""
+        nonlocal used
+        for r, h in imports_of.pop(path, []):
+            if r <= now or any(c.span.path == h.path and c.start <= h.end and h.start <= c.end for c in chosen):
+                continue
+            cost = count(_chunk(h.path, h.start, h.end, h.name, FOLLOW_WHY, h.text, lang=idx.lang))
+            if used + cost > budget:
+                continue
+            before_h = used
+            chosen.append(Chosen(h, scored[h.key][0], FOLLOW_WHY, h.text, h.start, h.end, cost))
+            used += cost
+            followed.add(h.key)
+            decide(r, h, f"whole, {FOLLOW_WHY}", before_h, cost)
+
+    for rank, (score, why, s, focus) in enumerate(order, 1):
+        before = used
+        if s.key in followed:
+            continue  # packed by follow_imports, and reported then
         inside: list[Chosen] = []  # whole chosen spans `s` contains: it replaces them if it fits
-        if not_python:
+        if not_python or have_parts:
             over = [c for c in chosen if c.span.path == s.path and not c.truncated
                     and c.span.start <= s.end and s.start <= c.span.end]
             outer = [c for c in over if not (s.start <= c.span.start and c.span.end <= s.end)]
             if outer:
                 inner = all(c.span.start <= s.start and s.end <= c.span.end for c in outer)
-                dropped.append((_label(s), "inside a chosen span" if inner else "overlaps a chosen span"))
+                reason = "inside a chosen span" if inner else "overlaps a chosen span"
+                dropped.append((_label(s), reason))
+                decide(rank, s, "dropped: " + reason, before, None)
                 continue
             inside = over
         folded = elide(s)
         shown, swhy = (folded, why + ", docstring folded") if folded is not None else (s.text, why)
         cost = count(_chunk(s.path, s.start, s.end, s.name, swhy, shown, lang=idx.lang))
+        # A big lifted reader is shown as the parts around its reading
+        # lines, even when it fits whole (READER_SHARE). A small one, or one with no part that fits, goes on below.
+        if s.key in lifted and cost > int(budget * READER_SHARE):
+            got, units = pick_parts(s, score, why)
+            if got:
+                chosen += got
+                tok = sum(c.tokens for c in got)
+                used += tok
+                have_parts = True
+                decide(rank, s, f"parts: {len(got)} chosen, {units} units, owner {len(s.text.encode())} bytes",
+                       before, tok)
+                if imports_of:
+                    follow_imports(s.path, rank)
+                continue
         # The share is for ALL read-only spans together, not per test: three failing tests at a
         # quarter each took three quarters of 4,096 tokens on humanize 0f5d294 and pushed out the
         # helpers the fix edits (results/12).
@@ -642,12 +910,14 @@ def build_context(
                 chosen.append(Chosen(s, score, wwhy, text, a, b, tok, truncated=True))
                 used += tok
                 readonly_used += tok
+                decide(rank, s, "window", before, tok)
                 continue
         if is_test and cost > max(cap, 0) and chosen:
             # Over the read-only share and too small to window usefully: its failing cases are in
             # the FAILING section already. The first test chosen always gets in, so the model sees
             # how the code under test is called.
             dropped.append((_label(s), "read-only share spent"))
+            decide(rank, s, "dropped: read-only share spent", before, cost)
             continue
         freed = sum(c.tokens for c in inside)
         if used - freed + cost <= budget:
@@ -660,7 +930,22 @@ def build_context(
             chosen.append(Chosen(s, score, swhy, shown, s.start, s.end, cost, elided=folded is not None))
             used += cost
             readonly_used += cost if is_test else 0
+            decide(rank, s, f"whole, replaced {len(inside)} contained" if inside else "whole", before, cost)
+            if imports_of and not is_test and s.kind != "imports":
+                follow_imports(s.path, rank)
             continue
+        if not is_test:
+            got, units = pick_parts(s, score, why)
+            if got:
+                chosen += got
+                tok = sum(c.tokens for c in got)
+                used += tok
+                have_parts = True
+                decide(rank, s, f"parts: {len(got)} chosen, {units} units, owner {len(s.text.encode())} bytes",
+                       before, tok)
+                if imports_of:
+                    follow_imports(s.path, rank)
+                continue
         if score >= S_FRAME and focus is not None:
             wwhy = why + ", windowed"
             # Header and separator cost, charged before the window is sized.
@@ -672,9 +957,11 @@ def build_context(
                 if used + tok <= budget:
                     chosen.append(Chosen(s, score, wwhy, text, a, b, tok, truncated=True))
                     used += tok
+                    decide(rank, s, "window", before, tok)
                     continue
         dropped.append((_label(s), "budget"))
         dropped_spans.append(s)
+        decide(rank, s, "dropped: budget", before, cost)
 
     chosen.sort(key=lambda c: (c.span.path, c.start))
     # Ids are 1-based in render order; the loop's edit format refers to spans by them.

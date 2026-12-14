@@ -1,0 +1,14 @@
+{
+ "about": "Phase 9 gate (PLAN.md, Phase 9). keep: the dev ids the oracle delivered in its latest runs, re-measured 2026-12-09 at HEAD 23bac85 by .orchestrate/phase9/measure/fixsites.py. gain: the two fd Opts items phase 9 must deliver. Read by `pca eval recall|oracle --expect`.",
+ "keep": {
+  "v1": ["humanize-08cf2c3", "humanize-0a06a3d", "humanize-0f5d294", "humanize-11e62ee", "humanize-318888d",
+         "humanize-38c9968", "humanize-392aef7", "humanize-6d89dfa", "humanize-7574e0c", "humanize-823ad60",
+         "humanize-906a38c", "humanize-9627694", "humanize-984526c", "humanize-a47a89e", "humanize-a79fb3a",
+         "humanize-b48b37b", "humanize-ba532d9", "humanize-c2c410c", "humanize-ca892b3", "humanize-d7f5dc5",
+         "humanize-e46732e", "humanize-ffdf407"],
+  "v2-ts": ["cheerio-0aecc7c", "cheerio-0f10a16", "cheerio-87ae2f3", "cheerio-d44af0f", "dayjs-361be5c",
+            "dayjs-4f45012", "dayjs-5470a15", "dayjs-a9d7d03"],
+  "v2-rust": ["fd-ed47664", "insta-24f32aa"]
+ },
+ "gain": {"v2-rust": ["fd-8e7a1ab", "fd-cffdbfe"]}
+}
