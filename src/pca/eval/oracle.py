@@ -25,10 +25,11 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pca.context.spans import ELIDED, fence_for
+from pca.context.spans import ELIDED, FENCE_TAGS, fence_for
 from pca.eval import labelled as L
-from pca.lang import for_name
-from pca.sandbox.verify import TEST_PATH
+from pca.lang import for_name, is_test_path
+
+FENCE_LANG = {tag: lang for lang, tag in FENCE_TAGS.items()}  # 'ts' -> 'typescript'
 
 # The path and the name may contain spaces (P5): the path runs to the last ":a-b ", the name to "  (".
 _HDR = re.compile(r"^\[(\d+)\] (.+):(\d+)-(\d+) (.+?)  \((.*)\)$")
@@ -44,10 +45,11 @@ class Shown:
     name: str
     why: str
     text: str
+    lang: str = "python"  # from the span's own fence (```ts -> typescript)
 
     @property
     def editable(self) -> bool:
-        return ", windowed" not in self.why and not TEST_PATH.search(self.path)
+        return ", windowed" not in self.why and not is_test_path(self.path, self.lang)
 
     @property
     def folded(self) -> bool:
@@ -75,7 +77,7 @@ def parse_spans(prompt: str) -> list[Shown]:
     out, i = [], 0
     while i < len(lines):
         m = _HDR.match(lines[i])
-        f = re.match(r"^(`{3,})(?:python|ts|rust)\s*$", lines[i + 1]) if m and i + 1 < len(lines) else None
+        f = re.match(r"^(`{3,})(python|ts|rust)\s*$", lines[i + 1]) if m and i + 1 < len(lines) else None
         if m and f:
             close = re.compile(rf"^ {{0,3}}`{{{len(f.group(1))},}}\s*$")
             j, body = i + 2, []
@@ -83,7 +85,7 @@ def parse_spans(prompt: str) -> list[Shown]:
                 body.append(lines[j])
                 j += 1
             out.append(Shown(int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(4)), m.group(5),
-                             m.group(6), "\n".join(body)))
+                             m.group(6), "\n".join(body), FENCE_LANG[f.group(2)]))
             i = j + 1
             continue
         i += 1
@@ -338,6 +340,7 @@ def expect_verdict(shown: set[str], ran: set[str], path: str | Path, set_name: s
 def cmd_oracle(a: argparse.Namespace, log) -> tuple[dict, int]:
     """`pca eval oracle`: the loop with the oracle on every item of a split, of v1 or of `--set NAME`
     (D6). Each record carries the set, split, language and image key, and the run's evidence (D3)."""
+    from pca import rundir
     from pca.agent.bridge import ContainerVerifier, VerifierUnavailable
     from pca.agent.env import suite_args
     from pca.agent.loop import fix
@@ -387,7 +390,7 @@ def cmd_oracle(a: argparse.Namespace, log) -> tuple[dict, int]:
             continue
         tags = store.run_tags(item, set_name, a.split, getattr(verifier, "image", None))
         oracle = Oracle(item, checkout)
-        run_dir = RUNS_ROOT / f"oracle-{item.id}-{time.strftime('%Y%m%d-%H%M%S')}"
+        run_dir = Path(rundir.reserve(RUNS_ROOT, f"oracle-{item.id}-{time.strftime('%Y%m%d-%H%M%S')}"))
         try:
             r = fix(str(checkout), item.selector, oracle, verifier, str(run_dir), max_attempts=2,
                     budget=a.budget, suite=suite_args(str(checkout)), log=lambda m, i=item.id: log(f"[{i}] {m}"))

@@ -19,6 +19,8 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
+from pca.agent import receipt as R
+from pca.agent import snapshot
 from pca.agent.bridge import VerifierUnavailable, protect_patch
 from pca.agent.edits import _diff, build_patch, parse_creates, parse_edits
 from pca.agent.loop import (
@@ -119,9 +121,12 @@ class CallBudget:
 
 def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None, attempts_per_node=2,
               calls: CallBudget | None = None, reports: dict | None = None,
-              log=lambda m: None) -> Callable[[StepInput], StepResult]:
+              log=lambda m: None, deadline: float | None = None,
+              start: dict[str, str] | None = None) -> Callable[[StepInput], StepResult]:
     """`calls`: a budget shared by every node. Once it is spent, a node is left as it was without asking the model,
-    and the check node decides -- a budget, not an error."""
+    and the check node decides -- a budget, not an error. `start`: the run's start manifest
+    (pca.agent.snapshot.take), every build_patch's `base`, so no node can patch over a change it did not make.
+    (Not named `base`: the step below already has a local `base`, the unpatched report.)"""
     cache: dict[str, object] = {}
     lang = for_repo(repo)  # the prompt's wording: the repository's language, as in the plain loop
 
@@ -166,11 +171,20 @@ def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None,
         log(f"{node_id}: the attempt budget is spent ({calls.limit} model calls)")
         return f"the attempt budget is spent ({calls.limit} model calls) after {tried} attempt(s) here; left as it was"
 
+    def past_deadline() -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
+    def deadline_spent(node_id: str, tried: int) -> str:
+        log(f"{node_id}: the run's deadline has passed")
+        return f"the run's deadline has passed after {tried} attempt(s) here; left as it was"
+
     def step(inp: StepInput) -> StepResult:
         if any(nd.kind == "check" for nd in inp.nodes):
             return check_step(inp)
         if calls is not None and not calls.left():  # nothing to spend: not even a container run for the base
             return StepResult(True, {}, 0, budget_spent(inp.nodes[0].id, 0))
+        if past_deadline():  # H4: no new attempt after the deadline, not even the base run
+            return StepResult(True, {}, 0, deadline_spent(inp.nodes[0].id, 0))
         base = verify(overlay_diff(repo, inp.files), selector)
         if base.ok:
             return StepResult(True, {}, 0, "already passing: nothing to change at this site")
@@ -179,6 +193,8 @@ def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None,
         for k in range(1, attempts_per_node + 1):
             if calls is not None and not calls.left():
                 return StepResult(True, {}, tokens, budget_spent(inp.nodes[0].id, k - 1))
+            if past_deadline():
+                return StepResult(True, {}, tokens, deadline_spent(inp.nodes[0].id, k - 1))
             n = inp.retry * attempts_per_node + k
             nodeid = nodeid_from_junit(base.failures[0].test, repo) if base.failures else ""
             trace = "\n".join(f.text for f in base.failures)
@@ -199,7 +215,8 @@ def make_step(repo, selector, propose, verifier, *, suite=None, suite_base=None,
                 calls.spend()
             answer = got if isinstance(got, str) else got.text
             tokens += getattr(got, "prompt_tokens", 0) + getattr(got, "completion_tokens", 0)
-            pr = build_patch(repo, ctx.chosen, parse_edits(answer), overlay=inp.files, creates=parse_creates(answer))
+            pr = build_patch(repo, ctx.chosen, parse_edits(answer), overlay=inp.files, creates=parse_creates(answer),
+                             base=start)
             if not pr.ok and pr.detail.startswith("the edits change nothing"):
                 log(f"{inp.nodes[0].id} attempt {k}: no change needed")
                 return StepResult(True, {}, tokens, "no change needed at this site (the model kept it as it was)")
@@ -242,7 +259,8 @@ def cochange_questions(repo: str, plan, *, db_path: str | None = None, min_commi
     files in the plan, but are not in it, become questions shown with the plan -- never silent nodes. Empty for
     a repository without git history, or when the index cannot be read."""
     from pca.index.project import ProjectIndex
-    from pca.sandbox.verify import TEST_PATH
+    from pca.lang import detect, is_test_path
+    lang = detect(repo)
     planned = {n.path for n in plan.nodes if n.path}
     out: list[str] = []
     try:
@@ -253,7 +271,7 @@ def cochange_questions(repo: str, plan, *, db_path: str | None = None, min_commi
                 # Test files co-change with their code all the time (humanize: time.py with tests/test_time.py in
                 # 25 commits) but are the oracle here, never part of a fix: naming them would be noise.
                 with_it = [f"{p} ({n} commits)" for p, n in pi.cochanged(path, k + 3)
-                           if n >= min_commits and p not in planned and not TEST_PATH.search(p)][:k]
+                           if n >= min_commits and p not in planned and not is_test_path(p, lang)][:k]
                 if with_it:
                     out.append(f"{path} usually changes together with {', '.join(with_it)}: should they change too?")
         finally:
@@ -273,50 +291,39 @@ def usable_suite_base(report) -> bool:
     return report is not None and report.status in ("pass", "fail", "error")
 
 
-def snapshot_preimages(repo: str, run_dir: str) -> dict[str, str]:
-    """sha256 of every non-ignored source file as the run starts; written once, read back on a resume."""
-    from pca.sandbox.verify import IGNORE
-    path = os.path.join(run_dir, "preimages-start.json")
-    if os.path.exists(path):
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
-    is_source = for_repo(repo).is_source
-    out: dict[str, str] = {}
-    for dirpath, dirnames, filenames in os.walk(repo):
-        ignored = IGNORE(dirpath, dirnames + filenames)
-        dirnames[:] = sorted(d for d in dirnames if d not in ignored)
-        for f in filenames:
-            if f in ignored:
-                continue
-            p = os.path.join(dirpath, f)
-            rel = os.path.relpath(p, repo).replace(os.sep, "/")
-            if is_source(rel):
-                out[rel] = hashlib.sha256(Path(p).read_bytes()).hexdigest()
-    _write(path, json.dumps(out, indent=2, sort_keys=True))
-    return out
+def finish_run(run_dir: str, repo: str, selector, summary, start: dict[str, str] | None,
+               extra: dict | None = None, *, receipt: Callable[[str], dict]) -> tuple[str, str]:
+    """Write the run's outcome. A fix is refused if a file it changes is no longer what the run started from.
 
-
-def finish_run(run_dir: str, repo: str, selector, summary, start: dict[str, str],
-               extra: dict | None = None) -> tuple[str, str]:
-    """Write the run's outcome. A fix is refused if a file it changes is no longer what the run started from."""
+    `receipt(patch)` gives the producer's part of the receipt (H1): `producer`, `targets`, `suite_args`,
+    `tier` and `checks`; finish_run adds the patch digest, the pre-images and the base, and writes it as
+    final.json. Required, so no producer can end a run `fixed` without one. A plan whose steps changed no
+    file ends `no_change`, with no final.diff and nothing to promote (A6)."""
     state = {"repo": os.path.abspath(repo), "selector": list(selector), **(extra or {})}
     if summary.status != "finished":
         _write(os.path.join(run_dir, "state.json"), json.dumps({"status": "exhausted", **state}, indent=2))
         return "exhausted", summary.detail or summary.status
+    if not summary.files:
+        detail = "every step passed without changing a file: nothing to promote"
+        _write(os.path.join(run_dir, "state.json"), json.dumps({"status": "no_change", "detail": detail, **state},
+                                                               indent=2))
+        return "no_change", detail
+    known = start or {}  # None: a repository with no supported language, whose start manifest is null (D19)
     for p in sorted(summary.files):
         full = os.path.join(repo, p)
         now = hashlib.sha256(Path(full).read_bytes()).hexdigest() if os.path.exists(full) else None
-        if now != start.get(p):
+        if now != known.get(p):
             detail = f"{p} changed since the run started; nothing written"
             _write(os.path.join(run_dir, "state.json"),
                    json.dumps({"status": "refused", "detail": detail, **state}, indent=2))
             return "refused", detail
     patch = overlay_diff(repo, summary.files)
+    pre = {p: known.get(p) for p in sorted(summary.files)}
+    # Fix F3: the receipt first. receipt.write refuses one for a different patch (D6), and final.diff must stay
+    # the diff final.json names; a crash between the two leaves no final.diff, which promote refuses.
+    R.write(run_dir, R.make(repo=repo, patch=patch, preimages=pre, selector=list(selector), start=start,
+                            **receipt(patch)))
     _write(os.path.join(run_dir, "final.diff"), patch)
-    pre = {p: start.get(p) for p in sorted(summary.files)}
-    _write(os.path.join(run_dir, "final.json"), json.dumps(
-        {"patch_sha256": hashlib.sha256(patch.encode()).hexdigest(), "selector": list(selector),
-         "preimages": pre}, indent=2))
     _write(os.path.join(run_dir, "state.json"), json.dumps({"status": "fixed", **state}, indent=2))
     return "fixed", f"{len(summary.done)} node(s) done"
 
@@ -348,16 +355,22 @@ def _plan_attempts(jpath: str) -> list[Attempt]:
 
 
 def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, max_nodes=6, attempts_per_node=2,
-                  suite=None, max_calls: int | None = None, log=lambda m: None) -> FixResult:
+                  suite=None, max_calls: int | None = None, log=lambda m: None, producer: str = "plan",
+                  deadline: float | None = None, start: dict[str, str] | None = None) -> FixResult:
     """`max_calls`: the most model calls the whole plan may make, across resumes (None: each node's
-    `attempts_per_node` is the only bound)."""
+    `attempts_per_node` is the only bound). `producer` names the caller in the receipt. `start`: the outer
+    run's start manifest (the fallback is given the loop's, D16); None: the plan owns the run and takes it in
+    `run_dir` before its first verifier call (pca.agent.snapshot.take; a resume reads it back)."""
     os.makedirs(run_dir, exist_ok=True)
+    if start is None:
+        start = snapshot.take(repo, run_dir)
     baseline = verifier(None, selector)
     if baseline.ok:
         return FixResult("already_passing", run_dir, [], detail="the tests already pass")
     if baseline.status not in ("fail", "error"):
         return FixResult("baseline_error", run_dir, [], detail=f"{baseline.status}: {baseline.detail}")
     # `suite` is [] for a project with no addopts to carry: that is the whole suite, not "no check".
+    suite_args, suite_seen = suite, None  # what the receipt records, before an unusable baseline turns it off
     suite_base = None
     if suite is not None:  # kept as the loop keeps it: `pca promote` reruns the whole suite against this file
         sb_path = os.path.join(run_dir, "suite-baseline.json")
@@ -366,12 +379,12 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
         else:
             suite_base = verifier(None, suite)
             _write_json(sb_path, suite_base.to_dict())
+        suite_seen = suite_base
     suite_note = None
     if suite_base is not None and not usable_suite_base(suite_base):
         suite_note = f"off: baseline {suite_base.status}"
         log(f"the whole-suite baseline is unusable ({suite_base.status}): checking the selected tests only")
         suite_base, suite = None, None
-    start = snapshot_preimages(repo, run_dir)
     nodeid = nodeid_from_junit(baseline.failures[0].test, repo) if baseline.failures else ""
     trace = "\n".join(f.text for f in baseline.failures)
     plan = plan_fix(index(repo), selector=list(selector), nodeid=nodeid, traceback=trace,
@@ -387,7 +400,7 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
     reports: dict = {}
     summary = run_plan(plan, make_step(repo, selector, propose, verifier, suite=suite, suite_base=suite_base,
                                        attempts_per_node=attempts_per_node, calls=calls, reports=reports,
-                                       log=log),
+                                       log=log, deadline=deadline, start=start),
                        jpath, workers=1, max_failures=2, max_size=1,
                        # An outage stops the run (and an eval batch) instead of being scored as a failure,
                        # exactly as the plain loop does: "the model could not" and "the server was off"
@@ -397,12 +410,20 @@ def fix_with_plan(repo, selector, propose, verifier, run_dir, *, budget=2048, ma
     extra = {"suite_check": suite_note} if suite_note else {}
     if calls is not None:
         extra["model_calls"] = {"limit": calls.limit, "spent": calls.spent}
-    status, detail = finish_run(run_dir, repo, selector, summary, start, extra=extra or None)
-    patch = Path(run_dir, "final.diff").read_text() if status == "fixed" else ""
-    after = reports.get("check")
-    if patch and after is None:  # a plan resumed past its check node: verify the final patch once
-        after = verifier(patch, selector)
     lang = for_repo(repo)
+    after = reports.get("check")
+    targets = targets_of(baseline, selector)
+
+    def receipt(patch: str) -> dict:
+        nonlocal after
+        if after is None:  # a plan resumed past its check node: verify the final patch once
+            after = verifier(patch, selector)
+        ev = _evidence("fixed", selector, baseline, after, patch, nodeid=lambda n: lang.nodeid(n, repo))
+        return {"producer": producer, "targets": targets, "suite_args": suite_args, "tier": tier_of(ev),
+                "checks": [R.tests_check(selector, targets), R.suite_entry(suite_args, suite_seen)]}
+
+    status, detail = finish_run(run_dir, repo, selector, summary, start, extra=extra or None, receipt=receipt)
+    patch = Path(run_dir, "final.diff").read_text() if status == "fixed" else ""
     evidence = _evidence(status, selector, baseline, after, patch, nodeid=lambda n: lang.nodeid(n, repo))
     tier, checked_by = tier_of(evidence), checked_by_of(evidence)
     regression = {"checked": suite_base is not None, "regressed_attempts": []}
@@ -420,7 +441,8 @@ FALLBACK_NODES = 3  # the plan after an exhausted loop, the default: 10/22 at 3 
 
 
 def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4, budget=2048, suite=None,
-                  resume=False, max_nodes=6, attempts_per_node=2, log=lambda m: None) -> FixResult:
+                  resume=False, max_nodes=6, attempts_per_node=2, log=lambda m: None,
+                  deadline: float | None = None) -> FixResult:
     """multi-node-fallback: the plain loop; only when it ends `exhausted`, `fix_with_plan` on the same repository,
     in RUN/plan, with the rest of the run's attempt budget.
 
@@ -454,7 +476,7 @@ def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4,
         settings = {"max_nodes": max_nodes, "attempts_per_node": attempts_per_node}
         _write_json(settings_path, settings)
     r = fix(repo, selector, propose, verifier, run_dir, max_attempts=max_attempts, budget=budget, suite=suite,
-            resume=resume, log=log)
+            resume=resume, log=log, deadline=deadline)
     if r.status != "exhausted":
         return r
     state_path = os.path.join(run_dir, "state.json")
@@ -484,12 +506,19 @@ def fix_then_plan(repo, selector, propose, verifier, run_dir, *, max_attempts=4,
         r.fallback = {**info, "plan_max_calls": left, "plan_status": "skipped",
                       "plan_detail": "no attempt budget left for a plan"}
         return r
+    elif not fb and deadline is not None and time.monotonic() >= deadline:  # H4: no plan starts after it
+        r.best = best
+        r.fallback = {**info, "plan_max_calls": left, "plan_status": "skipped",
+                      "plan_detail": "the run's deadline passed before a plan could start"}
+        return r
     else:
         log(f"fallback  the loop is exhausted after {len(r.attempts)} attempt(s): a plan of up to {settings['max_nodes']} "
             f"node(s), with {left} model call(s) left, in {sub}")
         point("running")
         p = fix_with_plan(repo, selector, propose, verifier, sub, budget=budget,
-                          max_nodes=settings["max_nodes"], attempts_per_node=settings["attempts_per_node"], suite=suite, max_calls=left, log=log)
+                          max_nodes=settings["max_nodes"], attempts_per_node=settings["attempts_per_node"], suite=suite, max_calls=left, log=log,
+                          producer="fallback", deadline=deadline,
+                          start=snapshot.take(repo, run_dir))  # the loop's start, read back (D16)
         point(p.status, p.detail)
         status, detail = p.status, p.detail
     limit, spent = left, 0

@@ -128,7 +128,7 @@ def _run_killed_pca(item, checkout, model, out_dir, kill_after_s, timeout_s, pca
     except ValueError:
         data = {}
     raw = data.get("final_patch") or "" if data.get("status") == "fixed" else ""
-    patch, _ = R.split_patch(raw)
+    patch, _ = R.split_patch(raw, R.patch_filter(checkout))
     (out_dir / "patch.diff").write_text(patch)
     score = R.score_patch(checkout, item.selector, patch)
     return _row("pca", model, item, kill_after_s, bool(score["fixed"]),
@@ -205,7 +205,7 @@ def run_killed(agent: str, item, checkout: Path, model: str, out_dir: Path, *, k
     if timed_out:
         return finish(False, "timed out after resume", score={"fixed": False, "selected": "timed out"})
     after = R._tree(host_git, work, out_dir / "after.idx")
-    patch, _ = R.split_patch(R.diff_trees(host_git, base, after))
+    patch, _ = R.split_patch(R.diff_trees(host_git, base, after), R.patch_filter(checkout))
     (out_dir / "patch.diff").write_text(patch)
     score = R.score_patch(checkout, item.selector, patch)
     return finish(bool(score["fixed"]),
@@ -228,7 +228,8 @@ def cmd_kill(a, log) -> tuple[dict, int]:
     by_id = {i.id: i for i in L.load_all(split="dev")}
     recs = [r for r in store.latest(store.load()) if r["kind"] == "rival" and r.get("model") == a.model
             and r.get("fixed") is True]
-    out_root = RUNS_ROOT / f"kill-{a.model.replace(':', '_')}-{time.strftime('%Y%m%d-%H%M%S')}"
+    from pca import rundir
+    out_root = Path(rundir.reserve(RUNS_ROOT, f"kill-{a.model.replace(':', '_')}-{time.strftime('%Y%m%d-%H%M%S')}"))
     rows: list[dict] = []
     summary: dict[str, dict] = {}
     for name in names:

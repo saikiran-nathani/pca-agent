@@ -166,6 +166,9 @@ def check_pytest_timeout_is_active() -> Result:
     if importlib.util.find_spec("pytest_timeout") is None:
         return Result("pytest-timeout active", False, "not installed; `timeout = 120` is inert")
     proc = _run(sys.executable, "-m", "pytest", "--version", "--version")
+    if proc.returncode != 0:  # H4: output from a command that failed is not evidence of anything
+        tail = " / ".join((proc.stderr or proc.stdout).strip().splitlines()[-2:])
+        return Result("pytest-timeout active", False, f"pytest --version exited {proc.returncode}: {tail}")
     loaded = "timeout" in (proc.stdout + proc.stderr)
     return Result(
         "pytest-timeout active",
@@ -190,6 +193,17 @@ def check_collected_test_count() -> Result:
     elif node_ids := [ln for ln in out.splitlines() if "::" in ln]:
         n = len(node_ids)
 
+    if proc.returncode != 0:
+        # H4 (review C2, design review D14): the exit status is read before any count. pytest prints
+        # "921 tests collected, 1 error" and exits 2 when a module fails to import; a collector that failed
+        # with output nothing parses is the same failure. The gate fails whatever the output says.
+        tail = " / ".join((out or proc.stderr).strip().splitlines()[-2:])
+        counted = f", {n} collected" if n is not None else ""
+        return Result(
+            "collected test count",
+            False,
+            f"pytest --collect-only exited {proc.returncode}{counted}: {tail}",
+        )
     if n is None:
         tail = (out or proc.stderr).strip().splitlines()[-3:]
         return Result(

@@ -38,7 +38,7 @@ from pathlib import Path
 from pca.context.spans import Chosen, Context, Span, build_context, index
 from pca.eval import labelled as L
 from pca.eval.oracle import Oracle, expect_verdict, load_expect, parse_spans
-from pca.sandbox.verify import TEST_PATH
+from pca.lang import is_test_path
 
 FAILURES_FROM = "item.baseline_failures (harvested)"
 
@@ -52,11 +52,11 @@ def _doc_lines(c: Chosen) -> set[int]:
     return set(range(first, last + 1))
 
 
-def visible(chosen: list[Chosen]) -> dict[str, set[int]]:
-    """Original line numbers the model can see AND rewrite, per file."""
+def visible(chosen: list[Chosen], lang: str) -> dict[str, set[int]]:
+    """Original line numbers the model can see AND rewrite, per file (`lang`: the index's language)."""
     out: dict[str, set[int]] = {}
     for c in chosen:
-        if c.truncated or TEST_PATH.search(c.span.path):
+        if c.truncated or is_test_path(c.span.path, lang):
             continue
         out.setdefault(c.span.path, set()).update(set(range(c.start, c.end + 1)) - _doc_lines(c))
     return out
@@ -249,7 +249,7 @@ def score(item: L.Item, checkout: str | Path, budget: int, *, attempts: int = 1,
     docs = {p: doc_lines_of(checkout, p, hs) for p, hs in by_path.items()}
     blanks = {h.path: blank_lines_of(checkout, h.path) for h in hunks}
     code = [h for h in hunks if not doc_only(h, docs[h.path])]
-    vis = visible(ctx.chosen)
+    vis = visible(ctx.chosen, idx.lang)
     # A folded docstring whose def line is visible and deleted is deletable with it (the patch builder
     # accepts a rewrite that removes the function without the marker).
     for c in ctx.chosen:

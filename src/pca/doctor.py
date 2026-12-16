@@ -91,16 +91,22 @@ def image_stamp(run: Callable[..., Any], tag: str) -> tuple[bool, str, str]:
 
 
 def check_pca() -> dict:
+    from pca._version import __version__, build_commit
     mode = assets.mode()
-    version = "checkout"
-    if mode != "checkout":
-        try:
-            version = importlib.metadata.version("pca")
-        except importlib.metadata.PackageNotFoundError:
-            version = "unknown"
+    commit = build_commit()
+    try:  # what the installer recorded; None in a checkout run without an install, or a copied package
+        dist = importlib.metadata.version("pca")
+    except importlib.metadata.PackageNotFoundError:
+        dist = None
     py = platform.python_version()
-    data = {"version": version, "python": py, "package": str(assets.PACKAGE), "mode": mode}
-    return _check("pca", True, True, f"pca {version} · Python {py} · {mode} · {assets.PACKAGE}", data)
+    data = {"version": __version__, "commit": commit, "dist_version": dist, "python": py,
+            "package": str(assets.PACKAGE), "mode": mode}
+    # H4: installed metadata that names another version means the package was copied over or half
+    # upgraded: report it, required, rather than print a version that is not the code running.
+    ok = mode == "checkout" or dist is None or dist == __version__
+    detail = (f"pca {__version__} (commit {commit or 'unknown'}) · Python {py} · {mode} · {assets.PACKAGE}"
+              + ("" if ok else f" · installed metadata says {dist}"))
+    return _check("pca", ok, True, detail, data)
 
 
 def check_assets() -> tuple[dict, str | None]:

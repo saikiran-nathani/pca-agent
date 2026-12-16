@@ -58,6 +58,8 @@ MAX_INVOCATIONS = 1000
 # read_outcomes' values, mildest first: one identity reported twice keeps its most severe outcome.
 _SEVERITY = {"passed": 0, "skipped": 1, "failed": 2, "errored": 3}
 
+# TypeScript's own resolution rule for a JavaScript extension in a specifier: the sources it can name.
+_TS_SOURCE_OF = {".js": (".ts", ".tsx"), ".jsx": (".tsx",), ".mjs": (".mts",), ".cjs": (".cts",)}
 TEST_PATH = re.compile(r"(^|/)(__tests__|tests?)/|(^|/)[^/]*\.(test|spec)\.[^/]+$")
 
 # V8:  at fn (/abs/file.ts:3:9)  |  at /abs/file.ts:3:9  |  at async fn (file:///abs/file.mjs:3:9)
@@ -765,7 +767,9 @@ class TypeScriptAdapter(Adapter):
             spec = dotted[2:]
         elif not (dotted.startswith("/") or "/" in dotted.split("@", 1)[-1]) or dotted.startswith(".."):
             return []
-        _base, ext = os.path.splitext(spec)
+        base, ext = os.path.splitext(spec)
+        if ext in _TS_SOURCE_OF:  # NodeNext/ESM: './config.js' names the compiled form of config.ts
+            return [base + e for e in _TS_SOURCE_OF[ext]] + [spec]
         if ext in self.extensions:
             return [spec]
         exts = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")

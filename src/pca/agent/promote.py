@@ -1,6 +1,6 @@
 """Promotion — phase 2.4. The only code in PCA that writes to the user's repository.
 
-    promote(run_dir, verifier=..., selector=...)   final.diff → the real files, all or nothing
+    promote(run_dir, verifier=...)                 final.diff → the real files, all or nothing
     revert(run_dir)                                put the originals back
     recover(run_dir)                               undo a promotion or a revert that did not finish
 
@@ -11,8 +11,10 @@
   hashes recorded by `build_patch`. `git apply` alone would not catch an edit elsewhere in the
   file, and then what lands is not what `verify()` measured;
 * no touched path is a symlink or resolves outside the repository;
-* when the record names the base it was checked on (`base`: `base_sha256` of every source file), the
-  repository still has that base. A change to a file the diff does not touch moved what was checked.
+* when the record names the base it was checked on (`base`: the digest of the run's start manifest,
+  pca.agent.snapshot, taken before the run's first verifier call), the repository's source files still
+  digest to it (`base_sha256`). A change to a file the diff does not touch, made at any time after the run
+  started, moved what was checked.
 
 **Stage, journal, then write.** The diff is applied with `git apply` to copies in a temp dir
 (never `--unsafe-paths`), so a patch that does not apply fails there, with nothing touched. The
@@ -24,12 +26,11 @@ it was, never half-written. A kill cannot be undone in-process, and Ctrl-C delib
 (`KeyboardInterrupt` is not an `Exception`, and an undo is one more thing to interrupt): the
 journal still says `writing`, and `recover()` puts every file back.
 
-**Then the real repository is verified, by the check the run passed and nothing else** (`final.json`
-`checks`): tiers 1 and 2 rerun the recorded test selection (tier 2: every approved identity must pass,
-testfirst.judge_after) and, when the run had a whole-suite baseline, the whole suite against that baseline;
-tier 3 reruns the project's static checks and needs every check it recorded to run and pass. A record
-without `checks` (a loop or plan run) is read the old way: its selector, plus the whole suite when the run
-folder holds `suite-baseline.json`; a static-only run's legacy record reruns the static checks. If they do not pass — the repository moved somewhere the
+**Then the real repository is verified, by the checks the run's receipt says ran and nothing else**
+(`final.json`, pca.agent.receipt): the recorded test selection, every recorded target passing by its own
+outcome (loop.unverified_targets; tier 2: every approved identity, testfirst.judge_after); the whole suite
+with the recorded arguments against the recorded baseline; the static checks by name, every one run and
+passing. A record from before receipts is refused (receipt.ACCEPT_LEGACY_RECORDS). If they do not pass — the repository moved somewhere the
 diff did not touch, or the environment differs — the promotion is reverted and says why. A diff
 that passed in a scratch copy is evidence; the repository passing is the result. Until the check
 passes the journal says `verifying`, not `promoted`, so a verifier that raises (Docker went away)
@@ -59,8 +60,10 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from pca.agent import receipt as R
+from pca.agent import snapshot
 from pca.lang import UnsupportedLanguage, for_repo
-from pca.sandbox.verify import IGNORE, Failure, Report
+from pca.sandbox.verify import Failure, Report
 
 Verifier = Callable[[str | None, list[str] | None], Report]
 Checker = Callable[[str | None], dict]
@@ -132,21 +135,11 @@ def _atomic_write(path: str, data: bytes) -> None:
 
 
 def base_sha256(repo: str) -> str | None:
-    """sha256 over (path, sha256) of every non-ignored file the repository's adapter calls source, sorted by
-    path: the base a check ran on. None when the repository has no supported language."""
-    try:
-        is_source = for_repo(repo).is_source
-    except UnsupportedLanguage:
-        return None
-    h = hashlib.sha256()
-    for dirpath, dirnames, filenames in os.walk(repo):
-        ignored = IGNORE(dirpath, dirnames + filenames)
-        dirnames[:] = sorted(d for d in dirnames if d not in ignored)
-        for f in sorted(filenames):
-            rel = os.path.relpath(os.path.join(dirpath, f), repo).replace(os.sep, "/")
-            if f not in ignored and is_source(rel):
-                h.update(f"{rel}\0{_sha(os.path.join(dirpath, f))}\n".encode())
-    return h.hexdigest()
+    """The digest of the repository's source files now: sha256 over (path, sha256) of every non-ignored file the
+    repository's adapter calls source, in os.walk order (pca.agent.snapshot.digest of snapshot.source_hashes,
+    the same function that digests a run's start manifest into its receipt's `base`). None when the repository
+    has no supported language."""
+    return snapshot.digest(snapshot.source_hashes(repo))
 
 
 def suite_check(report: dict | None, selector: list[str]) -> dict | None:
@@ -197,14 +190,22 @@ def _rerun(check: dict, verifier: Verifier, checker: Checker | None,
            repo: str = "") -> tuple[bool, str, dict]:
     """(passed, what it showed, what to journal) for one recorded check, run on the real repository."""
     if check["kind"] == "static":
+        # Only the checks the receipt names decide (D5): a check it does not name, and the report's overall
+        # status, never do. The container still runs its default set (selecting inside pca.sandbox is not here).
         rep = checker(None) if checker is not None else {"status": "error", "checks": []}
-        ran = [c.get("name") for c in rep.get("checks") or [] if c.get("ran")]
-        missing = [n for n in check.get("names") or [] if n not in ran]
-        ok = rep.get("status") == "pass" and bool(check.get("names")) and not missing
-        why = (f"static checks passed in the real repository: {', '.join(ran)}" if ok else
-               f"static checks {rep.get('status')}" + (f", did not run: {', '.join(missing)}" if missing else "")
+        names = [str(n) for n in check.get("names") or []]
+        seen = {c.get("name"): c for c in rep.get("checks") or [] if isinstance(c, dict)}
+        passed = [n for n in names if seen.get(n, {}).get("ran") and seen[n].get("status") == "pass"]
+        not_run = [n for n in names if n not in passed and not seen.get(n, {}).get("ran")]
+        failed = [f"{n} ({seen[n].get('status')})" for n in names if n not in passed and n not in not_run]
+        ok = bool(names) and not not_run and not failed
+        parts = (([f"did not run: {', '.join(not_run)}"] if not_run else [])
+                 + ([f"did not pass: {', '.join(failed)}"] if failed else []))
+        why = (f"static checks passed in the real repository: {', '.join(passed)}" if ok else
+               "the recorded static checks " + ("; ".join(parts) or "name no check")
                + (f" ({rep.get('detail')})" if rep.get("detail") else ""))
-        return ok, why, {"kind": "static", "status": rep.get("status"), "ran": ran}
+        ran = [c.get("name") for c in rep.get("checks") or [] if isinstance(c, dict) and c.get("ran")]
+        return ok, why, {"kind": "static", "status": rep.get("status"), "ran": ran, "names": names}
     report = verifier(None, check.get("selector") or [])
     entry = {"kind": check["kind"], "status": report.status, "passed": report.passed, "failed": report.failed}
     if check["kind"] == "suite":
@@ -218,10 +219,24 @@ def _rerun(check: dict, verifier: Verifier, checker: Checker | None,
         if ok and flaky:
             why += f"; {describe_flaky(flaky)}"
         return ok, why, entry
+    entry["selector"] = list(check.get("selector") or [])
+    entry["outcomes"] = dict(report.outcomes)
     if check.get("approved"):
         from pca.agent.testfirst import judge_after  # lazy: testfirst imports this module
         verdict = judge_after(report, list(check["approved"]))
         return verdict.ok, verdict.detail, entry
+    # Each recorded target counts only by its own outcome, by the loop's rule (2a, H1): a passing run whose
+    # target was skipped or never ran is not a pass.
+    from pca.agent.loop import describe_targets, unverified_targets  # lazy, as in _suite_worse
+    try:
+        lang = for_repo(repo) if repo else None
+    except UnsupportedLanguage:
+        lang = None
+    nodeid = (lambda n: lang.nodeid(n, repo)) if lang is not None else None
+    unverified = unverified_targets(list(check.get("targets") or []), report, nodeid) if report.ok else {}
+    if unverified:
+        entry["unverified"] = unverified
+        return False, "the selected tests report pass, but " + describe_targets(unverified), entry
     why = report.detail or (report.failures[0].message if report.failures else report.status)
     return report.ok, (f"{report.passed} passed in the real repository" if report.ok
                        else f"{report.status}: {why}"), entry
@@ -275,10 +290,9 @@ def _undo_failed_write(run_dir: str, error: Exception) -> None:
         error.add_note(f"the files written so far were not put back ({r.detail}); run recover() once that is resolved")
 
 
-def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[str] | None = None,
-            checker: Checker | None = None) -> PromoteResult:
-    """`selector` replaces the recorded test selection; `checker` (default: `verifier.check`) runs the static
-    checks a tier-3 record names."""
+def promote(run_dir: str, *, verifier: Verifier | None = None, checker: Checker | None = None) -> PromoteResult:
+    """Replay the receipt's ran checks exactly as recorded: no caller can replace the recorded test selection
+    (D4). `checker` (default: `verifier.check`) runs the static checks a tier-3 record names."""
     jpath = os.path.join(run_dir, JOURNAL)
     if os.path.exists(jpath):
         j = _load(jpath)
@@ -298,13 +312,22 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[st
             patch = fh.read()
     except FileNotFoundError as e:
         return PromoteResult("refused", f"not a finished run: {os.path.basename(e.filename or '')} is missing")
+    except ValueError as e:
+        return PromoteResult("refused", f"the run's record is unreadable: {e}")
+    legacy = isinstance(final, dict) and "receipt" not in final and R.ACCEPT_LEGACY_RECORDS
+    if not legacy:
+        try:
+            R.validate(final if isinstance(final, dict) else {})
+        except R.ReceiptError as e:
+            return PromoteResult("refused", str(e))
     if _sha_bytes(patch.encode()) != final.get("patch_sha256"):
         return PromoteResult("refused", "final.diff does not match the diff that was verified")
 
     repo = state["repo"]
     pre: dict[str, str | None] = final.get("preimages") or {}  # None: the patch creates the file
     if not pre:
-        return PromoteResult("refused", "no pre-image hashes recorded; cannot prove the files are unchanged")
+        return PromoteResult("refused", "the run changed no file: nothing to promote (no pre-image hashes "
+                                        "recorded)")
     files = sorted(pre)
 
     for rel in files:
@@ -315,16 +338,15 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, selector: list[st
             if pre[rel] is None:
                 return PromoteResult("refused", f"{rel} now exists, but the patch creates it; re-run pca fix")
             return PromoteResult("refused", f"{rel} changed since the patch was verified; re-run pca fix")
-    if final.get("base"):
+    if not legacy or final.get("base"):  # fix F2: None (no supported language) is compared too, never skipped
         now = base_sha256(repo)
-        if now != final["base"]:
+        if now != final.get("base"):
             return PromoteResult("refused", f"the repository moved since the patch was checked (base "
-                                            f"{final['base'][:12]}, now {str(now)[:12]}); re-run pca fix")
-    checks = [dict(c) for c in final["checks"]] if "checks" in final else _legacy_checks(run_dir, state, final)
-    if selector is not None:
-        for c in checks:
-            if c["kind"] == "tests":
-                c["selector"] = list(selector)
+                                            f"{str(final.get('base'))[:12]}, now {str(now)[:12]}); re-run pca fix")
+    if R.REFUSE_ON_COMMIT_MOVE and final.get("commit") and R.head_commit(repo) != final["commit"]:
+        return PromoteResult("refused", f"HEAD moved since the patch was checked (was {final['commit'][:12]}); "
+                                        "re-run pca fix")
+    checks = _legacy_checks(run_dir, state, final) if legacy else [dict(c) for c in R.ran(final)]
     if checker is None:
         checker = getattr(verifier, "check", None)
     if verifier is not None and checker is None and any(c["kind"] == "static" for c in checks):

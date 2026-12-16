@@ -227,6 +227,7 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
     from what ran (D3) and never stamped by the legacy rule (D12)."""
     import time
 
+    from pca import rundir
     from pca.agent.env import suite_args
     from pca.agent.loop import fix
     from pca.cli import RUNS_ROOT, model_propose
@@ -298,7 +299,7 @@ def cmd_run(a: argparse.Namespace, log, make_client=None, make_verifier=None) ->
     for item in items:
         checkout = L.checkout_path(item, L.default_root())
         tokens = {"prompt": 0, "completion": 0, "calls": 0}
-        run_dir = RUNS_ROOT / f"eval-{a.model.replace(':', '_')}-{item.id}-{time.strftime('%Y%m%d-%H%M%S')}"
+        run_dir = Path(rundir.reserve(RUNS_ROOT, f"eval-{a.model.replace(':', '_')}-{item.id}-{time.strftime('%Y%m%d-%H%M%S')}"))
         t0 = time.monotonic()
         verifier = None  # stays None when make_verifier raises: the record's image_key is then None
         evidence: dict = {}  # FixResult.evidence (D3); {} for a crash, which the legacy rule makes tier 4

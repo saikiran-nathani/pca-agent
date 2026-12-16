@@ -556,7 +556,7 @@ def test_a_newly_failing_suite_test_that_fails_its_rerun_too_is_still_a_regressi
                              outcomes={FLAKY: "failed"}))
     reg = recheck_flaky(v, "PATCH", base, after, regressions(base, after), _nodeid)
     assert len(v.calls) == 1 and (reg["failing"], reg["flaky"]) == ([FLAKY], []) and regressed(reg)
-    assert describe_regression(reg) == f"1 newly failing: {FLAKY}"
+    assert describe_regression(reg) == f"1 newly failing: {FLAKY}; on its one rerun: 1 failed again: {FLAKY}"
 
 
 def test_a_rerun_that_cannot_show_the_test_passing_keeps_it_a_regression():

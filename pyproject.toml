@@ -1,6 +1,6 @@
 [project]
 name = "pca"
-version = "0.0.0"
+dynamic = ["version"]  # H4: the one source is src/pca/_version.py
 description = "A coding agent built for a model small enough to run on your own machine."
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -26,6 +26,9 @@ build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "pca._version.__version__"}
 
 # Phase 10: the container runner and the Docker recipes ship inside the package. In a checkout pca/_assets/
 # holds two relative links (to scripts/ and docker/); setuptools copies the linked files into the sdist and

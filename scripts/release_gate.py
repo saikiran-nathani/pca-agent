@@ -3,7 +3,8 @@
 
 It copies the tracked and untracked-unignored files to a temp dir, builds an sdist and a wheel
 offline, checks the wheel's five assets and its Requires-Dist, then for each Python (default 3.12
-then 3.14) installs the wheel into a fresh venv and as a uv tool and drives that venv's `pca` by
+then 3.14) installs the wheel into a fresh venv and as a uv tool, checks that the installed metadata,
+`pca --version` and `pca doctor` all name the checkout's version, and drives that venv's `pca` by
 absolute path through `--help`, `doctor --build`, `doctor`, `fix`, `promote` and `revert` on a
 fixture repository, answered by an in-process scripted Ollama-compatible server.
 
@@ -17,6 +18,7 @@ Never downloads unless --online. Stdlib only; never imports pca.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import os
@@ -49,7 +51,7 @@ CALC = "def add(a, b):\n    return a - b\n"
 FIXED = "def add(a, b):\n    return a + b\n"
 TEST_CALC = "from calc import add\n\n\ndef test_add():\n    assert add(2, 3) == 5\n"
 FIXED_CODE = "def add(a, b):\n    return a + b"           # the code inside the scripted EDIT block
-PCA_STEPS = ("help", "doctor-build", "doctor", "fix", "promote", "revert")  # run TMP/venv-VER/bin/pca
+PCA_STEPS = ("help", "version", "doctor-build", "doctor", "fix", "promote", "revert")  # TMP/venv-VER/bin/pca
 
 
 class StepFailed(Exception):
@@ -95,9 +97,38 @@ def copy_tree(repo: Path, dst: Path, rels: list[str]) -> int:
     return n
 
 
-def wheel_problems(wheel: Path, root: Path, dependencies: list[str]) -> list[str]:
+def project_version(root: Path) -> str:
+    """`__version__` from ROOT/src/pca/_version.py, read without importing it (H4: the one source)."""
+    for node in ast.parse((root / "src" / "pca" / "_version.py").read_text()).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "__version__" for t in node.targets):
+            return str(ast.literal_eval(node.value))
+    raise ValueError(f"no __version__ in {root / 'src' / 'pca' / '_version.py'}")
+
+
+def version_problems(wheel: Path, zf: zipfile.ZipFile, version: str) -> list[str]:
+    """H4 (review C1): the wheel's file name, its METADATA and its pca/_version.py all name `version`,
+    and it is not the 0.0.0 placeholder."""
+    problems: list[str] = []
+    if version == "0.0.0":
+        problems.append("version 0.0.0 is the placeholder, not a release")
+    if not wheel.name.startswith(f"pca-{version}-"):
+        problems.append(f"wheel {wheel.name} is not version {version}")
+    names = set(zf.namelist())
+    metas = [n for n in names if n.endswith(".dist-info/METADATA")]
+    if metas and f"Version: {version}" not in zf.read(metas[0]).decode().splitlines():
+        problems.append(f"METADATA does not say Version: {version}")
+    if "pca/_version.py" not in names:
+        problems.append("pca/_version.py missing")
+    elif f'__version__ = "{version}"' not in zf.read("pca/_version.py").decode():
+        problems.append(f"pca/_version.py does not say {version}")
+    return problems
+
+
+def wheel_problems(wheel: Path, root: Path, dependencies: list[str], version: str | None = None) -> list[str]:
     problems: list[str] = []
     with zipfile.ZipFile(wheel) as zf:
+        if version is not None:
+            problems += version_problems(wheel, zf, version)
         infos = [i for i in zf.infolist() if not i.is_dir()]
         for info in infos:
             if stat.S_ISLNK(info.external_attr >> 16):
@@ -214,6 +245,10 @@ def plan(uv: str, ver: str, tmp: Path, wheel: Path, *, online: bool, url: str, m
         Planned("help", [pca, "--help"], {}),
         Planned("import", [py, "-c",
                            "import sys, pca; print(sys.version.split()[0]); print(pca.__file__)"], {}),
+        # H4 (design review D23): the installed package names the version, not only the wheel. clean_env
+        # drops every PCA_* variable, so `pca --version` runs without PCA_COMMIT: "(commit unknown)".
+        Planned("dist-version", [py, "-c", "import importlib.metadata as m; print(m.version('pca'))"], {}),
+        Planned("version", [pca, "--version"], {}),
         Planned("doctor-build",
                 [pca, "doctor", "--build", "--json", "--url", url, "--model", model], {}),
         Planned("doctor", [pca, "doctor", "--json", "--url", url, "--model", model], {}),
@@ -393,10 +428,11 @@ def run_gate(args: argparse.Namespace, tools: dict[str, str], tmp: Path, report:
     wheel = next(dist.glob("*.whl"))
 
     def do_wheel() -> tuple[bool, str]:
-        problems = wheel_problems(wheel, ROOT, dependencies(ROOT))
+        version = project_version(ROOT)
+        problems = wheel_problems(wheel, ROOT, dependencies(ROOT), version)
         if problems:
             return False, "; ".join(problems)
-        return True, f"{len(ASSETS)} assets, runner 0755, Requires-Dist matches"
+        return True, f"version {version}, {len(ASSETS)} assets, runner 0755, Requires-Dist matches"
 
     rec("build", "wheel", do_wheel)
     with zipfile.ZipFile(wheel) as zf:
@@ -426,6 +462,7 @@ def _run_python(args, uv, git, ver, tmp, wheel, url, model, env0, server, report
     venv = tmp / f"venv-{ver}"
     fixture = tmp / f"fixture-{ver}"
     state: dict = {}
+    version = project_version(ROOT)  # H4 (design review D23): what the installed package must report
 
     def run(name: str, planned: Planned | None = None) -> subprocess.CompletedProcess[str]:
         p = planned or steps[name]
@@ -468,6 +505,18 @@ def _run_python(args, uv, git, ver, tmp, wheel, url, model, env0, server, report
             return False, f"pca imported from outside the venv: {lines[1]}"
         return True, f"{lines[0]} {lines[1]}"
 
+    def after_dist_version(cp):
+        got = cp.stdout.strip()
+        if got != version:
+            return False, f"installed metadata says version {got!r}, want {version}"
+        return True, f"installed metadata version {got}"
+
+    def after_version(cp):
+        got, want = cp.stdout.strip(), f"pca {version} (commit unknown)"
+        if got != want:
+            return False, f"pca --version printed {got!r}, want {want!r}"
+        return True, got
+
     def doctor_fn(name: str, check_stamp: bool) -> Callable[[], tuple[bool, str]]:
         def fn() -> tuple[bool, str]:
             cp = run(name)
@@ -488,6 +537,9 @@ def _run_python(args, uv, git, ver, tmp, wheel, url, model, env0, server, report
                     return False, (f"installed stamp {stamp!r} != checkout stamp "
                                    f"{report['stamp']['checkout']!r}")
                 report["stamp"]["installed"] = stamp
+                reported = (checks.get("pca") or {}).get("data", {}).get("version")
+                if reported != version:  # H4 (design review D23)
+                    return False, f"doctor reports version {reported!r}, want {version}"
             return True, f"ok, mode {mode}, stamp {stamp}"
         return fn
 
@@ -555,6 +607,8 @@ def _run_python(args, uv, git, ver, tmp, wheel, url, model, env0, server, report
     rec("tool-help", simple("tool-help"))
     rec("help", simple("help", after_help))
     rec("import", simple("import", after_import))
+    rec("dist-version", simple("dist-version", after_dist_version))
+    rec("version", simple("version", after_version))
     rec("doctor-build", doctor_fn("doctor-build", False))
     rec("doctor", doctor_fn("doctor", True))
     rec("fix", do_fix)

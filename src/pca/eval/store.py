@@ -135,6 +135,12 @@ def run_tags(item, set_name: str | None, split: str, image_key: object = None) -
             "image_key": image_key if isinstance(image_key, str) else None}
 
 
+# H4 (review C4): the kinds whose newest row never hides one from another code version. A board row is
+# keyed as a model run is: a cell is built from one code version (pca.board.leaderboard.cells). A kill row
+# too (design review D12): the cell's kill statistic reads the outcomes of the cell's own code version.
+CODE_KEYED = ("model", "rival", "rival-kill")
+
+
 def latest(records: list[dict]) -> list[dict]:
     """The newest record per measurement. A model run is also keyed by the code that produced it: those
     runs cost minutes each and compare code versions (before and after a promotion, results/13), so a new
@@ -142,7 +148,7 @@ def latest(records: list[dict]) -> list[dict]:
     labelled set is part of every key (D6): the same item in two sets is two measurements."""
     keep: dict[tuple, dict] = {}
     for r in records:  # file order is time order
-        code = r.get("code", "?") if r["kind"] == "model" else None
+        code = r.get("code", "?") if r["kind"] in CODE_KEYED else None
         keep[(r["kind"], r["item"], r.get("budget"), r.get("model"), ",".join(r.get("features", [])),
               r.get("cap"), r.get("query"), r.get("mode"), r.get("agent"), r.get("procedure"), code,
               set_of(r))] = r

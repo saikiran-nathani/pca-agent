@@ -35,6 +35,14 @@ def fixed_run(repo, baseline, tmp_path) -> str:
     return run
 
 
+def receipt_for(patch: str, preimages: dict) -> dict:
+    """A receipt (pca.agent.receipt) for a handmade run: one recorded check, the selection `t.py`."""
+    return {"receipt": 1, "producer": "loop", "patch_sha256": sha(patch.encode()), "preimages": preimages,
+            "base": None, "commit": None, "selector": ["t.py"], "targets": ["t.py"], "suite_args": None,
+            "tier": 1, "checks": [{"kind": "tests", "selector": ["t.py"], "targets": ["t.py"], "status": "ran",
+                                   "outcome": "pass"}]}
+
+
 def handmade_run(tmp_path, changes: dict[str, tuple[str | None, str]]) -> tuple[str, str]:
     """A fixed run touching several files, built directly: {rel: (before, after)}; before None: created."""
     repo = tmp_path / "multi"
@@ -49,9 +57,11 @@ def handmade_run(tmp_path, changes: dict[str, tuple[str | None, str]]) -> tuple[
     run.mkdir()
     (run / "state.json").write_text(json.dumps({"status": "fixed", "repo": str(repo)}))
     (run / "final.diff").write_text(patch)
-    (run / "final.json").write_text(json.dumps({
-        "patch_sha256": sha(patch.encode()), "selector": ["t.py"],
-        "preimages": {rel: None if b is None else sha(b.encode()) for rel, (b, _) in changes.items()}}))
+    # The repository's base at the run's start, as every producer records it (fix F2: a None base is compared too,
+    # so a handmade receipt carries the real digest, not the null only an unsupported repository has).
+    (run / "final.json").write_text(json.dumps({**receipt_for(
+        patch, {rel: None if b is None else sha(b.encode()) for rel, (b, _) in changes.items()}),
+        "base": P.base_sha256(str(repo))}))
     return str(repo), str(run)
 
 
@@ -202,9 +212,8 @@ def created_run(tmp_path) -> tuple[str, str]:
     run.mkdir()
     (run / "state.json").write_text(json.dumps({"status": "fixed", "repo": str(repo)}))
     (run / "final.diff").write_text(patch)
-    (run / "final.json").write_text(json.dumps({
-        "patch_sha256": sha(patch.encode()), "selector": ["t.py"],
-        "preimages": {"pkg/new.py": None, "pkg/a.py": sha(b"a = 1\n")}}))
+    (run / "final.json").write_text(json.dumps(
+        {**receipt_for(patch, {"pkg/new.py": None, "pkg/a.py": sha(b"a = 1\n")}), "base": P.base_sha256(str(repo))}))
     return str(repo), str(run)
 
 
@@ -378,7 +387,7 @@ def test_pca_recover_restores_what_a_reverify_that_could_not_run_left(tmp_path):
 # -- the record of what was checked (2e) ----------------------------------------------------------
 
 def recorded(run, **fields):
-    """Add fields to a run's final.json (the record testfirst writes: tier, base, checks)."""
+    """Add fields to a run's receipt (final.json: tier, base, checks)."""
     path = Path(run, "final.json")
     path.write_text(json.dumps({**json.loads(path.read_text()), **fields}))
 
@@ -394,7 +403,7 @@ def calls_to(answers: dict):
 
 
 SUITE = {"kind": "suite", "selector": [], "baseline_failing": ["t::old"], "baseline_passed": 2,
-         "baseline_outcomes": {}}
+         "baseline_outcomes": {}, "status": "ran", "outcome": "pass"}
 OLD = Failure(test="t::old", kind="failure", message="", text="")
 
 
@@ -411,7 +420,8 @@ def test_promote_refuses_when_the_base_moved(tmp_path):
 
 def test_promote_reruns_the_selection_and_the_whole_suite_against_its_baseline(tmp_path):
     repo, run = handmade_run(tmp_path, THREE)
-    recorded(run, checks=[{"kind": "tests", "selector": ["t.py"]}, SUITE])
+    recorded(run, checks=[{"kind": "tests", "selector": ["t.py"], "targets": ["t.py"], "status": "ran",
+                           "outcome": "pass"}, SUITE])
     before = tree(repo)
     fewer = Report(status="fail", applied=True, passed=1, failed=1, total=2, failures=[OLD])
     v, calls = calls_to({("t.py",): PASS, (): fewer})
@@ -449,9 +459,8 @@ def test_the_suite_check_refuses_a_new_failing_test_absent_from_the_baseline(tmp
 
 
 def test_a_loop_run_with_a_suite_baseline_reruns_the_whole_suite(repo, baseline, tmp_path):
-    run = fixed_run(repo, baseline, tmp_path)
-    Path(run, "suite-baseline.json").write_text(json.dumps(
-        Report(status="pass", applied=True, passed=3, total=3).to_dict()))
+    run = str(tmp_path / "run")
+    assert fix(repo, SELECTOR, scripted(FIX_ANSWER), FakeVerifier(baseline), run, suite=[]).status == "fixed"
     v, calls = calls_to({tuple(SELECTOR): PASS, (): Report(status="pass", applied=True, passed=3, total=3)})
     assert P.promote(run, verifier=v).status == "verified"
     assert calls == [(None, SELECTOR), (None, [])]
@@ -459,7 +468,7 @@ def test_a_loop_run_with_a_suite_baseline_reruns_the_whole_suite(repo, baseline,
 
 def test_a_static_record_needs_a_verifier_that_can_run_static_checks(tmp_path):
     repo, run = handmade_run(tmp_path, THREE)
-    recorded(run, tier=3, checks=[{"kind": "static", "names": ["ruff"]}])
+    recorded(run, tier=3, checks=[{"kind": "static", "names": ["ruff"], "status": "ran", "outcome": "pass"}])
     before = tree(repo)
     r = P.promote(run, verifier=passes)  # a plain function: no .check
     assert r.status == "refused" and "static checks only" in r.detail and tree(repo) == before
@@ -471,7 +480,8 @@ def test_the_suite_check_reruns_a_newly_failing_test_once_before_reverting(tmp_p
     Path(repo, "tests").mkdir()
     Path(repo, "tests", "test_x.py").write_text("")  # so the identity has a node id to select
     flaky, flaky_id = "tests.test_x::test_flaky", "tests/test_x.py::test_flaky"
-    recorded(run, checks=[{**SUITE, "baseline_failing": [], "baseline_outcomes": {"t::a": "passed", flaky: "passed"}}])
+    recorded(run, base=P.base_sha256(repo),  # test_x.py is part of the repository the run started from
+             checks=[{**SUITE, "baseline_failing": [], "baseline_outcomes": {"t::a": "passed", flaky: "passed"}}])
     rep = Report(status="fail", applied=True, passed=1, failed=1, total=2,
                  failures=[Failure(test=flaky, kind="failure", message="", text="")],
                  outcomes={"t::a": "passed", flaky: "failed"})
@@ -486,3 +496,14 @@ def test_the_suite_check_reruns_a_newly_failing_test_once_before_reverting(tmp_p
     assert r.status == "verified" and f"1 flaky (passed on a rerun): {flaky}" in r.detail
     assert calls == [(None, []), (None, [flaky_id])]
     assert journal(run)["verify"][0]["flaky"] == [flaky]
+
+
+def test_promote_refuses_a_null_base_on_a_supported_repository(tmp_path):
+    """Phase 11 fix F2 (P2): None means "no supported language"; on a repository that has one, the base check
+    runs and refuses, instead of being skipped because the recorded base is falsy."""
+    repo, run = handmade_run(tmp_path, THREE)
+    assert P.base_sha256(repo) is not None
+    recorded(run, base=None)
+    before = tree(repo)
+    r = P.promote(run, verifier=passes)
+    assert r.status == "refused" and "moved since the patch was checked" in r.detail and tree(repo) == before

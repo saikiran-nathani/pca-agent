@@ -62,6 +62,8 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
+from pca.agent import receipt as R
+from pca.agent import snapshot
 from pca.agent.bridge import protect_patch, report_from_dict
 from pca.agent.edits import build_patch, fence_for, parse_creates, parse_edits
 from pca.agent.features import enabled
@@ -288,7 +290,7 @@ def regressions(base: Report, after: Report) -> dict:
 
 
 def recheck_flaky(verifier: Verifier, patch: str | None, base: Report, after: Report, reg: dict,
-                  nodeid: Callable[[str], str]) -> dict:
+                  nodeid: Callable[[str], str], *, save_to: str | None = None) -> dict:
     """A newly failing suite test is rerun once before it counts as a regression (SK, 2026-12-05: fd's
     `tests/tests.rs::test_exec_nulls` failed in one baseline run and passed in another).
 
@@ -297,7 +299,12 @@ def recheck_flaky(verifier: Verifier, patch: str | None, base: Report, after: Re
     from `reg["failing"]` to `reg["flaky"]`; everything else stays a regression. An identity without a node id,
     or without an outcome in the rerun, stays a regression. No call is made when nothing is newly failing, when
     `after` has no per-test outcomes (a rerun could not show a pass either), or when `after` did not reach a
-    verdict. Skipped and missing identities are never rerun. Updates `reg` in place and returns it."""
+    verdict. Skipped and missing identities are never rerun. Updates `reg` in place and returns it.
+
+    Whenever newly failing identities were considered, `reg["rerun"]` records what the rerun showed for each:
+    `{"report": save_to or "", "outcomes": {identity: "passed" | "failed" | "errored" | "skipped" | "none"
+    (the rerun reported no outcome for it) | "not rerun" (no node id)}}`, and with `save_to` the rerun's own
+    report is written there (H2, phase 9: a refusal says whether the rerun failed again or gave no outcome)."""
     reg.setdefault("flaky", [])
     before = set(_failing(base)) | {t for t, o in base.outcomes.items() if o in ("failed", "errored")}
     newly = [t for t in reg["failing"] if t not in before]
@@ -306,8 +313,13 @@ def recheck_flaky(verifier: Verifier, patch: str | None, base: Report, after: Re
     ids = {t: nodeid(t) for t in newly}
     selector = list(dict.fromkeys(i for i in ids.values() if i))
     if not selector:
+        reg["rerun"] = {"report": "", "outcomes": dict.fromkeys(newly, "not rerun")}
         return reg
     rerun = verifier(patch, selector)
+    if save_to:
+        _write_json(save_to, rerun.to_dict())
+    reg["rerun"] = {"report": save_to or "",
+                    "outcomes": {t: rerun.outcomes.get(t, "none") if ids[t] else "not rerun" for t in newly}}
     flaky = {t for t in newly if ids[t] and rerun.outcomes.get(t) == "passed"}
     reg["failing"] = [t for t in reg["failing"] if t not in flaky]
     reg["flaky"] = sorted(set(reg["flaky"]) | flaky)
@@ -324,6 +336,20 @@ def describe_flaky(flaky: list[str]) -> str:
     return f"{len(flaky)} flaky (passed on a rerun): {', '.join(flaky[:6])}" if flaky else ""
 
 
+_RERUN_WORDS = (("failed again", ("failed", "errored")), ("skipped on the rerun", ("skipped",)),
+                ("gave no outcome", ("none",)), ("not rerun (no node id)", ("not rerun",)))
+
+
+def describe_rerun(rerun: dict | None) -> str:
+    """'on its one rerun: 1 failed again: a; 1 gave no outcome: b', or '' when no rerun left a test failing."""
+    parts = []
+    for word, values in _RERUN_WORDS:
+        ts = [t for t, o in ((rerun or {}).get("outcomes") or {}).items() if o in values]
+        if ts:
+            parts.append(f"{len(ts)} {word}: {', '.join(ts[:6])}")
+    return "on its one rerun: " + "; ".join(parts) if parts else ""
+
+
 def describe_regression(reg: dict) -> str:
     """'1 newly failing: a; 2 now skipped: b, c; 1 missing: d', or '2 fewer passing (3 before, 1 now)', then
     '1 flaky (passed on a rerun): e' when a rerun forgave one. Non-empty does not mean regressed: ask
@@ -331,6 +357,8 @@ def describe_regression(reg: dict) -> str:
     parts = [f"{len(reg[key])} {word}: {', '.join(reg[key][:6])}"
              for key, word in (("failing", "newly failing"), ("skipped", "now skipped"), ("missing", "missing"))
              if reg[key]]
+    if rerun := describe_rerun(reg.get("rerun")):
+        parts.append(rerun)
     if reg["fewer_passed"]:
         parts.append(f"{reg['fewer_passed']} fewer passing ({reg['passed_before']} before, {reg['passed_after']} now)")
     if flaky := describe_flaky(reg.get("flaky") or []):
@@ -453,13 +481,24 @@ def fix(
     resume: bool = False,
     extra_files: dict[str, str] | None = None,
     log: Callable[[str], None] = lambda _m: None,
+    producer: str = "loop",
+    deadline: float | None = None,
+    start: dict[str, str] | None = None,
 ) -> FixResult:
+    """`producer` names the caller in the receipt a fixed run writes (pca.agent.receipt).
+
+    `start` is the outer run's start manifest (pca.agent.snapshot): a test-first fix passes the one its run
+    took at write_test (D16). None: this loop owns the run and takes it in `run_dir` before its first verifier
+    call (a resume reads it back). Every attempt's build_patch gets it as `base`, and the receipt's base is
+    its digest."""
     repo = os.path.abspath(repo)
     extra = dict(extra_files or {})
     adapter = for_repo(repo)
     is_source = adapter.is_source
     os.makedirs(run_dir, exist_ok=True)
     state_path = os.path.join(run_dir, "state.json")
+    if not resume and os.path.exists(state_path):  # H2 (invariant 1): a fresh run never adopts another's folder
+        raise ValueError(f"{run_dir} already holds a run (state.json); resume it, or start in a new folder")
 
     if resume and os.path.exists(state_path):
         with open(state_path, encoding="utf-8") as fh:
@@ -485,23 +524,32 @@ def fix(
 
     def finish(status: str, detail: str = "", patch: str = "", preimages: dict | None = None,
                after: Report | None = None, regression: dict | None = None) -> FixResult:
-        if patch:
-            _write(os.path.join(run_dir, "final.diff"), patch)
-            # What promotion (2.4) checks against: the exact bytes the winning diff was built on.
-            _write_json(os.path.join(run_dir, "final.json"), {
-                "patch_sha256": hashlib.sha256(patch.encode()).hexdigest(),
-                "preimages": preimages or {}, "selector": selector})
         evidence = _evidence(status, selector, baseline, after, patch, nodeid=lambda n: adapter.nodeid(n, repo))
         tier, checked_by = tier_of(evidence), checked_by_of(evidence)
+        if patch:
+            _write(os.path.join(run_dir, "final.diff"), patch)
+            # The receipt promotion (2.4) replays (H1): the exact bytes the winning diff was built on, its
+            # targets, and each check as it happened -- the suite from the baseline on disk, so a resume agrees.
+            sb_path = os.path.join(run_dir, "suite-baseline.json")
+            suite_seen = _read_report(sb_path) if suite is not None and os.path.exists(sb_path) else None
+            targets = targets_of(baseline, selector)
+            R.write(run_dir, R.make(
+                producer=producer, repo=repo, patch=patch, preimages=preimages or {}, selector=selector,
+                targets=targets, suite_args=suite, tier=tier, start=start,
+                checks=[R.tests_check(selector, targets), R.suite_entry(suite, suite_seen)]))
         st.update(tier=tier, checked_by=checked_by, evidence=evidence, regression=regression)
         save(status, detail)
         log(f"{status:9} {detail}")
         return FixResult(status, run_dir, attempts, patch, detail, tier=tier, checked_by=checked_by,
                          evidence=evidence, regression=regression)
 
+    # -- the start manifest (H5), before the first verifier call; a resume reads it back ---------
+    if start is None:
+        start = snapshot.take(repo, run_dir)
+
     # -- baseline: the test has to fail before anything tries to fix it ------------------------
     base_path = os.path.join(run_dir, "baseline.json")
-    if os.path.exists(base_path):
+    if resume and os.path.exists(base_path):  # only a resumed run reads back the baseline it measured
         baseline = _read_report(base_path)
     else:
         save("running", "baseline")
@@ -529,7 +577,7 @@ def fix(
     suite_base: Report | None = None
     if suite is not None:
         sb_path = os.path.join(run_dir, "suite-baseline.json")
-        if os.path.exists(sb_path):
+        if resume and os.path.exists(sb_path):
             suite_base = _read_report(sb_path)
         else:
             suite_base = verifier(None, suite)
@@ -563,6 +611,10 @@ def fix(
     while len(attempts) < max_attempts:
         if time.monotonic() - started > wall_s:
             return end("out_of_time", f"{wall_s:.0f}s wall budget spent after {len(attempts)} attempt(s)")
+        # H4: `deadline` is a time.monotonic() value set by the caller before the baselines ran (the board's
+        # cap). No attempt starts after it; one already running finishes.
+        if deadline is not None and time.monotonic() >= deadline:
+            return end("out_of_time", f"the run's deadline passed after {len(attempts)} attempt(s)")
         n = len(attempts) + 1
         adir = os.path.join(run_dir, f"attempt-{n:02d}")
         os.makedirs(adir, exist_ok=True)
@@ -620,7 +672,8 @@ def fix(
         truncated = getattr(got, "stop", "stop") == "length"
         _write(os.path.join(adir, "answer.txt"), answer)
 
-        pr = build_patch(repo, ctx.chosen, parse_edits(answer), overlay=overlay, creates=parse_creates(answer))
+        pr = build_patch(repo, ctx.chosen, parse_edits(answer), overlay=overlay, creates=parse_creates(answer),
+                         base=start)
         if not pr.ok and truncated:
             # Said for what it is. The first humanize gate run reported four "syntax errors" that
             # were really four answers cut off by a 512-token output limit (2026-11-28).
@@ -722,7 +775,7 @@ def fix(
             _write_json(os.path.join(adir, "suite.json"), full.to_dict())
             # A newly failing test is rerun once before it counts (SK 2026-12-05); one that passes is flaky.
             reg = recheck_flaky(verifier, pr.patch, suite_base, full, regressions(suite_base, full),
-                                lambda n: adapter.nodeid(n, repo))
+                                lambda n: adapter.nodeid(n, repo), save_to=os.path.join(adir, "suite-rerun.json"))
             flaky = reg["flaky"]
             lost = describe_regression(reg) if regressed(reg) else ""
             if full.status not in ("pass", "fail", "error"):

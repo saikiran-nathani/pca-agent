@@ -115,20 +115,39 @@ def _cell(rows: list[dict], expected_items: int, item_keys: dict[str, str] | Non
     }
 
 
+def _one_version(rows: list[dict], expected_items: int, order: dict[int, int]) -> tuple[str, list[dict], list[dict]]:
+    """H4 (review C4): a cell is built from ONE code version: the newest that has a row for every expected
+    item, else the newest. Newest is the version whose latest row comes last in the store. The other
+    versions are returned apart as {"code", "items", "fixed"}, newest first, and are never combined."""
+    by_code: dict[str, list[dict]] = {}
+    for r in rows:
+        by_code.setdefault(str(r.get("code") or "unrecorded"), []).append(r)
+    newest = sorted(by_code, key=lambda c: max(order[id(r)] for r in by_code[c]), reverse=True)
+    chosen = next((c for c in newest if len(by_code[c]) == expected_items), newest[0])
+    older = [{"code": c, "items": len(by_code[c]), "fixed": sum(1 for r in by_code[c] if tiers.is_counted(r))}
+             for c in newest if c != chosen]
+    return chosen, by_code[chosen], older
+
+
 def cells(records: list[dict], expected_items: int = 22,
           item_keys: dict[str, str] | None = None) -> dict[tuple[str, str], dict]:
+    order = {id(r): i for i, r in enumerate(records)}  # file order is time order
     groups: dict[tuple[str, str], list[dict]] = {}
-    kills: dict[tuple[str, str], list[bool]] = {}
+    # H4 (design review D12): a kill outcome keeps its code version, keyed as _one_version keys a row.
+    kills: dict[tuple[str, str], list[tuple[str, bool]]] = {}
     for r in store.latest(records):
         if r.get("kind") == "rival":
             groups.setdefault((r["model"], r["agent"]), []).append(r)
         elif r.get("kind") == "rival-kill" and r.get("survived") is not None:
-            kills.setdefault((r["model"], r["agent"]), []).append(bool(r["survived"]))
+            kills.setdefault((r["model"], r["agent"]), []).append(
+                (str(r.get("code") or "unrecorded"), bool(r["survived"])))
     keys = sorted(groups, key=lambda k: (_order(k[0], MODELS), _order(k[1], AGENTS)))
     out = {}
     for k in keys:
-        c = _cell(groups[k], expected_items, item_keys)
-        ks = kills.get(k)
+        code, rows, older = _one_version(groups[k], expected_items, order)
+        c = _cell(rows, expected_items, item_keys)
+        c["code"], c["older"] = code, older
+        ks = [survived for kill_code, survived in kills.get(k, []) if kill_code == code]  # the cell's version
         c["kill"] = _kill(ks) if ks else "not measured"
         out[k] = c
     return out
@@ -321,8 +340,14 @@ def render(records: list[dict], *, generated: str, expected_items: int = 22,
         [f"{a} at `{m}` {c['items']}" for (m, a), c in cs.items() if not c["complete"]],
     )
     bullet(
-        "Cells whose rows mix code versions or images (each item's newest row counts; none is dropped)",
+        "Cells whose rows mix images (each item's newest row counts; none is dropped)",
         [f"{a} at `{m}`: {' and '.join(c['mixed'])}" for (m, a), c in cs.items() if c["mixed"]],
+    )
+    bullet(
+        "Cells counted from one code version; the rows of other versions are listed here, never combined",
+        [f"{a} at `{m}`: {c['code']} counted; "
+         + ", ".join(f"{o['code']} ({o['items']} items, {o['fixed']} fixed)" for o in c["older"])
+         for (m, a), c in cs.items() if c["older"]],
     )
     bullet(
         "Cells not run",

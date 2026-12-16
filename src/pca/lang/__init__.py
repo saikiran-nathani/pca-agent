@@ -24,6 +24,7 @@ __all__ = [
     "for_name",
     "for_path",
     "for_repo",
+    "is_test_path",
     "register",
     "to_repo",
 ]
@@ -118,6 +119,14 @@ def for_name(name: str) -> Adapter:
 
 def for_repo(repo: str, override: str | None = None) -> Adapter:
     return for_name(override or detect(repo))
+
+
+def is_test_path(rel: str, lang: str | Adapter) -> bool:
+    """THE test-file rule (invariant 4): is repo-relative `rel` a test file in language `lang` (a name such
+    as "typescript", or an Adapter)? Every component outside pca.sandbox that decides "test or source" calls
+    this; none keeps a regex of its own (pinned by context/tests/test_one_rule.py's static test)."""
+    adapter = lang if isinstance(lang, Adapter) else for_name(lang)
+    return adapter.is_test_path(rel)
 
 
 def for_path(path: str, prefer: Adapter | None = None) -> Adapter | None:

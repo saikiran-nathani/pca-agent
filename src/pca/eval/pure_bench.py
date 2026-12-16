@@ -5,14 +5,14 @@ from __future__ import annotations
 import random
 from collections.abc import Callable
 
+from pca.lang import is_test_path
 from pca.pure.rename import _PARSER, _txt, rename_symbol
-from pca.sandbox.verify import TEST_PATH
 
 
 def _public_functions(files: dict[str, str]) -> list[tuple[str, str]]:
     out: list[tuple[str, str]] = []
     for path in sorted(files):
-        if TEST_PATH.search(path):
+        if is_test_path(path, "python"):
             continue
         root = _PARSER.parse(files[path].encode()).root_node
         for ch in root.children:

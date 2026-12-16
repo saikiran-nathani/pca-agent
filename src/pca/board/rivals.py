@@ -297,9 +297,19 @@ TEST_CONFIG = frozenset({"conftest.py", "pytest.ini", "tox.ini", "setup.cfg", "p
                          ".coveragerc"})
 
 
-def is_test_or_config(path: str) -> bool:
-    from pca.sandbox.verify import TEST_PATH
-    return bool(TEST_PATH.search(path)) or os.path.basename(path) in TEST_CONFIG or path.endswith(".pth")
+def is_test_or_config(path: str, lang: str = "python") -> bool:
+    """A test file by Python's rule OR by the repository language's own rule (pca.lang.is_test_path), or
+    test configuration. Python's rule stays for every language, so a Python repository is unchanged."""
+    from pca.lang import is_test_path
+    return (is_test_path(path, "python") or is_test_path(path, lang)
+            or os.path.basename(path) in TEST_CONFIG or path.endswith(".pth"))
+
+
+def patch_filter(checkout: Path) -> Callable[[str], bool]:
+    """split_patch's filter for this checkout's language."""
+    from pca.lang import detect
+    lang = detect(str(checkout))
+    return lambda path: is_test_or_config(path, lang)
 
 
 def split_patch(patch: str, is_test: Callable[[str], bool] = is_test_or_config) -> tuple[str, list[str]]:
@@ -436,26 +446,52 @@ def run_rival(rival: Rival, item, checkout: Path, model: str, out_dir: Path, *,
             _docker("kill", name, check=False)
             out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
             tail = out[-4000:]
-    seconds = round(time.monotonic() - t0, 1)
-    slept = round(time.time() - w0 - seconds, 1)  # the monotonic clock stops while the Mac sleeps
+    elapsed = time.monotonic() - t0
+    seconds = round(elapsed, 1)  # recorded; the cap is compared on the unrounded clock (H4, design review D13)
+    slept = round(time.time() - w0 - elapsed, 1)  # the monotonic clock stops while the Mac sleeps
     # A run that reached the cap timed out whoever ended it (Cline stops itself at its own `-t`), and a
     # run that timed out is not fixed: the same rule as PCA's, a fix has to come within the time.
-    timed_out = timed_out or seconds >= timeout_s
+    timed_out = timed_out or elapsed >= timeout_s
     after = _tree(host_git, work, out_dir / "after.idx")
-    patch, touched = split_patch(diff_trees(host_git, base, after))
+    patch, touched = split_patch(diff_trees(host_git, base, after), patch_filter(checkout))
     patch = protected_patch(checkout, patch)
     (out_dir / "patch.diff").write_text(patch)
     (out_dir / "agent-output.txt").write_text(tail)
     score, evidence = (({"fixed": False, "selected": "timed out"}, {}) if timed_out
                        else _score(checkout, item.selector, patch))
     row = {"agent": rival.name, "version": rival.version, "model": model, "item": item.id,
-           "seconds": seconds, "cpu_s": cpu_s, "slept_s": slept, "timed_out": timed_out,
-           "exit_code": exit_code, "temperature_pinned": rival.pin_temperature, "timeout_s": timeout_s,
+           **clock_fields(seconds, timeout_s, timed_out), "solved": bool(score.get("fixed")),
+           "cpu_s": cpu_s, "slept_s": slept,
+           "exit_code": exit_code, "temperature_pinned": rival.pin_temperature,
            "touched_tests": touched, "patch_lines": patch.count("\n"), **score,
            "evidence": evidence, "image_key": image,
            "proxy": summarize(logs / "proxy.jsonl")}
     (out_dir / "row.json").write_text(json.dumps(row, indent=2))
     return row
+
+
+def clock_fields(seconds: float, timeout_s: int, timed_out: bool) -> dict:
+    """H4: the clock every board row carries, from one place for every agent (invariant 7): the wall time,
+    the deadline it ran under, and whether it ended within it."""
+    return {"seconds": seconds, "wall_s": seconds, "deadline_s": timeout_s, "timeout_s": timeout_s,
+            "timed_out": timed_out, "within_deadline": not timed_out}
+
+
+class _TimedVerifier:
+    """The verifier, with the wall seconds spent inside it summed (its containers' time, from the host)."""
+
+    def __init__(self, inner):
+        self.inner, self.seconds = inner, 0.0
+
+    def __call__(self, *a, **k):
+        t = time.monotonic()
+        try:
+            return self.inner(*a, **k)
+        finally:
+            self.seconds += time.monotonic() - t
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
 
 
 def _cpu_now() -> float:
@@ -483,25 +519,31 @@ def run_pca(item, checkout: Path, model: str, out_dir: Path, *, timeout_s: int =
     log = out_dir / "logs" / "proxy.jsonl"
     tokens = {"prompt": 0, "completion": 0, "calls": 0}
     t0, w0, c0 = time.monotonic(), time.time(), _cpu_now()
-    verifier = ContainerVerifier(str(work))
+    verifier = _TimedVerifier(ContainerVerifier(str(work)))
     with LoggingProxy(OLLAMA_URL, log, tag={"agent": "pca", "item": item.id, "model": model}) as url:
+        # H4 (review C3): the cap is handed to the run, so no attempt starts after it, as a rival is
+        # killed at it. An attempt already running finishes and is scored timed out below.
         r = fix_then_plan(str(work), item.selector,
                           model_propose(OllamaClient(model, base_url=url), 2048, tokens),
                           verifier, str(out_dir / "run"), max_attempts=4,
-                          budget=2048, suite=suite_args(str(work)), max_nodes=FALLBACK_NODES)
-    seconds = round(time.monotonic() - t0, 1)
+                          budget=2048, suite=suite_args(str(work)), max_nodes=FALLBACK_NODES,
+                          deadline=t0 + timeout_s)
+    elapsed = time.monotonic() - t0
+    seconds = round(elapsed, 1)  # recorded; the cap is compared on the unrounded clock (H4, design review D13)
     cpu_s = round(_cpu_now() - c0, 1)
-    slept = round(time.time() - w0 - seconds, 1)
-    timed_out = seconds >= timeout_s  # the rivals' rule, exactly
+    slept = round(time.time() - w0 - elapsed, 1)
+    timed_out = elapsed >= timeout_s  # the rivals' rule, exactly
     raw = r.final_patch if r.status == "fixed" and not timed_out else ""
-    patch, touched = split_patch(raw)
+    patch, touched = split_patch(raw, patch_filter(checkout))
     patch = protected_patch(checkout, patch)
     (out_dir / "patch.diff").write_text(patch)
     score, evidence = _score(checkout, item.selector, patch)
-    row = {"agent": "pca", "version": code_hash(), "model": model, "item": item.id, "seconds": seconds,
-           "cpu_s": cpu_s, "cpu_note": "PCA's host process; its verifier containers are not counted",
-           "slept_s": slept, "timed_out": timed_out, "exit_code": None, "touched_tests": touched,
-           "timeout_s": timeout_s,
+    row = {"agent": "pca", "version": code_hash(), "model": model, "item": item.id,
+           **clock_fields(seconds, timeout_s, timed_out), "solved": r.status == "fixed",
+           "cpu_s": cpu_s, "verifier_s": round(verifier.seconds, 1), "verifier_cpu_s": None,
+           "cpu_note": ("PCA's host process; its verifier containers' CPU is not measured "
+                        "(verifier_s is their wall time)"),
+           "slept_s": slept, "exit_code": None, "touched_tests": touched,
            "patch_lines": patch.count("\n"), **score, "evidence": evidence, "image_key": verifier.image,
            "pca_status": r.status, "proxy": summarize(log)}
     (out_dir / "row.json").write_text(json.dumps(row, indent=2))
@@ -587,7 +629,8 @@ def cmd_rivals(a, log) -> tuple[dict, int]:
     if not allow_battery and on_battery():
         return {"error": "on battery power: plug the Mac in first (the board runs the model flat out for "
                          "hours), or pass --allow-battery"}, 2
-    out_root = RUNS_ROOT / f"rivals-{a.model.replace(':', '_')}-{time.strftime('%Y%m%d-%H%M%S')}"
+    from pca import rundir
+    out_root = Path(rundir.reserve(RUNS_ROOT, f"rivals-{a.model.replace(':', '_')}-{time.strftime('%Y%m%d-%H%M%S')}"))
     rows: list[dict] = []
     stopped = None
     for name in names:

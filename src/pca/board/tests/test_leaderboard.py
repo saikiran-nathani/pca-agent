@@ -340,9 +340,10 @@ def test_missing_cells_follow_the_sets_grid():
     assert "Cells not run" not in notes
 
 
-def test_a_cell_mixing_code_versions_or_images_is_named_in_the_notes():
-    """5c: the newest row of each item wins, so one cell can mix code versions and images. No row is
-    dropped; the notes name each distinct value, with its row count."""
+def test_a_cell_counts_one_code_version_and_names_images_and_older_versions_in_the_notes():
+    """5c, as H4 changed it (review C4): a cell is counted from one code version (the newest complete one,
+    else the newest) and the rows of other versions are listed apart, never combined. Images inside the
+    counted version are still named, with their row counts."""
     recs = [
         row(model=M30, agent="goose", item="a", code="aaaa11112222", image_key="pca-node-env:1"),
         row(model=M30, agent="goose", item="b", code="bbbb33334444", image_key="pca-node-env:1"),
@@ -351,17 +352,22 @@ def test_a_cell_mixing_code_versions_or_images_is_named_in_the_notes():
         row(model=M30, agent="cline", item="b", code="aaaa11112222"),
     ]
     cs = lb.cells(recs, 3)
-    assert cs[(M30, "goose")]["items"] == 3  # nothing dropped
-    assert cs[(M30, "goose")]["mixed"] == [
-        "code aaaa11112222 (1), bbbb33334444 (2)", "image pca-node-env:1 (2), pca-node-env:2 (1)"]
+    goose = cs[(M30, "goose")]
+    assert goose["code"] == "bbbb33334444" and goose["items"] == 2  # no version has all three: the newest
+    assert goose["older"] == [{"code": "aaaa11112222", "items": 1, "fixed": 1}]
+    assert goose["mixed"] == ["image pca-node-env:1 (1), pca-node-env:2 (1)"]
     assert cs[(M30, "cline")]["mixed"] == ["image pca-node-env:1 (1), unrecorded (1)"]
+    assert cs[(M30, "cline")]["older"] == []
     notes = lb.render(recs, generated="T", expected_items=3).split("## Notes")[1]
-    assert ("- Cells whose rows mix code versions or images (each item's newest row counts; none is dropped): "
-            "goose at `qwen3-coder:30b`: code aaaa11112222 (1), bbbb33334444 (2) and image pca-node-env:1 (2), "
-            "pca-node-env:2 (1); cline at `qwen3-coder:30b`: image pca-node-env:1 (1), unrecorded (1).") in notes
+    assert ("- Cells whose rows mix images (each item's newest row counts; none is dropped): "
+            "goose at `qwen3-coder:30b`: image pca-node-env:1 (1), pca-node-env:2 (1); "
+            "cline at `qwen3-coder:30b`: image pca-node-env:1 (1), unrecorded (1).") in notes
+    assert ("- Cells counted from one code version; the rows of other versions are listed here, never "
+            "combined: goose at `qwen3-coder:30b`: bbbb33334444 counted; aaaa11112222 (1 items, 1 fixed).") in notes
     same = [row(item="a", code="c1"), row(item="b", code="c1")]  # one code, no image anywhere: no note
     assert lb.cells(same, 2)[(M7, "pca")]["mixed"] == []
-    assert "mix code versions" not in lb.render(same, generated="T", expected_items=2)
+    assert "mix images" not in lb.render(same, generated="T", expected_items=2)
+    assert "Cells counted from one code version" not in lb.render(same, generated="T", expected_items=2)
 
 
 def test_items_in_their_own_images_are_not_a_mix_but_a_stale_image_is():

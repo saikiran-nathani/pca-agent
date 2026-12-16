@@ -13,8 +13,9 @@ by `Report.outcomes` when the runner names its tests, else by the counts, and th
 (`after_from`).
 
 What is saved is what was checked (2e): the patch is protected (pca.check.infile: no in-file test edit) before
-it is checked, and `final.json` records the checked diff's sha256, the base it was checked on
-(promote.base_sha256), the tier and the exact checks that ran, which `pca promote` reruns and nothing else.
+it is checked, and `final.json` records the checked diff's sha256, the base it was checked on (the digest of
+the run's start manifest, pca.agent.snapshot, taken at write_test and kept through approval, the fix and any
+resume), the tier and the exact checks that ran, which `pca promote` reruns and nothing else.
 """
 
 from __future__ import annotations
@@ -29,9 +30,10 @@ import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 
+from pca.agent import receipt as R
+from pca.agent import snapshot
 from pca.agent.edits import build_patch, parse_creates, parse_edits
 from pca.agent.loop import Attempt, fix
-from pca.agent.promote import base_sha256, suite_check
 from pca.check.chain import NewTestVerdict
 from pca.check.infile import protect
 from pca.context.spans import build_context, fence_for, index
@@ -53,6 +55,11 @@ TEST_RULES = {
 }
 DONE = {"test_invalid", "test_passes_before", "fixed", "not_proven", "exhausted", "already_passing",
         "no_tests", "no_progress", "unseeded", "out_of_time", "baseline_error", "no_static_checks"}
+# H2 (invariant 5): every status a test-first run writes to state.json, and what `pca fix --resume` does with it.
+# write_test: ask for the test again (the run stopped before it was proven); wait_for_approval: report the run as
+# it is (next: pca approve); fix: fix_approved; report: the finished run's stored result. `resume` dispatches on it.
+RESUME = {"writing_test": "write_test", "awaiting_approval": "wait_for_approval", "approved": "fix",
+          "fixing": "fix", **dict.fromkeys(DONE, "report")}
 
 TEST_PROMPT = """\
 You are writing ONE new test for a {lang} project whose tests run with {runner}. The task below is not
@@ -333,6 +340,9 @@ def write_test(repo: str, task: str, propose: Propose, verifier, run_dir: str, *
     adapter = for_repo(repo)
     runner = runner_name(adapter, repo)
     os.makedirs(run_dir, exist_ok=True)
+    # The run's start manifest (H5, D16), before the first verifier call. A resume that asks for the test
+    # again reads it back; fix_approved reads it back too and hands it to the loop and the receipt.
+    snapshot.take(repo, run_dir)
     tf = {"task": task, "lang": adapter.name, "runner": runner, "example": None, "path": "", "file": "",
           "sha256": "", "tests_diff_sha256": "", "failing": []}
     st = {"repo": repo, "selector": [], "status": "writing_test", "detail": "", "started": time.time(),
@@ -418,12 +428,14 @@ def fix_approved(run_dir: str, propose: Propose, verifier, *, max_attempts: int 
 
     st["status"] = "fixing"
     _write_json(os.path.join(run_dir, STATE), st)
+    start = snapshot.take(st["repo"], run_dir)  # write_test's manifest, read back (D16)
     loop_dir = os.path.join(run_dir, LOOP_DIR)
     # The test exists only in the tests patch: the loop indexes it from extra_files, so its spans seed
     # the context and the model sees it (loop.py step 4).
     r = fix(st["repo"], [tf["path"]], propose, lambda patch, sel: verifier(patch, sel, tests=diff), loop_dir,
             max_attempts=max_attempts, wall_s=wall_s, budget=budget, suite=suite,
-            resume=os.path.exists(os.path.join(loop_dir, STATE)), extra_files={tf["path"]: text}, log=log)
+            resume=os.path.exists(os.path.join(loop_dir, STATE)), extra_files={tf["path"]: text}, log=log,
+            start=start)
     failing = list(tf["failing"])
     if r.status != "fixed":
         ev = _approved_evidence(r.status, failing, dict.fromkeys(failing, "absent"), r.final_patch)
@@ -442,24 +454,48 @@ def fix_approved(run_dir: str, propose: Propose, verifier, *, max_attempts: int 
     combined = diff + checked
     with open(os.path.join(loop_dir, "final.json"), encoding="utf-8") as fh:
         loop_final = json.load(fh)
-    checks: list[dict] = [{"kind": "tests", "selector": [tf["path"]], "approved": failing}]
+    whole = None
     if suite is not None:
         try:
             with open(os.path.join(loop_dir, "suite-baseline.json"), encoding="utf-8") as fh:
-                whole = suite_check(json.load(fh), list(suite))
+                whole = json.load(fh)
         except (OSError, ValueError):
             whole = None
-        checks += [whole] if whole else []
     _write(os.path.join(run_dir, "final.diff"), combined)
-    _write_json(os.path.join(run_dir, "final.json"), {
-        "patch_sha256": sha256(combined),
-        "preimages": {**(loop_final.get("preimages") or {}), tf["path"]: None},
-        "selector": [tf["path"]], "tier": 2, "base": base_sha256(st["repo"]), "checks": checks})
+    R.write(run_dir, R.make(
+        producer="test-first", repo=st["repo"], patch=combined,
+        preimages={**(loop_final.get("preimages") or {}), tf["path"]: None}, selector=[tf["path"]],
+        targets=failing, suite_args=suite, tier=2, start=start,
+        checks=[R.tests_check([tf["path"]], failing, approved=failing), R.suite_entry(suite, whole)]))
     ev = _approved_evidence("fixed", failing, dict.fromkeys(failing, "pass"), combined)
     ev["approval"] = approval
     ev["after_from"] = "outcomes" if final.outcomes else "counts"
     return _finish(run_dir, st, "fixed", f"{len(r.attempts)} attempt(s); {verdict.detail}", r.attempts, ev,
                    r.best, combined)
+
+
+def resume(run_dir: str, propose: Propose, verifier, *, max_attempts: int = 4, wall_s: float = 900.0,
+           budget: int = 1024, suite: list[str] | None = None,
+           log: Callable[[str], None] = lambda _m: None) -> TestFirstResult:
+    """`pca fix --resume` on a test-first run: the next action of its stored status, from RESUME."""
+    st = load_state(run_dir)
+    tf = st.get("test_first")
+    if not tf:
+        raise TestFirstError(f"{run_dir} is not a test-first run")
+    status = st.get("status")
+    action = RESUME.get(status)
+    if action is None:
+        raise TestFirstError(f"{run_dir} is in state {status!r}, which no step of a test-first run writes; "
+                             "start again with pca fix --task")
+    if action == "write_test":
+        log("resume    the run stopped before its test was proven: asking for the test again")
+        return write_test(st["repo"], tf["task"], propose, verifier, run_dir, log=log)
+    if action == "wait_for_approval":
+        return _result(run_dir, st)
+    if action == "report":  # D8: a finished run is reported here, never through fix_approved
+        return _result(run_dir, st, _read(os.path.join(run_dir, "final.diff")))
+    return fix_approved(run_dir, propose, verifier, max_attempts=max_attempts, wall_s=wall_s, budget=budget,
+                        suite=suite, log=log)
 
 
 def resume_static_only(run_dir: str, propose: Propose, checker: Callable[[str | None], dict], *,
@@ -487,6 +523,7 @@ def static_only(repo: str, task: str, propose: Propose, checker: Callable[[str |
           "attempts": [], "static_only": {"task": task}, "tier": 4, "checked_by": "", "evidence": {}}
     _write_json(os.path.join(run_dir, STATE), st)
 
+    start = snapshot.take(repo, run_dir)  # the start manifest (H5), before the first check; a resume reads it back
     base = checker(None)
     _write_json(os.path.join(run_dir, "static-baseline.json"), base)
     if base.get("status") == "none":
@@ -521,7 +558,7 @@ def static_only(repo: str, task: str, propose: Propose, checker: Callable[[str |
         _write(os.path.join(adir, "prompt.txt"), prompt)
         answer = _answer(propose(prompt, n))
         _write(os.path.join(adir, "answer.txt"), answer)
-        pr = build_patch(repo, ctx.chosen, parse_edits(answer), creates=parse_creates(answer))
+        pr = build_patch(repo, ctx.chosen, parse_edits(answer), creates=parse_creates(answer), base=start)
         if not pr.ok:
             attempts.append(Attempt(n, "refused", pr.detail))
             feedback = f"it was refused: {pr.detail}"
@@ -541,9 +578,11 @@ def static_only(repo: str, task: str, propose: Propose, checker: Callable[[str |
         if rep.get("status") == "pass" and ran:
             attempts.append(Attempt(n, "pass", "static checks passed: " + ", ".join(ran), pr.spans, pr.files, sha))
             _write(os.path.join(run_dir, "final.diff"), patch)
-            _write_json(os.path.join(run_dir, "final.json"), {
-                "patch_sha256": sha256(patch), "preimages": pr.preimages, "selector": [], "tier": 3,
-                "base": base_sha256(repo), "checks": [{"kind": "static", "names": ran}]})
+            R.write(run_dir, R.make(
+                producer="static-only", repo=repo, patch=patch, preimages=pr.preimages, selector=[], targets=[],
+                suite_args=None, tier=3, start=start,
+                checks=[R.static_entry(ran), R.waived("tests", "static-only: no test runs"),
+                        R.waived("suite", "static-only: no test runs")]))
             ev = {"status": "fixed", "target": [], "target_origin": None, "before": {}, "after": {},
                   "static": {"passed": True, "ran": ran}, "patch_sha256": sha256(patch)}
             log(f"check     pass  {', '.join(ran)}")

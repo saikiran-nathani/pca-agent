@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from pca.agent import snapshot
 from pca.agent.tests.conftest import FIXED_LINE, SELECTOR
 from pca.agent.tests.test_loop import (
     FIX_ANSWER,
@@ -19,7 +20,6 @@ from pca.plan.loopstep import (
     fix_with_plan,
     make_step,
     overlay_diff,
-    snapshot_preimages,
     usable_suite_base,
 )
 
@@ -179,6 +179,13 @@ def test_cochange_questions_name_files_history_pairs_with_the_plan(tmp_path):
     assert qs == ["a.py usually changes together with b.py (2 commits): should they change too?"]
 
 
+def plain_receipt(patch: str) -> dict:
+    """The producer's part of a receipt (finish_run's `receipt`): the selection, its one target, no suite."""
+    return {"producer": "plan", "targets": SELECTOR, "suite_args": None, "tier": 1,
+            "checks": [{"kind": "tests", "selector": SELECTOR, "targets": SELECTOR, "status": "ran",
+                        "outcome": "pass"}]}
+
+
 def _summary(repo, status="finished"):
     text = Path(repo, "pkg/calc.py").read_text()
     return SimpleNamespace(status=status, files={"pkg/calc.py": text.replace("- 1", "- 2")}, done=["n1"], detail="")
@@ -196,18 +203,18 @@ def test_a_fixed_run_records_the_start_hashes_as_preimages(repo, baseline, tmp_p
 def test_snapshot_is_taken_once_and_read_back_on_resume(repo, tmp_path):
     run = str(tmp_path / "run")
     os.makedirs(run)
-    first = snapshot_preimages(repo, run)
+    first = snapshot.take(repo, run)
     Path(repo, "pkg/calc.py").write_text("changed = 1\n")
-    assert snapshot_preimages(repo, run) == first
+    assert snapshot.take(repo, run) == first
 
 
 def test_a_file_edited_during_the_run_is_refused_at_finish(repo, tmp_path):
     run = str(tmp_path / "run")
     os.makedirs(run)
-    start = snapshot_preimages(repo, run)
+    start = snapshot.take(repo, run)
     summary = _summary(repo)
     Path(repo, "pkg/calc.py").write_text("# the user edited this\n")
-    status, detail = finish_run(run, repo, SELECTOR, summary, start)
+    status, detail = finish_run(run, repo, SELECTOR, summary, start, receipt=plain_receipt)
     assert status == "refused" and "pkg/calc.py changed since the run started" in detail
     assert not os.path.exists(os.path.join(run, "final.diff"))
     assert json.loads(Path(run, "state.json").read_text())["status"] == "refused"
@@ -216,9 +223,9 @@ def test_a_file_edited_during_the_run_is_refused_at_finish(repo, tmp_path):
 def test_finish_run_exhausted_and_fixed(repo, tmp_path):
     run = str(tmp_path / "run")
     os.makedirs(run)
-    start = snapshot_preimages(repo, run)
-    assert finish_run(run, repo, SELECTOR, _summary(repo, "failed"), start)[0] == "exhausted"
-    assert finish_run(run, repo, SELECTOR, _summary(repo), start)[0] == "fixed"
+    start = snapshot.take(repo, run)
+    assert finish_run(run, repo, SELECTOR, _summary(repo, "failed"), start, receipt=plain_receipt)[0] == "exhausted"
+    assert finish_run(run, repo, SELECTOR, _summary(repo), start, receipt=plain_receipt)[0] == "fixed"
     assert os.path.exists(os.path.join(run, "final.diff"))
 
 
@@ -711,3 +718,20 @@ def test_the_check_reruns_a_newly_failing_suite_test_once_before_refusing(repo, 
     v, calls = verifier("failed")
     res = make_step(repo, SELECTOR, FIX, v, suite=[], suite_base=base)(_check(repo))
     assert not res.ok and f"1 newly failing: {flaky}" in res.detail and calls.count([flaky_id]) == 1
+
+
+def test_a_refused_second_finish_keeps_the_first_diff(repo, tmp_path):
+    """Phase 11 fix F3 (P4): receipt.write refuses a receipt for a different patch (D6); final.diff must still be
+    the diff final.json names, not the refused one."""
+    from pca.agent import receipt as R
+    run = str(tmp_path / "run")
+    os.makedirs(run)
+    start = snapshot.take(repo, run)
+    assert finish_run(run, repo, SELECTOR, _summary(repo), start, receipt=plain_receipt)[0] == "fixed"
+    first = Path(run, "final.diff").read_text()
+    text = Path(repo, "pkg/calc.py").read_text()
+    other = SimpleNamespace(status="finished", files={"pkg/calc.py": text.replace("- 1", "- 3")}, done=["n1"],
+                            detail="")
+    with pytest.raises(R.ReceiptError):
+        finish_run(run, repo, SELECTOR, other, start, receipt=plain_receipt)
+    assert Path(run, "final.diff").read_text() == first

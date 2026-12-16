@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -71,7 +72,7 @@ def test_fix_json_is_one_object_with_the_whole_result(repo, baseline):
     assert {"prompt_ms", "gen_ms"} <= set(d["tokens"])  # the server's own timings, 0 for a fake
     assert d["tokens_sent_off_machine"] == 0  # localhost model
     assert d["next"] == f"pca promote {d['run_dir']}"
-    assert d["run_dir"].endswith("calc_repo-20261128-120000")
+    assert re.search(r"/calc_repo-20261128-120000-[0-9a-f]{6}$", d["run_dir"])  # H2: a random suffix
 
 
 def test_fix_writes_nothing_to_the_repository(repo, baseline):
@@ -201,7 +202,7 @@ def test_two_runs_in_the_same_second_get_separate_folders(repo, baseline):
     _, a = run(["fix", *SELECTOR, "--repo", repo, "--json"], deps_for(baseline, [FIX_ANSWER]))
     _, b = run(["fix", *SELECTOR, "--repo", repo, "--json"], deps_for(baseline, [FIX_ANSWER]))
     ra, rb = json.loads(a)["run_dir"], json.loads(b)["run_dir"]
-    assert ra != rb and rb == ra + "-2"
+    assert ra != rb and Path(ra).name[:-6] == Path(rb).name[:-6]  # the same stem, each its own suffix (H2)
 
 
 def test_an_unfixed_run_shows_its_best_partial_patch(repo, baseline):
@@ -248,7 +249,7 @@ def test_the_fallback_fixes_what_the_loop_cannot_and_its_plan_folder_promotes(re
     res = json.loads(out)
     plan = f"{res['run_dir']}/plan"
     assert code == 0 and res["status"] == "fixed" and res["features"] == []  # no switch: it is the default
-    assert res["run_dir"].endswith("calc_repo-fb")  # the run's own folder, the one --resume takes
+    assert re.search(r"/calc_repo-fb-[0-9a-f]{6}$", res["run_dir"])  # the run's own folder, the one --resume takes
     assert res["next"] == f"pca promote {plan}" and res["final_diff"] == f"{plan}/final.diff"
     assert res["files"] == ["pkg/calc.py"] and "+" + FIXED_LINE in res["final_patch"]
     f = res["fallback"]

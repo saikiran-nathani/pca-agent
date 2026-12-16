@@ -11,8 +11,8 @@ from tree_sitter import Language, Parser
 from pca.complete import suggest
 from pca.eval import labelled as L
 from pca.eval import store
+from pca.lang import is_test_path
 from pca.model.client import OLLAMA_URL, ModelError, OllamaClient
-from pca.sandbox.verify import TEST_PATH
 
 _PARSER = Parser(Language(tsp.language()))
 _MAX_LEN = 80
@@ -51,7 +51,7 @@ def _file_holes(path: str, text: str) -> list[Hole]:
 def holes(files: dict[str, str], *, limit: int = 30, seed: int = 0) -> list[Hole]:
     found: list[Hole] = []
     for path in sorted(files):
-        if TEST_PATH.search(path):
+        if is_test_path(path, "python"):
             continue
         found.extend(_file_holes(path, files[path]))
     found.sort(key=lambda h: (h.path, h.line))

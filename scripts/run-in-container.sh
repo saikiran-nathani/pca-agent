@@ -250,6 +250,12 @@ if [ -n "${failed:-}" ] || [ -n "${errors:-}" ]; then
   echo "             PLAN.md 1.3 — an accepted exploit blocks everything downstream." >&2
   status=1
 fi
+# H4 (review C2): the counts are read from the output, and the output of a run that failed is not a pass.
+# pytest exits nonzero on an internal error or an interrupted session even when its summary line reads clean.
+if [ "$rc" -ne 0 ]; then
+  echo "GATE FAILED: the container exited $rc, whatever its summary line says." >&2
+  [ "$status" -eq 0 ] && status=1
+fi
 [ "$status" -ne 0 ] && exit "$status"
 
 echo "gate ok: $ran ran, $passed passed, nothing failed, nothing skipped"

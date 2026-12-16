@@ -9,16 +9,16 @@ import os
 from pathlib import Path
 
 from pca import engine_cli as E
+from pca.agent import snapshot
 from pca.agent.loop import nodeid_from_junit
 from pca.lang.python import PYTHON
-from pca.plan.loopstep import snapshot_preimages
 from pca.sandbox.verify import IGNORE
 
 SRC = ["pkg/__init__.py", "pkg/mod.py", "tests/test_parser.py"]
 
 
 def _today_preimages(repo: str) -> dict[str, str]:
-    """snapshot_preimages' walk as it was before phase 8: the '.py' rule, written out by hand."""
+    """The start manifest's walk as it was before phase 8: the '.py' rule, written out by hand."""
     out: dict[str, str] = {}
     for dirpath, dirnames, filenames in os.walk(repo):
         ignored = IGNORE(dirpath, dirnames + filenames)
@@ -81,7 +81,7 @@ def test_fingerprint_matches_today(tmp_path):
     repo = _pyrepo(tmp_path)
     run = tmp_path / "run"
     run.mkdir()
-    got = snapshot_preimages(str(repo), str(run))
+    got = snapshot.take(str(repo), str(run))
     assert got == _today_preimages(str(repo))
     assert sorted(got) == SRC
     assert json.loads((run / "preimages-start.json").read_text()) == got
@@ -93,16 +93,16 @@ def test_fingerprint_empty_repo(tmp_path):
     (repo / "pyproject.toml").write_text("[project]\nname = 'demo'\n")
     run = tmp_path / "run"
     run.mkdir()
-    assert snapshot_preimages(str(repo), str(run)) == {} == _today_preimages(str(repo))
+    assert snapshot.take(str(repo), str(run)) == {} == _today_preimages(str(repo))
 
 
 def test_fingerprint_resume_reads_saved(tmp_path):
     repo = _pyrepo(tmp_path)
     run = tmp_path / "run"
     run.mkdir()
-    first = snapshot_preimages(str(repo), str(run))
+    first = snapshot.take(str(repo), str(run))
     (repo / "pkg" / "extra.py").write_text("x = 1\n")
-    second = snapshot_preimages(str(repo), str(run))
+    second = snapshot.take(str(repo), str(run))
     assert second == first and "pkg/extra.py" not in second
 
 

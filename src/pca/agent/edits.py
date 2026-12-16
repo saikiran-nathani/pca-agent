@@ -192,13 +192,6 @@ def _retarget(n: int, code: str, chosen: list[Chosen], lang: Adapter) -> int:
     return matches[0] if len(matches) == 1 else n
 
 
-def _read(path: str) -> str:
-    # newline="" keeps \r\n as it is. Text mode would turn it into \n, so a CRLF file never matched
-    # the index (which reads bytes) and every edit to it was refused as stale.
-    with open(path, encoding="utf-8", newline="") as fh:
-        return fh.read()
-
-
 def _drop_eol(text: str) -> str:
     """`text` without one terminal line ending (CRLF or LF): the one way a part's text may differ from its lines."""
     if text.endswith("\r\n"):
@@ -223,14 +216,53 @@ def _new_file_problem(repo: str, path: str, overlay: dict[str, str], lang: Adapt
 
 
 def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
-                overlay: dict[str, str] | None = None, creates: list[tuple[str, str]] = ()) -> PatchResult:
+                overlay: dict[str, str] | None = None, creates: list[tuple[str, str]] = (),
+                base: dict[str, str] | None = None) -> PatchResult:
     """Turn span edits into one unified diff against `repo`, or say exactly why not.
 
     `overlay` is the loop's best patch so far (full file texts). Edits apply on top of it, and the
     diff returned is cumulative -- overlay plus this attempt -- against the original repository,
     with the original files' hashes as pre-images.
+
+    One read per file per call (H5): each file is opened once, in bytes. The text a span is spliced into
+    (when the overlay does not hold the file), the diff's base and the pre-image hash all come from that
+    one read, so they can never disagree.
+
+    `base` is the run's start manifest (pca.agent.snapshot.take). When it is given, every path this patch
+    writes -- each edited or created file and every overlay file -- must still hold its start bytes, or
+    still be absent when it was absent at the start. A path changed, created or deleted since the run
+    started refuses the attempt, so the cumulative diff can never revert a change PCA did not make. Source
+    files the patch does not touch are not checked here: promotion checks them through the receipt's base
+    digest. `base=None` (a repository with no supported language, or a caller outside a run) skips this
+    check; the one-read rule holds either way.
     """
     overlay = overlay or {}
+    disk: dict[str, bytes | None] = {}  # each file's bytes, read once for this call; None: no such file
+
+    def raw(path: str) -> bytes | None:
+        # Bytes, decoded with .decode("utf-8"), keep \r\n as it is. Text mode would turn it into \n, so a
+        # CRLF file never matched the index (which reads bytes) and every edit to it was refused as stale.
+        if path not in disk:
+            try:
+                with open(os.path.join(repo, path), "rb") as fh:
+                    disk[path] = fh.read()
+            except FileNotFoundError:
+                disk[path] = None
+        return disk[path]
+
+    def since_start(path: str) -> str:
+        """Why `path` no longer holds its start bytes (changed, created or deleted since the run started),
+        or "" when it does, or when there is no `base` to compare with."""
+        if base is None:
+            return ""
+        now = raw(path)
+        if now is None and path not in base:
+            return ""
+        if now is not None and hashlib.sha256(now).hexdigest() == base.get(path):
+            return ""
+        return (f"{path} changed since the run started; PCA will not patch over a change it did not make. "
+                "Re-run pca fix.")
+
     lang = _repo_lang(repo)
     if not edits and not creates:
         return PatchResult(False, detail=f"no EDIT blocks found. Answer with EDIT <n> and a ```{fence_for(lang)} block.")
@@ -265,8 +297,16 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
     new_texts: dict[str, str] = {}
     changed = False
     for path, items in sorted(by_file.items()):
+        if stale := since_start(path):
+            return PatchResult(False, detail=stale)
         file_lang = _file_lang(path, lang)
-        before = overlay[path] if path in overlay else _read(os.path.join(repo, path))
+        if path in overlay:
+            before = overlay[path]
+        else:
+            data = raw(path)
+            if data is None:
+                return PatchResult(False, detail=f"{path} no longer exists; refusing a stale edit.")
+            before = data.decode("utf-8")
         lines = before.splitlines(keepends=True)
         items.sort(key=lambda t: t[0].start)
         for (a, _, na), (b, _, nb) in itertools.pairwise(items):
@@ -322,6 +362,8 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
         problem = _new_file_problem(repo, path, overlay, lang)
         if problem:
             return PatchResult(False, detail=f"CREATE {path}: {problem}.")
+        if stale := since_start(path):  # in the start and deleted since, or created by someone else since
+            return PatchResult(False, detail=stale)
         text = code.rstrip("\n") + "\n"
         where = _syntax_problem(text, path, _file_lang(path, lang))
         if where:
@@ -336,18 +378,17 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
     final = {**overlay, **new_texts}
     diffs, files, after_map, pre = [], [], {}, {}
     for path in sorted(final):
-        full = os.path.join(repo, path)
-        original = _read(full) if os.path.exists(full) else None  # None: a file this patch creates
+        if stale := since_start(path):  # an overlay file the user changed since an earlier attempt read it
+            return PatchResult(False, detail=stale)
+        data = raw(path)  # the same bytes the splice used: one read per file per call
+        original = None if data is None else data.decode("utf-8")  # None: a file this patch creates
         if final[path] == original:
             continue
         diffs.append(_diff(path, original, final[path]))
         files.append(path)
         after_map[path] = final[path]
-        if original is None:
-            pre[path] = None  # promotion checks it is still absent, and revert deletes it
-        else:
-            with open(full, "rb") as fh:
-                pre[path] = hashlib.sha256(fh.read()).hexdigest()
+        # None: promotion checks it is still absent, and revert deletes it
+        pre[path] = None if data is None else hashlib.sha256(data).hexdigest()
     if not diffs:
         return PatchResult(False, detail="the edits undo every change so far: the code would be back to the original.")
     return PatchResult(True, patch="".join(diffs), files=files, spans=sorted(ids),

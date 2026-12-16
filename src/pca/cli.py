@@ -38,14 +38,16 @@ import shlex
 import subprocess
 import sys
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, TextIO
 from urllib.parse import urlparse
 
-from pca import assets, doctor
+from pca import assets, doctor, rundir
 from pca.agent import promote as promotion
+from pca.agent import receipt, usage
 from pca.agent.bridge import VerifierUnavailable
 from pca.agent.loop import TERMINAL, fix
 from pca.lang import UnsupportedLanguage, tiers
@@ -104,20 +106,30 @@ def window_budget(client, budget: int, answer_tokens: int) -> int:
     return max(256, min(budget, window - answer_tokens - PROMPT_OVERHEAD))
 
 
-def model_propose(client, answer_tokens: int, tokens: dict):
+def model_propose(client, answer_tokens: int, tokens: dict, log: usage.UsageLog | None = None):
     """The loop's `propose` for a real model: rising temperature, seeded, token-counted. Shared by
     `pca fix` and `pca eval run`, so the measured loop and the shipped loop are the same loop.
 
     Every call goes through the gateway (PLAN 4.4: the only place a model is touched), with its answer
     cache OFF -- a repair attempt or a measured run must never be answered from disk -- so a remote
-    backend's prompts are redacted and its tokens counted as leaving the machine."""
+    backend's prompts are redacted and its tokens counted as leaving the machine.
+
+    `log`: the run's usage log (H2): every call is appended to it, a failed call with unknown usage."""
     from pca.gateway import Gateway
     if not isinstance(client, Gateway):
         client = Gateway(client, cache=False)
 
     def propose(prompt: str, n: int):
-        c = client.chat([{"role": "user", "content": prompt}], max_tokens=answer_tokens,
-                        temperature=TEMPERATURES[min(n, len(TEMPERATURES)) - 1], seed=n)
+        try:
+            c = client.chat([{"role": "user", "content": prompt}], max_tokens=answer_tokens,
+                            temperature=TEMPERATURES[min(n, len(TEMPERATURES)) - 1], seed=n)
+        except Exception as e:
+            if log is not None:
+                log.record(error=f"{type(e).__name__}: {e}"[:300])
+            raise
+        if log is not None:
+            log.record(prompt=c.prompt_tokens, completion=c.completion_tokens,
+                       cost_usd=getattr(c, "cost_usd", None))
         tokens["prompt"] += c.prompt_tokens
         tokens["completion"] += c.completion_tokens
         tokens["calls"] += 1
@@ -143,6 +155,12 @@ def tokens_sent(clients: dict, by_model: dict[str, dict]) -> int:
                if m in clients and not Gateway(clients[m]).local)
 
 
+def usage_log(run_dir: str, model: str, client, invocation: str) -> usage.UsageLog:
+    """The usage log of `run_dir` for `model`'s calls in this invocation."""
+    from pca.gateway import Gateway
+    return usage.UsageLog(run_dir, model, off_machine=not Gateway(client).local, invocation=invocation)
+
+
 def _is_local(url: str) -> bool:
     host = urlparse(url).hostname or ""
     if host == "localhost":
@@ -158,6 +176,19 @@ def _load(path: Path) -> dict | None:
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return None
+
+
+def suite_ran(final: dict, r) -> bool:
+    """Whether a whole-suite check actually ran (A5): from the receipt when the run has one, else from the
+    run's own regression record -- never from the --no-suite-check flag."""
+    if "receipt" in final:
+        return receipt.suite_ran(final)
+    return bool((getattr(r, "regression", None) or {}).get("checked"))
+
+
+def promotable(final: dict) -> bool:
+    """A run is offered to `pca promote` only with a receipt that changes at least one file (A6)."""
+    return "receipt" in final and bool(final.get("preimages"))
 
 
 def resume_command(a: argparse.Namespace, repo: str, run_dir: str) -> str:
@@ -203,13 +234,9 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     if a.resume:
         run_dir = os.path.abspath(a.resume)
     else:
-        # Two runs started in the same second must not share a folder: the second would overwrite
-        # the first's state.json and attempts.
-        base = RUNS_ROOT / f"{os.path.basename(repo)}-{deps.now()}"
-        run_path, k = base, 2
-        while run_path.exists():
-            run_path, k = Path(f"{base}-{k}"), k + 1
-        run_dir = str(run_path)
+        # H2 (invariant 1): the folder is created here, atomically and with a random suffix, before any client,
+        # model or verifier exists, so two runs started in the same second (in one process or two) never share it.
+        run_dir = rundir.reserve(RUNS_ROOT, f"{os.path.basename(repo)}-{deps.now()}")
     if a.task:
         return cmd_fix_task(a, deps, log, repo, run_dir, resume=False)
 
@@ -220,7 +247,9 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     except (VerifierUnavailable, ModelError) as e:
         return {"error": str(e), "run_dir": run_dir}, EXIT_ERROR
 
-    propose = model_propose(client, a.answer_tokens, by_model[a.model])
+    invocation = uuid.uuid4().hex[:12]
+    propose = model_propose(client, a.answer_tokens, by_model[a.model],
+                            usage_log(run_dir, a.model, client, invocation))
     budget = window_budget(client, a.budget, a.answer_tokens)
     clients = {a.model: client}
     ladder = None
@@ -246,7 +275,8 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
                 if m not in clients:
                     clients[m] = deps.make_client(m, a.url)
                 counts = by_model.setdefault(m, {"prompt": 0, "completion": 0, "calls": 0})
-                return model_propose(clients[m], a.answer_tokens, counts)
+                return model_propose(clients[m], a.answer_tokens, counts,
+                                     usage_log(run_dir, m, clients[m], invocation))
 
             lr = fix_on_ladder(repo, a.selector, rungs, make_propose, verifier, run_dir,
                                max_attempts=a.max_attempts, budget=budget, suite=suite,
@@ -276,7 +306,7 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
     except (VerifierUnavailable, ModelError) as e:
         # The run folder holds every completed step; `--resume RUN` continues from it.
         return {"error": f"{type(e).__name__}: {e}", "run_dir": run_dir,
-                "resume": resume_command(a, repo, run_dir)}, EXIT_ERROR
+                "resume": resume_command(a, repo, run_dir), "tokens_lifetime": usage.stamp(run_dir)}, EXIT_ERROR
 
     # Where the outcome is: the run folder, or with multi-node-fallback the plan's folder inside it when the plan
     # fixed it. That folder is the one to promote; `run_dir` stays the run's own (the one --resume takes).
@@ -290,17 +320,18 @@ def cmd_fix(a: argparse.Namespace, deps: Deps, log: Callable[[str], None]) -> tu
         "files": sorted(final.get("preimages", {})),
         "final_patch": r.final_patch,
         "seconds": round(deps.clock() - t0, 1),
-        "tokens": tokens,
+        "tokens": tokens,  # this invocation's calls
+        "tokens_lifetime": usage.stamp(run_dir),  # every invocation of this run, resumes included (H2)
         "tokens_sent_off_machine": sent,
         "best": r.best,  # the best partial patch when the run did not fix it: {"attempt", "passed", "total"}
-        "suite_check": not a.no_suite_check,
+        "suite_check": suite_ran(final, r),
         "features": __import__("pca.agent.features", fromlist=["active"]).active(),
     }
     if r.fallback:
         out["fallback"] = r.fallback
     if ladder:
         out["ladder"] = ladder
-    if r.ok:
+    if r.ok and promotable(final):
         out["final_diff"] = str(Path(r.run_dir, "final.diff"))
         out["next"] = f"pca promote {r.run_dir}"
     return out, EXIT_DONE if r.status in ("fixed", "already_passing") else EXIT_NOT_DONE
@@ -324,17 +355,17 @@ def cmd_fix_task(a: argparse.Namespace, deps: Deps, log: Callable[[str], None], 
         verifier = deps.make_verifier(repo)
     except (VerifierUnavailable, ModelError) as e:
         return {"error": str(e), "run_dir": run_dir}, EXIT_ERROR
-    propose = model_propose(client, a.answer_tokens, tokens)
+    propose = model_propose(client, a.answer_tokens, tokens, usage_log(run_dir, a.model, client, uuid.uuid4().hex[:12]))
     budget = window_budget(client, a.budget, a.answer_tokens)
     t0 = deps.clock()
     try:
         if resume and "static_only" in (_load(Path(run_dir, "state.json")) or {}):  # 1b: never fix_approved
             r = testfirst.resume_static_only(run_dir, propose, verifier.check, max_attempts=a.max_attempts,
                                              budget=budget, log=log)
-        elif resume:
+        elif resume:  # every stored status has its next action (testfirst.RESUME, H2)
             suite = None if a.no_suite_check else suite_args(repo)
-            r = testfirst.fix_approved(run_dir, propose, verifier, max_attempts=a.max_attempts,
-                                       budget=budget, suite=suite, log=log)
+            r = testfirst.resume(run_dir, propose, verifier, max_attempts=a.max_attempts,
+                                 budget=budget, suite=suite, log=log)
         elif a.static_only:
             r = testfirst.static_only(repo, a.task, propose, verifier.check, run_dir,
                                       max_attempts=a.max_attempts, budget=budget, log=log)
@@ -343,10 +374,9 @@ def cmd_fix_task(a: argparse.Namespace, deps: Deps, log: Callable[[str], None], 
     except testfirst.TestFirstError as e:
         return {"error": str(e), "run_dir": run_dir}, EXIT_ERROR
     except (VerifierUnavailable, ModelError) as e:
-        out = {"error": f"{type(e).__name__}: {e}", "run_dir": run_dir}
-        if resume:
-            out["resume"] = resume_command(a, repo, run_dir)
-        return out, EXIT_ERROR
+        # Fresh or resumed, the run folder holds its state: `--resume RUN` continues it (H2, invariant 5).
+        return {"error": f"{type(e).__name__}: {e}", "run_dir": run_dir,
+                "resume": resume_command(a, repo, run_dir), "tokens_lifetime": usage.stamp(run_dir)}, EXIT_ERROR
     st = _load(Path(run_dir, "state.json")) or {}
     final = _load(Path(run_dir, "final.json")) or {}
     tf = st.get("test_first") or {}
@@ -361,10 +391,11 @@ def cmd_fix_task(a: argparse.Namespace, deps: Deps, log: Callable[[str], None], 
         "files": sorted(final.get("preimages", {})),
         "final_patch": r.final_patch,
         "seconds": round(deps.clock() - t0, 1),
-        "tokens": tokens,
+        "tokens": tokens,  # this invocation's calls
+        "tokens_lifetime": usage.stamp(run_dir),  # every invocation of this run, resumes included (H2)
         "tokens_sent_off_machine": sent,
         "best": r.best,
-        "suite_check": not a.no_suite_check,
+        "suite_check": suite_ran(final, r),
         "features": active(),
         "test": {"path": r.test_path, "sha256": r.test_sha256, "failing": r.failing,
                  "file": str(Path(run_dir, tf["file"])) if tf.get("file") else ""},
@@ -373,7 +404,7 @@ def cmd_fix_task(a: argparse.Namespace, deps: Deps, log: Callable[[str], None], 
     if r.status == "awaiting_approval":
         out["next"] = f"pca approve {run_dir}"
         out["then"] = resume_command(a, repo, run_dir)
-    elif r.ok:
+    elif r.ok and promotable(final):
         out["final_diff"] = str(Path(run_dir, "final.diff"))
         out["next"] = f"pca promote {run_dir}"
     return out, EXIT_DONE if r.status == "fixed" else EXIT_NOT_DONE
@@ -550,6 +581,12 @@ def render(command: str, d: dict) -> str:
                  f"  {n} attempt{'s' if n != 1 else ''} · {d['seconds']:.0f}s · "
                  f"{d['tokens_sent_off_machine']} tokens sent off this machine",
                  f"  checked   {d['tier_label']}" + (f" · {d['checked_by']}" if d.get("checked_by") else "")]
+        lt = d.get("tokens_lifetime") or {}
+        if lt.get("read_error"):  # D10: an unreadable usage log is not an empty one
+            lines.append(f"  usage     the whole run: unknown (usage.jsonl is unreadable: {lt['read_error']})")
+        elif lt and lt.get("calls") != d["tokens"].get("calls"):  # a resumed run: say what the whole run spent
+            lines.append(f"  usage     the whole run: {lt['calls']} model call(s), {lt['prompt'] + lt['completion']} "
+                         f"tokens" + (f", {lt['errors']} failed call(s)" if lt.get("errors") else ""))
         if d.get("status") == "awaiting_approval":
             t = d["test"]
             lines += [f"  test      {t['file']} · fails before the change: {', '.join(t['failing'])}",
@@ -625,6 +662,8 @@ def render(command: str, d: dict) -> str:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="pca", description="A coding agent where code orchestrates.")
+    from pca._version import describe
+    p.add_argument("--version", action="version", version=describe())
     sub = p.add_subparsers(dest="command", required=True)
 
     f = sub.add_parser("fix", help="fix failing tests; writes nothing to the repository")

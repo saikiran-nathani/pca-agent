@@ -296,10 +296,12 @@ def test_a_fixed_test_first_run_records_what_promote_reruns(repo, tmp_path):
     assert r.status == "fixed" and r.tier == 2 and r.evidence["after_from"] == "counts"
     fj = json.loads(Path(run_dir, "final.json").read_text())
     assert fj["tier"] == 2 and fj["base"] == P.base_sha256(repo)
+    assert fj["receipt"] == 1 and fj["producer"] == "test-first" and fj["targets"] == [NEW_ID]
     assert fj["checks"] == [
-        {"kind": "tests", "selector": [NEW], "approved": [NEW_ID]},
+        {"kind": "tests", "selector": [NEW], "targets": [NEW_ID], "approved": [NEW_ID], "status": "ran",
+         "outcome": "pass"},
         {"kind": "suite", "selector": [], "baseline_failing": [NEW_ID], "baseline_passed": 0,
-         "baseline_outcomes": {}}]
+         "baseline_outcomes": {}, "status": "ran", "outcome": "pass"}]
     calls = []
 
     def real_repo(outcomes):
@@ -440,7 +442,10 @@ def test_static_only_saves_the_protected_patch_it_checked(repo, tmp_path, monkey
     fj = json.loads(Path(run_dir, "final.json").read_text())
     assert fj["patch_sha256"] == hashlib.sha256(final.encode()).hexdigest()
     assert fj["tier"] == 3 and fj["base"] == P.base_sha256(repo)
-    assert fj["checks"] == [{"kind": "static", "names": ["tsc"]}]
+    assert fj["checks"] == [
+        {"kind": "static", "names": ["tsc"], "status": "ran", "outcome": "pass"},
+        {"kind": "tests", "status": "waived", "reason": "static-only: no test runs"},
+        {"kind": "suite", "status": "waived", "reason": "static-only: no test runs"}]
 
 
 def test_static_only_refuses_a_patch_that_only_edits_in_file_tests(repo, tmp_path, monkeypatch):

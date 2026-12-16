@@ -41,7 +41,7 @@ from pathlib import Path
 from pca.agent.env import _generated_files, _pyproject
 from pca.check.infile import _diff, _ranges_fn, protect_texts
 from pca.lang import Adapter, for_repo
-from pca.sandbox.verify import TEST_PATH, Report  # noqa: F401  (L.TEST_PATH stays importable)
+from pca.sandbox.verify import Report
 
 DATASET = "v1"
 DATA_ROOT = Path(__file__).resolve().parents[3] / "data" / "labelled"

@@ -9,6 +9,7 @@ import os
 import stat
 import subprocess
 import sys
+import types
 import urllib.error
 import urllib.request
 import zipfile
@@ -46,7 +47,8 @@ def make_root(tmp_path: Path) -> Path:
     return root
 
 
-def make_wheel(path: Path, root: Path, *, drop=(), links=(), modes=None, extra=(), requires=DEPS) -> Path:
+def make_wheel(path: Path, root: Path, *, drop=(), links=(), modes=None, extra=(), requires=DEPS,
+               version=None) -> Path:
     modes = {rg.RUNNER: 0o755} | (modes or {})
     with zipfile.ZipFile(path, "w") as zf:
         for rel in rg.ASSETS:
@@ -61,7 +63,10 @@ def make_wheel(path: Path, root: Path, *, drop=(), links=(), modes=None, extra=(
             info.external_attr = (stat.S_IFREG | 0o644) << 16
             zf.writestr(info, b"TOKEN=x\n")
         zf.writestr("pca-0.0.0.dist-info/METADATA",
-                    "Metadata-Version: 2.4\nName: pca\n" + "".join(f"Requires-Dist: {d}\n" for d in requires))
+                    "Metadata-Version: 2.4\nName: pca\n" + (f"Version: {version}\n" if version else "")
+                    + "".join(f"Requires-Dist: {d}\n" for d in requires))
+        if version:
+            zf.writestr("pca/_version.py", f'__version__ = "{version}"\n')
     return path
 
 
@@ -306,7 +311,8 @@ def test_plan_installs_into_the_venv_and_runs_its_pca(tmp_path):
     assert env["UV_TOOL_DIR"].startswith(str(tmp_path))
     assert env["UV_TOOL_BIN_DIR"].startswith(str(tmp_path))
     assert [s.name for s in steps] == ["venv", "install", "tool-install", "tool-help", "help", "import",
-                                       "doctor-build", "doctor", "fix", "promote", "revert"]
+                                       "dist-version", "version", "doctor-build", "doctor", "fix",
+                                       "promote", "revert"]
 
 
 def test_decoy_pca_on_path_is_never_run(tmp_path):
@@ -457,3 +463,83 @@ def test_bad_python_version_exits_2():
     with pytest.raises(SystemExit) as ei:
         rg.main(["--python", "three"], out=io.StringIO())
     assert ei.value.code == 2
+
+
+# ---- the version (H4, review C1)
+
+
+def test_wheel_problems_checks_the_version_when_given(tmp_path):
+    root = make_root(tmp_path)
+    good = make_wheel(tmp_path / "pca-0.10.0-py3-none-any.whl", root, version="0.10.0")
+    assert rg.wheel_problems(good, root, DEPS, "0.10.0") == []
+    assert rg.wheel_problems(good, root, DEPS) == []  # without a version: as before
+    stale = make_wheel(tmp_path / "pca-0.0.0-py3-none-any.whl", root, version="0.0.0")
+    problems = rg.wheel_problems(stale, root, DEPS, "0.10.0")
+    assert "wheel pca-0.0.0-py3-none-any.whl is not version 0.10.0" in problems
+    assert "METADATA does not say Version: 0.10.0" in problems
+    assert "pca/_version.py does not say 0.10.0" in problems
+
+
+def test_the_placeholder_version_is_refused(tmp_path):
+    root = make_root(tmp_path)
+    w = make_wheel(tmp_path / "pca-0.0.0-py3-none-any.whl", root, version="0.0.0")
+    assert rg.wheel_problems(w, root, DEPS, "0.0.0") == ["version 0.0.0 is the placeholder, not a release"]
+
+
+def test_project_version_reads_the_one_source():
+    assert rg.project_version(SCRIPT.parents[1]) == "0.10.0"
+
+# ---- the installed version (H4, design review D23)
+
+V = rg.project_version(rg.ROOT)
+
+
+def _installed_gate(tmp_path, monkeypatch, *, dist=V, cli=V, doctor=V):
+    """_run_python for 3.12 through a fake run_cmd: every step answers as an installed pca of version V
+    would, except the three versions given; `fix` exits 1, so the run stops there. Returns the report."""
+    venv, stamp = tmp_path / "venv-3.12", "0" * 16
+    names = {tuple(s.argv): s.name for s in rg.plan("uv", "3.12", tmp_path, W, online=False, url=U, model=M)}
+    checks = [{"name": "pca", "ok": True, "data": {"mode": "installed", "version": doctor}},
+              {"name": "assets", "ok": True, "data": {"stamp": stamp}}]
+    out = {"help": "usage: pca [-h]\n",
+           "import": f"3.12.7\n{venv}/lib/python3.12/site-packages/pca/__init__.py\n",
+           "dist-version": f"{dist}\n", "version": f"pca {cli} (commit unknown)\n",
+           "doctor-build": json.dumps({"ok": True, "checks": checks}),
+           "doctor": json.dumps({"ok": True, "checks": checks})}
+
+    def fake_run_cmd(argv, env, cwd, timeout):
+        name = names[tuple(argv)]
+        if name == "venv":
+            (venv / "bin").mkdir(parents=True)
+            (venv / "bin" / "python").write_text("")
+        elif name == "install":
+            (venv / "bin" / "pca").write_text("")
+        elif name == "fix":
+            return subprocess.CompletedProcess(argv, 1, "", "the fake stops here")
+        return subprocess.CompletedProcess(argv, 0, out.get(name, ""), "")
+
+    monkeypatch.setattr(rg, "run_cmd", fake_run_cmd)
+    monkeypatch.setattr(rg, "make_fixture", lambda path, git: None)
+    report = rg.new_report()
+    report["stamp"]["checkout"] = stamp
+    with pytest.raises(rg.StepFailed):
+        rg._run_python(types.SimpleNamespace(online=False), "uv", "git", "3.12", tmp_path, W, U, M, {}, None,
+                       report, lambda line: None)
+    return report
+
+
+@pytest.mark.parametrize(("step_name", "kw"), [("dist-version", {"dist": "0.0.0"}),
+                                               ("version", {"cli": "9.9.9"}),
+                                               ("doctor", {"doctor": "9.9.9"})])
+def test_the_gate_fails_when_the_installed_package_names_another_version(tmp_path, monkeypatch, step_name, kw):
+    report = _installed_gate(tmp_path, monkeypatch, **kw)
+    assert report["failed"] == {"python": "3.12", "step": step_name}
+    last = report["pythons"][0]["steps"][-1]
+    assert last["name"] == step_name and next(iter(kw.values())) in last["evidence"]
+
+
+def test_the_gate_passes_the_version_checks_when_all_three_agree(tmp_path, monkeypatch):
+    report = _installed_gate(tmp_path, monkeypatch)
+    assert report["failed"] == {"python": "3.12", "step": "fix"}  # where the fake stops the run
+    ok = {s["name"]: s["ok"] for s in report["pythons"][0]["steps"]}
+    assert ok["dist-version"] is ok["version"] is ok["doctor"] is True

@@ -154,16 +154,19 @@ def cmd_plan(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     return out, 0
 
 
+def _read_json(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 def _new_run_dir(repo: str, kind: str) -> str:
     import time
 
+    from pca import rundir
     from pca.cli import RUNS_ROOT
-    base = RUNS_ROOT / f"{kind}-{os.path.basename(repo)}-{time.strftime('%Y%m%d-%H%M%S')}"
-    path, k = base, 2
-    while path.exists():
-        path, k = Path(f"{base}-{k}"), k + 1
-    path.mkdir(parents=True)
-    return str(path)
+    return rundir.reserve(RUNS_ROOT, f"{kind}-{os.path.basename(repo)}-{time.strftime('%Y%m%d-%H%M%S')}")
 
 
 def _save_plan(plan, repo: str, selector: list[str], kind: str) -> str:
@@ -176,12 +179,17 @@ def _save_plan(plan, repo: str, selector: list[str], kind: str) -> str:
 
 
 def cmd_run_plan(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.agent import receipt as R
+    from pca.agent import snapshot
     from pca.agent.bridge import VerifierUnavailable
     from pca.agent.env import suite_args
+    from pca.agent.loop import _evidence, targets_of
     from pca.cli import model_propose
+    from pca.lang import for_repo
+    from pca.lang.tiers import tier_of
     from pca.model.client import OLLAMA_URL, ModelError
     from pca.plan.graph import Plan
-    from pca.plan.loopstep import finish_run, make_step, snapshot_preimages, usable_suite_base
+    from pca.plan.loopstep import finish_run, make_step, usable_suite_base
     from pca.plan.run import run_plan
     run_dir = os.path.abspath(a.run_dir)
     try:
@@ -195,16 +203,29 @@ def cmd_run_plan(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     try:
         client = deps.make_client(a.model, a.url or os.environ.get("PCA_OLLAMA_URL", OLLAMA_URL))
         verifier = deps.make_verifier(repo)
+        # The start manifest (H5), before the first verifier call; a resume reads it back.
+        start = snapshot.take(repo, run_dir)
+        # The selected tests as the run starts (H1): what the targets are, and whether there is anything to fix --
+        # a plan saved while failing may meet a repository fixed since, which must not end `fixed` (A6).
+        baseline = verifier(None, selector)
+        if baseline.ok:
+            return {"status": "already_passing", "run_dir": run_dir, "tokens": tokens, "notes": notes,
+                    "detail": "the selected tests pass without a patch: nothing to run, nothing to promote"}, 0
+        if baseline.status not in ("fail", "error"):
+            return {"status": "baseline_error", "run_dir": run_dir, "tokens": tokens, "notes": notes,
+                    "detail": f"{baseline.status}: {baseline.detail}"}, 1
         suite = suite_args(repo)
+        suite_args0 = suite  # what the receipt records, before an unusable baseline turns the check off
         # [] is the whole suite with no extra arguments, not "no check" (1a): only None turns the check off.
         suite_base = verifier(None, suite) if suite is not None else None
+        suite_seen = suite_base
         if suite_base is not None and not usable_suite_base(suite_base):
             # As the loop does: a suite that cannot run to a verdict cannot anchor a regression check.
             notes.append(f"suite check off: the whole suite's baseline was {suite_base.status}")
             suite, suite_base = None, None
-        start = snapshot_preimages(repo, run_dir)  # the files as the run starts; a resume reads them back
+        reports: dict = {}
         step = make_step(repo, selector, model_propose(client, a.answer_tokens, tokens), verifier, suite=suite,
-                         suite_base=suite_base, log=log)
+                         suite_base=suite_base, reports=reports, log=log, start=start)
         summary = run_plan(plan, step, Path(run_dir, "plan-journal.jsonl"), workers=1, max_failures=2, max_size=1,
                            fatal=(ModelError, VerifierUnavailable))
     except (ModelError, VerifierUnavailable) as e:
@@ -212,15 +233,27 @@ def cmd_run_plan(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
                 "resume": f"pca run-plan {run_dir}"}, 2
     if summary.status == "refused":  # the journal belongs to another plan: nothing ran
         return {"error": summary.detail, "run_dir": run_dir}, 2
-    status, detail = finish_run(run_dir, repo, selector, summary, start)
+    targets = targets_of(baseline, selector)
+    lang = for_repo(repo)
+
+    def receipt(patch: str) -> dict:
+        after = reports.get("check") or verifier(patch, selector)  # resumed past its check node: once more
+        ev = _evidence("fixed", selector, baseline, after, patch, nodeid=lambda n: lang.nodeid(n, repo))
+        return {"producer": "run-plan", "targets": targets, "suite_args": suite_args0, "tier": tier_of(ev),
+                "checks": [R.tests_check(selector, targets), R.suite_entry(suite_args0, suite_seen)]}
+
+    status, detail = finish_run(run_dir, repo, selector, summary, start, receipt=receipt)
     out = {"status": status, "run_dir": run_dir, "done": summary.done, "detail": detail or summary.detail,
-           "tokens": tokens, "notes": notes}
+           "tokens": tokens, "notes": notes,
+           "suite_check": R.suite_ran(_read_json(Path(run_dir, "final.json")) if status == "fixed" else None)}
     if status == "fixed":
         out["next"] = f"pca promote {run_dir}"
     return out, (0 if status == "fixed" else 1)
 
 
 def cmd_do(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.agent import receipt as R
+    from pca.agent import snapshot
     from pca.agent.env import image_for
     from pca.eval.pure_bench import SuiteUnavailable, docker_suite
     from pca.gateway import Gateway
@@ -228,7 +261,7 @@ def cmd_do(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     from pca.intent import resolve
     from pca.intent.templates import plan_requirement, pure_step
     from pca.model.client import OLLAMA_URL, ModelError
-    from pca.plan.loopstep import finish_run, snapshot_preimages
+    from pca.plan.loopstep import finish_run
     from pca.plan.run import run_plan
     repo = os.path.abspath(a.repo)
     if bad := _no_repo(repo):
@@ -260,13 +293,17 @@ def cmd_do(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     _, image = image_for(repo)
     if image is None:
         return {**out, "error": "no environment image to check the result in: run `pca env` first"}, 2
-    start = snapshot_preimages(repo, run_dir)  # the files as the run starts: what promotion will check against
+    start = snapshot.take(repo, run_dir)  # the start manifest (H5), before the suite first runs
     try:
         summary = run_plan(plan, pure_step(docker_suite(repo, image), files), Path(run_dir, "plan-journal.jsonl"),
                            workers=1, max_failures=1, max_size=1, fatal=(SuiteUnavailable,))
     except SuiteUnavailable as e:
         return {**out, "error": f"the test suite could not run: {e}"}, 2
-    status, detail = finish_run(run_dir, repo, [], summary, start)
+    # NEEDS-OWNER (H1, decision 3): `do` checked "the whole suite's results are unchanged" by node-id sets
+    # (pure_step); the receipt records the replay promotion has always made: the whole suite must pass.
+    status, detail = finish_run(run_dir, repo, [], summary, start, receipt=lambda patch: {
+        "producer": "do", "targets": [], "suite_args": [], "tier": None,
+        "checks": [R.tests_check([], [])]})
     out.update(status=status, detail=detail or summary.detail, done=summary.done, tokens=summary.tokens)
     if status == "fixed":
         out["next"] = f"pca promote {run_dir}"
@@ -295,7 +332,7 @@ def _code_sha_of(repo: str):
 
 def cmd_explain(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
     from pca.index.project import ProjectIndex
-    from pca.sandbox.verify import TEST_PATH
+    from pca.lang import is_test_path
     repo = os.path.abspath(a.repo)
     if bad := _no_repo(repo):
         return bad
@@ -326,7 +363,7 @@ def cmd_explain(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
                        questions=res.questions, warnings=res.warnings, model_calls=res.calls)
             anchors = [p.choice for p in res.picks if p.choice is not None]
         found = [c.symbol for c in pi.search(a.requirement, a.k * 2)]
-        code = [s for s in found if not TEST_PATH.search(s.path)]
+        code = [s for s in found if not is_test_path(s.path, "python")]  # explain is Python-only
         if not anchors:
             anchors = code[: a.k]
             if not anchors:
@@ -340,10 +377,10 @@ def cmd_explain(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
                 continue
             if flow := summary("\n".join(lines)):
                 out["data"][s.name] = flow
-        out["paths_in"] = {s.name: [_sym(c) for c in pi.callers(s.short) if not TEST_PATH.search(c.path)]
+        out["paths_in"] = {s.name: [_sym(c) for c in pi.callers(s.short) if not is_test_path(c.path, "python")]
                            for s in anchors}
         out["calls"] = {s.name: [_sym(c) for c in pi.callees(s.path, s.start)] for s in anchors}
-        out["tests"] = {s.name: [_sym(c) for c in pi.callers(s.short) if TEST_PATH.search(c.path)]
+        out["tests"] = {s.name: [_sym(c) for c in pi.callers(s.short) if is_test_path(c.path, "python")]
                         for s in anchors}
         keys = {(s.path, s.start) for s in anchors}
         out["reuse"] = [_sym(s) for s in code if (s.path, s.start) not in keys][: a.k]

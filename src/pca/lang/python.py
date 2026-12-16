@@ -80,7 +80,18 @@ class PythonAdapter(Adapter):
     def read_report(
         self, path: str, selector: list[str] | None = None, exit_code: int | None = None
     ) -> tuple[dict[str, int], list[Failure]]:
-        return parse_junit(path)  # pytest's report needs neither the selector nor the exit code
+        counts, failures = parse_junit(path)
+        # H4 (review C2), the TypeScript and Rust adapters' rule (D4): a nonzero exit that no failed or
+        # errored case explains is a crash, never a pass. Exit 5 is pytest's "collected nothing", which
+        # the report's 0 of 0 already says (verify reports no_tests). Exit 4 with a selector and 0 of 0 is
+        # pytest's "not found" for a node id or path that matches nothing: no_tests too, as the container
+        # suite's test_a_selector_that_matches_nothing_is_not_a_pass pins. Exit 4 with no selector is a
+        # usage error in the harness's own command line, so it stays a crash.
+        matched_nothing = counts["total"] == 0 and (exit_code == 5 or (exit_code == 4 and bool(selector)))
+        if exit_code not in (None, 0) and not (counts["failed"] or counts["errored"]) and not matched_nothing:
+            raise ValueError(f"pytest exited {exit_code} but its report counts no failure: "
+                             "an unexplained exit, scored as a crash")
+        return counts, failures
 
     def span_ref(self, nodeid: str) -> tuple[str, str] | None:
         """`path::Class::test[param]` -> (`path`, `Class.test`). Verbatim from spans.span_for_nodeid."""

@@ -23,13 +23,18 @@ from pca.context.spans import (
     Span,
     _failing_line_calls,
     _import_error_targets,
+    build_context,
     frames,
+    in_tests,
+    path_narrowed,
     span_for_nodeid,
 )
 from pca.plan.graph import Node, Plan
-from pca.sandbox.verify import TEST_PATH
 
 MAX_NODES = 6
+# The fallback ranking's budget: large enough that the packer drops nothing for budget. Only the order of
+# the context builder's candidates is used, never the rendered text.
+RANK_BUDGET = 1_000_000
 
 
 def smallest_span(idx: Index, path: str, line: int) -> Span | None:
@@ -41,10 +46,31 @@ def smallest_span(idx: Index, path: str, line: int) -> Span | None:
     return best
 
 
-def _defs(idx: Index, name: str) -> list[Span]:
-    found = [s for s in idx.by_name.get(name, []) if not TEST_PATH.search(s.path)
+def _defs(idx: Index, name: str, caller_text: str = "") -> list[Span]:
+    found = [s for s in idx.by_name.get(name, []) if not in_tests(idx, s.path)
              and s.kind in ("function", "method", "class")]
+    if len(found) > MAX_DEFS_PER_NAME and caller_text:  # Rust: `util::normalize(` names its module
+        found = path_narrowed(idx, caller_text, name, found) or found
     return found if len(found) <= MAX_DEFS_PER_NAME else []
+
+
+def ranked_sites(idx: Index, *, nodeid: str, traceback: str) -> list[tuple[Span, str]]:
+    """The fallback when the planner's own evidence finds no site: the context builder's candidates in its
+    rank order -- the same evidence (frames, failing-line calls, callees, a binary's entry and command line,
+    the spans holding the test's strings, member uses) -- definitions in source files only."""
+    ranks: dict[tuple[str, int], int] = {}
+
+    def seen(rank: int, key: tuple[str, int], decision: str, before: int, tokens: int | None) -> None:
+        ranks.setdefault(key, rank)
+
+    build_context(idx, nodeid=nodeid, traceback=traceback, budget=RANK_BUDGET, on_decision=seen)
+    by_key = {s.key: s for s in idx.spans}
+    out: list[tuple[Span, str]] = []
+    for key in sorted(ranks, key=ranks.__getitem__):
+        s = by_key.get(key)
+        if s is not None and s.kind in ("function", "method", "class") and not in_tests(idx, s.path):
+            out.append((s, f"ranked by the context builder (#{ranks[key]})"))
+    return out
 
 
 def sites(idx: Index, *, nodeid: str, traceback: str) -> list[tuple[Span, str]]:
@@ -53,23 +79,25 @@ def sites(idx: Index, *, nodeid: str, traceback: str) -> list[tuple[Span, str]]:
     seen: set[tuple[str, int]] = set()
 
     def add(s: Span | None, why: str) -> None:
-        if s is not None and s.key not in seen and not TEST_PATH.search(s.path):
+        if s is not None and s.key not in seen and not in_tests(idx, s.path):
             seen.add(s.key)
             out.append((s, why))
 
     fr = frames(traceback, idx.root)
     for path, line in reversed(fr):  # innermost first
-        if not TEST_PATH.search(path):
+        if not in_tests(idx, path):
             add(smallest_span(idx, path, line), "traceback frame")
-    test_lines = [(p, ln) for p, ln in fr if TEST_PATH.search(p)]
+    test_lines = [(p, ln) for p, ln in fr if in_tests(idx, p)]
     called: list[str] = []
     for path, line in reversed(test_lines):
         called += sorted(_failing_line_calls(idx, path, line) - set(called))
     test = span_for_nodeid(idx, nodeid) if nodeid else None
     if test is not None:
         called += sorted(set(test.calls) - set(called))
+    caller = "\n".join([*(e.text for p, ln in test_lines if (e := idx.enclosing(p, ln)) is not None),
+                        test.text if test is not None else ""])
     for name in called:
-        for s in _defs(idx, name):
+        for s in _defs(idx, name, caller):
             add(s, f"called by the failing test ({name})")
     for path in _import_error_targets(traceback, idx):
         for s in idx.by_path.get(path, []):
@@ -81,12 +109,14 @@ def sites(idx: Index, *, nodeid: str, traceback: str) -> list[tuple[Span, str]]:
     direct = list(out)
     for s, _ in direct:
         for name in sorted(s.calls):
-            for d in _defs(idx, name):
+            for d in _defs(idx, name, s.text):
                 add(d, f"called by {s.name}")
     for path in dict.fromkeys(s.path for s, _ in direct):
         for s in idx.by_path.get(path, []):
             if s.kind in ("imports", "module"):
                 add(s, "module code of a file in the plan")
+    if not out:  # nothing direct: rank as the context builder does (a Rust binary's test, results 2026-12-12 B1)
+        return ranked_sites(idx, nodeid=nodeid, traceback=traceback)
     return out
 
 

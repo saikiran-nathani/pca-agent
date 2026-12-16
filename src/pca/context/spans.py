@@ -37,8 +37,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from pca.lang import Adapter, for_name, for_repo, to_repo
-from pca.sandbox.verify import IGNORE, TEST_PATH
+from pca.lang import Adapter, for_name, for_repo, is_test_path, to_repo
+from pca.sandbox.verify import IGNORE
 
 MAX_FILE_BYTES = 1_000_000  # generated or vendored; not worth parsing, never worth showing
 # A name defined in more places than this is too ambiguous to follow by name alone (`run`,
@@ -115,7 +115,9 @@ class Span:
 
     @property
     def short(self) -> str:
-        return self.name.rsplit(".", 1)[-1]
+        """The bare name code calls it by: 'Parser.parse' -> 'parse', a Rust inline module's
+        'util::normalize' -> 'normalize'."""
+        return self.name.rsplit(".", 1)[-1].rsplit("::", 1)[-1]
 
 
 @dataclass
@@ -424,6 +426,41 @@ def _import_error_targets(traceback: str, idx: Index) -> list[str]:
     return out
 
 
+def in_tests(idx: Index, path: str) -> bool:
+    """Is `path` a test file in this index's language? pca.lang.is_test_path, the one rule."""
+    return is_test_path(path, idx.lang)
+
+
+def _path_quals(text: str, name: str) -> list[str]:
+    """The module paths `text` calls `name` through: 'util::normalize(' -> ['util'],
+    'crate::a::b::normalize::<T>(' -> ['crate::a::b']. In first-seen order, without repeats."""
+    pat = rf"((?:[A-Za-z_]\w*::)+){re.escape(name)}\s*(?:::\s*<[^>]*>\s*)?\("
+    return list(dict.fromkeys(m.group(1)[:-2] for m in re.finditer(pat, text)))
+
+
+def path_narrowed(idx: Index, caller_text: str, name: str, defs: list[Span]) -> list[Span]:
+    """Rust: of `defs` (definitions of `name`), those in a module that a path call in `caller_text` names
+    (`util::normalize(`): top-level in a file module the adapter maps the path to (src/util.rs,
+    src/util/mod.rs, also under a workspace member's src/), or inside an inline `mod util`. [] for any other
+    language, or when no path call names a module holding one of `defs`: the caller then keeps its old rule."""
+    if idx.lang != "rust":
+        return []
+    adapter = for_name(idx.lang)
+    out: list[Span] = []
+    for q in _path_quals(caller_text, name):
+        segs = [p for p in q.split("::") if p not in ("crate", "self", "super")]
+        if not segs:
+            continue
+        files = adapter.module_files("::".join(segs))[:2]  # deepest first: src/a/b.rs, src/a/b/mod.rs
+        inline = f"{segs[-1]}::{name}"
+        for d in defs:
+            in_file = d.name == name and any(d.path == f or d.path.endswith("/" + f) for f in files)
+            in_mod = d.name == inline or d.name.endswith("::" + inline)
+            if (in_file or in_mod) and d not in out:
+                out.append(d)
+    return out
+
+
 def _failing_line_calls(idx: Index, path: str, line: int) -> set[str]:
     """Names called on a traceback frame's own source line: the code under test, when it is a test."""
     s = idx.enclosing(path, line)
@@ -655,6 +692,8 @@ def build_context(
     for path, line in fr:
         for name in sorted(_failing_line_calls(idx, path, line)):
             defs = [d for d in idx.by_name.get(name, []) if d.kind in ("function", "method")]
+            if len(defs) > MAX_DEFS_PER_NAME and (here := idx.enclosing(path, line)) is not None:
+                defs = path_narrowed(idx, here.text, name, defs) or defs
             if 0 < len(defs) <= MAX_DEFS_PER_NAME:
                 for d in defs:
                     if (d.path != path or not (d.start <= line <= d.end)) and not unreachable(path, d.path):
@@ -686,6 +725,8 @@ def build_context(
                     # name defined too often (`startOf` in five dayjs plugins) is narrowed to the files
                     # the caller's file imports: the test that imports the timezone plugin means its one.
                     defs = [d for d in defs if d.kind != "test"]
+                    if len(defs) > MAX_DEFS_PER_NAME:  # Rust: `util::normalize(` names its module
+                        defs = path_narrowed(idx, s.text, name, defs) or defs
                     if len(defs) > MAX_DEFS_PER_NAME:
                         if s.path not in imported:
                             imported[s.path] = set(_imported_files(idx, s.path))
@@ -770,7 +811,7 @@ def build_context(
     msyn: Any = for_name(idx.lang).syntax() if idx.lang != "python" else None
     if msyn is not None and t is not None and all(
             hasattr(msyn, f) for f in ("parts", "string_match", "is_cli_struct", "test_strings")):
-        cands = [v[2] for v in scored.values() if not TEST_PATH.search(v[2].path)]
+        cands = [v[2] for v in scored.values() if not in_tests(idx, v[2].path)]
         members, owners = evidence_members(cands, msyn.test_strings(t.text), msyn, cache=units_of)
         pat = member_pattern(members)
         if pat is not None:
@@ -895,7 +936,7 @@ def build_context(
         # quarter each took three quarters of 4,096 tokens on humanize 0f5d294 and pushed out the
         # helpers the fix edits (results/12).
         cap = int(budget * READONLY_SHARE) - readonly_used
-        is_test = bool(TEST_PATH.search(s.path))
+        is_test = in_tests(idx, s.path)
         if focus is None and is_test and cost > cap:
             focus = s.end  # no traceback line: a test's assertion is usually its last line
         if focus is not None and is_test and cost > cap and cap < budget - used:
@@ -925,7 +966,7 @@ def build_context(
                 gone = {id(c) for c in inside}
                 chosen = [c for c in chosen if id(c) not in gone]
                 used -= freed
-                readonly_used -= sum(c.tokens for c in inside if TEST_PATH.search(c.span.path))
+                readonly_used -= sum(c.tokens for c in inside if in_tests(idx, c.span.path))
                 dropped += [(_label(c.span), "inside a chosen span") for c in inside]
             chosen.append(Chosen(s, score, swhy, shown, s.start, s.end, cost, elided=folded is not None))
             used += cost
@@ -970,7 +1011,7 @@ def build_context(
     signatures: list[str] = []
     budget = full_budget
     if zoom:
-        cands = [d for d in dropped_spans if d.kind in ("function", "method") and not TEST_PATH.search(d.path)]
+        cands = [d for d in dropped_spans if d.kind in ("function", "method") and not in_tests(idx, d.path)]
         if cands:
             section = "SIGNATURES (read-only: these exist but are not shown in full; you cannot edit them here):\n"
             lines: list[str] = []
