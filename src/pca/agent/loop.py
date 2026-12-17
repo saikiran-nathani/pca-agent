@@ -527,16 +527,18 @@ def fix(
         evidence = _evidence(status, selector, baseline, after, patch, nodeid=lambda n: adapter.nodeid(n, repo))
         tier, checked_by = tier_of(evidence), checked_by_of(evidence)
         if patch:
-            _write(os.path.join(run_dir, "final.diff"), patch)
             # The receipt promotion (2.4) replays (H1): the exact bytes the winning diff was built on, its
             # targets, and each check as it happened -- the suite from the baseline on disk, so a resume agrees.
             sb_path = os.path.join(run_dir, "suite-baseline.json")
             suite_seen = _read_report(sb_path) if suite is not None and os.path.exists(sb_path) else None
             targets = targets_of(baseline, selector)
+            # Fix F3 (P4): the receipt first. receipt.write refuses one for a different patch (D6), and final.diff
+            # must stay the diff final.json names; a crash between the two leaves no final.diff, which promote refuses.
             R.write(run_dir, R.make(
                 producer=producer, repo=repo, patch=patch, preimages=preimages or {}, selector=selector,
                 targets=targets, suite_args=suite, tier=tier, start=start,
                 checks=[R.tests_check(selector, targets), R.suite_entry(suite, suite_seen)]))
+            _write(os.path.join(run_dir, "final.diff"), patch)
         st.update(tier=tier, checked_by=checked_by, evidence=evidence, regression=regression)
         save(status, detail)
         log(f"{status:9} {detail}")

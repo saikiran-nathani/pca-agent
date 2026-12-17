@@ -22,6 +22,8 @@ from pca.sandbox.verify import Failure, Report
 
 FIX_ANSWER = 'EDIT {n}\n```python\ndef total(items):\n    """Sum of item prices."""\n' + FIXED_LINE + "```\n"
 WRONG_ANSWER = 'EDIT {n}\n```python\ndef total(items):\n    """Sum of item prices."""\n    return sum(i.price for i in items) + 1\n```\n'
+# A second fix that also passes, as a different patch: the receipt for FIX_ANSWER's patch refuses it (D6).
+OTHER_FIX = FIX_ANSWER.replace("Sum of item prices.", "Sum of the item prices.")
 
 
 def fingerprint(root):
@@ -142,6 +144,25 @@ def test_resuming_a_finished_run_returns_its_result(repo, baseline, tmp_path):
     fix(repo, SELECTOR, scripted(FIX_ANSWER), FakeVerifier(baseline), run)
     r = fix(repo, SELECTOR, lambda p, n: pytest.fail("model was asked"), lambda *a: pytest.fail("verified"), run, resume=True)
     assert r.status == "fixed" and "+" + FIXED_LINE in r.final_patch
+
+
+def test_a_refused_second_finish_keeps_the_first_diff(repo, baseline, tmp_path):
+    """Phase 11 fix F3 (P4) in loop.finish: a kill after the receipt and before state.json says fixed leaves
+    the run resumable. A resume that ends on another patch is refused by receipt.write (D6), and final.diff
+    must still be the diff final.json names, not the refused one."""
+    from pca.agent import receipt as R
+    run = str(tmp_path / "run")
+    assert fix(repo, SELECTOR, scripted(FIX_ANSWER), FakeVerifier(baseline), run).status == "fixed"
+    first = Path(run, "final.diff").read_text()
+    state = Path(run, "state.json")
+    # What a first-attempt pass left on disk before finish's save: the baseline's "running", no attempts.
+    state.write_text(json.dumps({**json.loads(state.read_text()), "status": "running", "detail": "baseline",
+                                 "attempts": []}))
+    with pytest.raises(R.ReceiptError):
+        fix(repo, SELECTOR, scripted(OTHER_FIX), FakeVerifier(baseline), run, resume=True)
+    assert Path(run, "final.diff").read_text() == first
+    assert json.loads(Path(run, "final.json").read_text())["patch_sha256"] == \
+        hashlib.sha256(first.encode()).hexdigest()
 
 
 def test_a_failure_that_points_nowhere_is_unseeded(repo, tmp_path):

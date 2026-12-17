@@ -21,7 +21,7 @@ from pca.agent import promote as P
 from pca.agent.bridge import ContainerVerifier, VerifierUnavailable
 from pca.agent.tests.conftest import CALC, FIXED_LINE
 from pca.agent.tests.test_cli import FakeClient
-from pca.agent.tests.test_loop import FIX_ANSWER, fingerprint, span_of_total
+from pca.agent.tests.test_loop import FIX_ANSWER, OTHER_FIX, fingerprint, span_of_total
 from pca.context.spans import fence_for
 from pca.lang import for_name, for_repo, tiers
 from pca.sandbox import check_cli, verify_cli
@@ -386,6 +386,24 @@ def test_approving_twice_is_an_error(repo, tmp_path):
     assert Path(run_dir, "state.json").read_bytes() == before
 
 
+def test_a_refused_second_fix_approved_keeps_the_first_diff(repo, tmp_path):
+    """Phase 11 fix F3 (P4) in fix_approved: the run is put back to `fixing` (a kill before its state write)
+    and its loop folder removed, so the resumed fix ends on another combined patch. receipt.write refuses it
+    (D6), and final.diff must still be the diff final.json names, not the refused one."""
+    from pca.agent import receipt as R
+    run_dir, v = awaiting(repo, tmp_path)
+    testfirst.approve(run_dir)
+    assert testfirst.fix_approved(run_dir, answers(FIX_ANSWER), v, suite=None).status == "fixed"
+    first = Path(run_dir, "final.diff").read_text()
+    Path(run_dir, testfirst.STATE).write_text(json.dumps({**state_of(run_dir), "status": "fixing"}))
+    shutil.rmtree(os.path.join(run_dir, testfirst.LOOP_DIR))
+    with pytest.raises(R.ReceiptError):
+        testfirst.fix_approved(run_dir, answers(OTHER_FIX), v, suite=None)
+    assert Path(run_dir, "final.diff").read_text() == first
+    assert json.loads(Path(run_dir, "final.json").read_text())["patch_sha256"] == \
+        hashlib.sha256(first.encode()).hexdigest()
+
+
 # -- static-only ---------------------------------------------------------------------------------
 
 
@@ -469,6 +487,23 @@ def test_a_static_only_promotion_reruns_the_static_checks_not_the_tests(repo, tm
     p = P.promote(run_dir, verifier=real)
     assert p.status == "verified" and real.calls == [] and real.check_calls == [None]
     assert FIXED_LINE in Path(repo, "pkg/calc.py").read_text()
+
+
+def test_a_refused_second_static_only_keeps_the_first_diff(repo, tmp_path):
+    """Phase 11 fix F3 (P4) in static_only: a kill after the receipt and before state.json says fixed leaves
+    the run resumable. A resume that ends on another patch is refused by receipt.write (D6), and final.diff
+    must still be the diff final.json names, not the refused one."""
+    from pca.agent import receipt as R
+    run_dir = str(tmp_path / "run")
+    v = TFVerifier(FAIL_NEW, checks=[check_report("pass")])
+    assert testfirst.static_only(repo, "total of the item prices", answers(FIX_ANSWER), v.check, run_dir).ok
+    first = Path(run_dir, "final.diff").read_text()
+    Path(run_dir, testfirst.STATE).write_text(json.dumps({**state_of(run_dir), "status": "running"}))
+    with pytest.raises(R.ReceiptError):
+        testfirst.resume_static_only(run_dir, answers(OTHER_FIX), v.check)
+    assert Path(run_dir, "final.diff").read_text() == first
+    assert json.loads(Path(run_dir, "final.json").read_text())["patch_sha256"] == \
+        hashlib.sha256(first.encode()).hexdigest()
 
 
 # -- verify's helpers, the container entry and the bridge -----------------------------------------

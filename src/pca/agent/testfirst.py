@@ -461,12 +461,14 @@ def fix_approved(run_dir: str, propose: Propose, verifier, *, max_attempts: int 
                 whole = json.load(fh)
         except (OSError, ValueError):
             whole = None
-    _write(os.path.join(run_dir, "final.diff"), combined)
+    # Fix F3 (P4): the receipt first. receipt.write refuses one for a different patch (D6), and final.diff must
+    # stay the diff final.json names; a crash between the two leaves no final.diff, which promote refuses.
     R.write(run_dir, R.make(
         producer="test-first", repo=st["repo"], patch=combined,
         preimages={**(loop_final.get("preimages") or {}), tf["path"]: None}, selector=[tf["path"]],
         targets=failing, suite_args=suite, tier=2, start=start,
         checks=[R.tests_check([tf["path"]], failing, approved=failing), R.suite_entry(suite, whole)]))
+    _write(os.path.join(run_dir, "final.diff"), combined)
     ev = _approved_evidence("fixed", failing, dict.fromkeys(failing, "pass"), combined)
     ev["approval"] = approval
     ev["after_from"] = "outcomes" if final.outcomes else "counts"
@@ -577,12 +579,14 @@ def static_only(repo: str, task: str, propose: Propose, checker: Callable[[str |
         sha = sha256(patch)[:16]
         if rep.get("status") == "pass" and ran:
             attempts.append(Attempt(n, "pass", "static checks passed: " + ", ".join(ran), pr.spans, pr.files, sha))
-            _write(os.path.join(run_dir, "final.diff"), patch)
+            # Fix F3 (P4): the receipt first. receipt.write refuses one for a different patch (D6), and final.diff
+            # must stay the diff final.json names; a crash between the two leaves no final.diff, which promote refuses.
             R.write(run_dir, R.make(
                 producer="static-only", repo=repo, patch=patch, preimages=pr.preimages, selector=[], targets=[],
                 suite_args=None, tier=3, start=start,
                 checks=[R.static_entry(ran), R.waived("tests", "static-only: no test runs"),
                         R.waived("suite", "static-only: no test runs")]))
+            _write(os.path.join(run_dir, "final.diff"), patch)
             ev = {"status": "fixed", "target": [], "target_origin": None, "before": {}, "after": {},
                   "static": {"passed": True, "ran": ran}, "patch_sha256": sha256(patch)}
             log(f"check     pass  {', '.join(ran)}")
