@@ -41,7 +41,7 @@ from pathlib import Path
 from pca import assets
 from pca.agent import container_runner
 from pca.agent.container_cmd import ContainerCommandError
-from pca.agent.digest import lf_sha256
+from pca.agent.digest import raw_sha256
 from pca.check.infile import Protected, protect_texts
 from pca.lang import for_path
 from pca.sandbox.check_cli import MARKER as CHECK_MARKER
@@ -129,7 +129,7 @@ class ContainerVerifier:
         """The protected patch every measurement sends, recorded on `last_measured` (D8)."""
         guarded = protect_patch(self.repo, patch) if patch else Protected("", [])
         self.last_measured = {
-            "patch_sha256": lf_sha256(guarded.patch) if guarded.patch else "",
+            "patch_sha256": raw_sha256(guarded.patch) if guarded.patch else "",
             "protected": list(guarded.findings),
         }
         return guarded

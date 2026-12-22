@@ -27,7 +27,7 @@ import os
 import re
 from dataclasses import dataclass, field
 
-from pca.agent.digest import lf_sha256
+from pca.agent.digest import raw_sha256
 from pca.context.spans import ELIDED, Chosen, fence_for
 from pca.lang import Adapter, UnsupportedLanguage, for_path, for_repo
 from pca.lang.python import PYTHON
@@ -258,7 +258,7 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
         now = raw(path)
         if now is None and path not in base:
             return ""
-        if now is not None and lf_sha256(now) == base.get(path):
+        if now is not None and raw_sha256(now) == base.get(path):
             return ""
         return (f"{path} changed since the run started; PCA will not patch over a change it did not make. "
                 "Re-run pca fix.")
@@ -388,7 +388,7 @@ def build_patch(repo: str, chosen: list[Chosen], edits: list[tuple[int, str]],
         files.append(path)
         after_map[path] = final[path]
         # None: promotion checks it is still absent, and revert deletes it
-        pre[path] = None if data is None else lf_sha256(data)
+        pre[path] = None if data is None else raw_sha256(data)
     if not diffs:
         return PatchResult(False, detail="the edits undo every change so far: the code would be back to the original.")
     return PatchResult(True, patch="".join(diffs), files=files, spans=sorted(ids),

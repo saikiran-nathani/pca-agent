@@ -48,6 +48,12 @@ class FakeDocker:
         return subprocess.CompletedProcess(argv, 0, "ran\n", "docker-err\n")
 
 
+def named(argv: list[str]) -> list[str]:
+    """argv as run() executes it: `--name pca-run-<uuid>` after `docker run` (CONTAINER-13); returns argv without it."""
+    assert argv[2] == "--name" and argv[3].startswith("pca-run-")
+    return [*argv[:2], *argv[4:]]
+
+
 def build_argv() -> list[str]:
     root = REPO.resolve()
     return ["docker", "build", "-q", "-t", BASE_IMAGE, "--label", f"pca.stamp={STAMP}",
@@ -74,9 +80,9 @@ def test_a_bad_runner_value_is_refused_by_name():
 def test_runner_argv_for_each_runner(monkeypatch):
     monkeypatch.setenv("PCA_CONTAINER_RUNNER", "bash")
     assert CR.runner_argv(CMD) == [str(assets.RUNNER), *CMD]
-    assert CR.runner_argv(CMD, script=Path("/x/run.sh")) == ["/x/run.sh", *CMD]
+    assert CR.runner_argv(CMD, script=Path("/x/run.sh")) == [str(Path("/x/run.sh")), *CMD]  # a native rendering
     monkeypatch.setenv("PCA_CONTAINER_RUNNER", "python")
-    assert CR.runner_argv(CMD, script=Path("/x/run.sh")) == [sys.executable, "-m", "pca.agent.container_runner", *CMD]
+    assert CR.runner_argv(CMD, script=Path("/x/run.sh")) == [sys.executable, "-I", "-c", CR.LAUNCH, CR.IMPORT_ROOT, *CMD]
     assert CR.runner_argv(CMD, env={"PCA_CONTAINER_RUNNER": "bash"}, script="/x/run.sh") == ["/x/run.sh", *CMD]
 
 
@@ -89,8 +95,9 @@ def test_a_current_image_is_not_rebuilt_and_docker_runs_the_argv():
     fake = FakeDocker(STAMP)
     p = CR.run(CMD, env={"PCA_IMAGE": "img:1"}, root=REPO, timeout=30, runner=fake)
     argv = argv_from_env(CMD, {"PCA_IMAGE": "img:1"}, root=REPO)
-    assert fake.calls == [["docker", "image", "inspect", "-f", '{{index .Config.Labels "pca.stamp"}}', BASE_IMAGE], argv]
-    assert (p.returncode, p.stdout, p.stderr, p.args) == (0, "ran\n", "docker-err\n", argv)
+    assert fake.calls[:1] == [["docker", "image", "inspect", "-f", '{{index .Config.Labels "pca.stamp"}}', BASE_IMAGE]]
+    assert len(fake.calls) == 2 and named(fake.calls[1]) == argv
+    assert (p.returncode, p.stdout, p.stderr, named(p.args)) == (0, "ran\n", "docker-err\n", argv)
 
 
 @pytest.mark.parametrize("label", [None, "0123456789abcdef"], ids=["absent", "stale"])
@@ -98,7 +105,7 @@ def test_an_absent_or_stale_image_is_built_first(label):
     fake = FakeDocker(label)
     p = CR.run(CMD, env={}, root=REPO, runner=fake)
     assert fake.calls[1] == build_argv()
-    assert fake.calls[2] == argv_from_env(CMD, {}, root=REPO)
+    assert named(fake.calls[2]) == argv_from_env(CMD, {}, root=REPO)
     assert p.returncode == 0
     assert p.stderr == f"building {BASE_IMAGE} (recipe stamp {STAMP}) ...\ndocker-err\n"
 

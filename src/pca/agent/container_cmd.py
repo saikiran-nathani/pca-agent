@@ -9,6 +9,11 @@ Scope: the `docker run` argv only; the stamp check, `docker build` and the run i
 Nothing here runs a process. Stdlib only. A host path in a --mount goes through docker_path: unchanged on POSIX,
 C:\\x\\y -> C:/x/y on Windows (Docker Desktop, WSL2 backend).
 
+Where this refuses more than the script (design review CONTAINER-7, 9, 10, 15): an image that is not an image
+reference, a non-canonical PCA_RW_DIRS path, a size above MAX_RW_MB, and a comma in a mount source. The script
+would hand each of them to Docker; this refuses them before any docker call. An input the script refuses, this
+refuses with the same message.
+
 THE FLAGS ARE THE POINT. Every hardening flag below is the script's, in the script's order. The runner's uid
 1000 comes from the image (docker/Dockerfile: `USER runner`), not from a --user flag, so there is none here.
 """
@@ -35,6 +40,13 @@ RW_REFUSED = (
     "*/.", "*/./*", "*/..", "*/../*", "/tmp", "/tmp/*", "/home/runner", "/home/runner/*",
     "/repo", "/repo/*", "/target", "/target/*", "/in", "/in/*", "/src-ro", "/src-ro/*",
 )
+# Design review CONTAINER-10: a bounded domain. The script's size grammar has no upper bound, and its bash arithmetic
+# wraps at 2**63 where Python's integers do not. Each size and their sum stay at or under 1 TiB, far below any wrap.
+MAX_RW_MB = 1024 * 1024
+MAX_SIZE_DIGITS = 8  # a size longer than this is over MAX_RW_MB whatever its unit; int() never sees 4,300 digits
+# Design review CONTAINER-7: what may stand in the image position of `docker run`. It starts with a letter or digit,
+# so Docker cannot read it as an option, and has no space or control character.
+IMAGE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]*")
 RW_OPTS = "rw,exec,nosuid,size={size},uid=1000,gid=1000,mode=0755"
 # Read at call time by docker_path, so a test can set it.
 WINDOWS = os.name == "nt"
@@ -80,6 +92,18 @@ def docker_path(path: str, *, windows: bool | None = None) -> str:
     return path
 
 
+def _mount_src(path: str) -> str:
+    """docker_path(path), refused when it holds a comma: --mount reads its value as comma-separated fields, so a
+    comma in a path would split it (design review CONTAINER-15). Refused here, before any build or run."""
+    src = docker_path(path)
+    if "," in src:
+        raise ContainerCommandError(
+            f"run-in-container: {src} contains a comma, which docker's --mount syntax cannot carry; "
+            "use a path without one"
+        )
+    return src
+
+
 def layout_mounts(root: Path | str | None = None) -> tuple[str, list[str]]:
     """("checkout" or "installed", that layout's code mounts) for root, the script's REPO.
 
@@ -89,14 +113,14 @@ def layout_mounts(root: Path | str | None = None) -> tuple[str, list[str]]:
     """
     repo = Path(assets.ROOT if root is None else root).resolve()
     if (repo / "src" / "pca").is_dir():
-        src = docker_path(str(repo))
+        src = _mount_src(str(repo))
         return "checkout", [
             "--mount", f"type=bind,src={src}/src,dst=/src-ro/src,readonly",
             "--mount", f"type=bind,src={src}/conftest.py,dst=/src-ro/conftest.py,readonly",
             "--mount", f"type=bind,src={src}/pyproject.toml,dst=/src-ro/pyproject.toml,readonly",
         ]
     if repo.name == "_assets" and (repo.parent / "__init__.py").is_file():
-        pkg = docker_path(str(repo.parent.resolve()))
+        pkg = _mount_src(str(repo.parent.resolve()))
         return "installed", ["--mount", f"type=bind,src={pkg},dst=/src-ro/src/pca,readonly"]
     raise ContainerCommandError(
         f"run-in-container.sh: {repo} is neither a PCA checkout (no src/pca) nor an installed pca/_assets"
@@ -122,6 +146,10 @@ def rw_flags(rw_dirs: str) -> tuple[list[str], str]:
             raise ContainerCommandError(
                 f"PCA_RW_DIRS: bad entry '{entry}'; want /ABSOLUTE/PATH:SIZE, SIZE like 512m or 2g"
             )
+        if "//" in path or path.endswith("/"):
+            raise ContainerCommandError(
+                f"PCA_RW_DIRS: '{path}' is not a canonical path (no repeated or trailing '/')"
+            )
         if any(fnmatchcase(path, pattern) for pattern in RW_REFUSED):
             raise ContainerCommandError(
                 f"PCA_RW_DIRS: '{path}' is not allowed (a . or .. component, or a mount this script already makes)"
@@ -129,8 +157,14 @@ def rw_flags(rw_dirs: str) -> tuple[list[str], str]:
         if path in seen:
             raise ContainerCommandError(f"PCA_RW_DIRS: '{path}' is listed twice")
         seen.add(path)
+        if len(size) - 1 > MAX_SIZE_DIGITS:
+            raise ContainerCommandError(f"PCA_RW_DIRS: '{entry}' is too large; the sizes together stay under 1 TiB")
         number = int(size[:-1])
         total_mb += number * 1024 if size.endswith("g") else number
+        if total_mb > MAX_RW_MB:
+            raise ContainerCommandError(
+                f"PCA_RW_DIRS: the sizes add up to more than {MAX_RW_MB}m (1 TiB) at '{entry}'; use less"
+            )
         flags += ["--tmpfs", f"{path}:{RW_OPTS.format(size=size)}"]
     return flags, f"{BASE_MEMORY_MB + total_mb}m"
 
@@ -156,12 +190,14 @@ def docker_run_argv(
         raise ContainerCommandError(
             "run-in-container.sh: the phase 1 suite (no command) runs from a PCA checkout, not an installed package"
         )
+    if image and not IMAGE_RE.fullmatch(image):
+        raise ContainerCommandError(f"PCA_IMAGE: '{image}' is not an image reference")
     tmpfs, memory = rw_flags(rw_dirs)
     argv = ["docker", "run", *_hardening(memory), *mounts]
     if target:
-        argv += ["--mount", f"type=bind,src={docker_path(target)},dst=/target,readonly"]
+        argv += ["--mount", f"type=bind,src={_mount_src(target)},dst=/target,readonly"]
     if inbox:
-        argv += ["--mount", f"type=bind,src={docker_path(inbox)},dst=/in,readonly"]
+        argv += ["--mount", f"type=bind,src={_mount_src(inbox)},dst=/in,readonly"]
     argv += tmpfs
     if command:
         return [*argv, image or BASE_IMAGE, *command]

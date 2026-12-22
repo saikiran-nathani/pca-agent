@@ -61,7 +61,7 @@ from dataclasses import dataclass, field
 
 from pca.agent import receipt as R
 from pca.agent import snapshot
-from pca.agent.digest import lf_sha256
+from pca.agent.digest import raw_sha256
 from pca.lang import UnsupportedLanguage, for_repo
 from pca.sandbox.verify import Failure, Report
 
@@ -95,11 +95,11 @@ def _sha(path: str) -> str | None:
     if not os.path.exists(path):
         return None
     with open(path, "rb") as fh:
-        return lf_sha256(fh.read())
+        return raw_sha256(fh.read())
 
 
 def _sha_bytes(b: bytes) -> str:
-    return lf_sha256(b)
+    return raw_sha256(b)
 
 
 def _load(path: str) -> dict:

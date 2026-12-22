@@ -45,6 +45,9 @@ def hardening(memory: str = "2g") -> list[str]:
 
 
 def checkout_mounts(root: Path) -> list[str]:
+    """The checkout's three code mounts. Written with forward slashes, the form Docker takes on every host, so
+    the expectation is the same on native Windows (C:/x) and POSIX (design review CONTAINER-14)."""
+    root = root.as_posix()
     return ["--mount", f"type=bind,src={root}/src,dst=/src-ro/src,readonly",
             "--mount", f"type=bind,src={root}/conftest.py,dst=/src-ro/conftest.py,readonly",
             "--mount", f"type=bind,src={root}/pyproject.toml,dst=/src-ro/pyproject.toml,readonly"]
@@ -159,7 +162,7 @@ def test_root_defaults_to_the_assets_root():
 
 def test_installed_layout_has_one_package_mount_and_refuses_the_gate(tmp_path):
     pkg = installed(tmp_path)
-    mount = ["--mount", f"type=bind,src={pkg},dst=/src-ro/src/pca,readonly"]
+    mount = ["--mount", f"type=bind,src={pkg.as_posix()},dst=/src-ro/src/pca,readonly"]
     assert layout_mounts(pkg / "_assets") == ("installed", mount)
     with pytest.raises(ContainerCommandError, match="phase 1 suite"):
         docker_run_argv(root=pkg / "_assets")
@@ -188,7 +191,7 @@ def assert_same(script: Path, root: Path, command: list[str], env: dict[str, str
     except ContainerCommandError as e:
         assert p.returncode == 2, (p.returncode, p.stdout, p.stderr)
         assert p.stdout == ""
-        assert p.stderr.strip() == str(e)
+        assert p.stderr == f"{e}\n"
         return
     assert p.returncode == 0, p.stderr
     assert p.stdout == "".join(f"{a}\n" for a in argv)
@@ -294,4 +297,4 @@ def test_windows_target_and_inbox_mounts(monkeypatch):
     argv = docker_run_argv(CMD, root=REPO, target="C:\\Users\\sk\\repo", inbox="C:\\Users\\sk\\.cache\\pca\\in-1")
     assert values_after(argv, "--mount")[3:] == ["type=bind,src=C:/Users/sk/repo,dst=/target,readonly",
                                                  "type=bind,src=C:/Users/sk/.cache/pca/in-1,dst=/in,readonly"]
-    assert values_after(argv, "--mount")[:3] == checkout_mounts(REPO.resolve())[1::2]  # a POSIX root: unchanged
+    assert values_after(argv, "--mount")[:3] == checkout_mounts(REPO.resolve())[1::2]  # the root's own drive path, forward slashes

@@ -33,7 +33,7 @@ print("ok")
 
 
 @pytest.mark.parametrize("module", ["pca.agent.container_cmd", "pca.agent.container_runner", "pca.agent.digest",
-                                    "pca.doctor", "pca.board.rivals"])
+                                    "pca.doctor", "pca.board.rivals", "pca.cli", "pca.agent.bridge"])
 def test_imports_without_unix_only_modules(module):
     env = {**os.environ, "PYTHONPATH": str(REPO / "src")}
     p = subprocess.run([sys.executable, "-c", BLOCKER, module], env=env, capture_output=True, text=True, timeout=60)

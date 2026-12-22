@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, field
 
 from pca.agent import receipt as R
 from pca.agent import snapshot
-from pca.agent.digest import lf_sha256
+from pca.agent.digest import raw_sha256
 from pca.agent.edits import build_patch, parse_creates, parse_edits
 from pca.agent.loop import Attempt, fix
 from pca.check.chain import NewTestVerdict
@@ -128,8 +128,8 @@ class TestFirstResult:
 
 
 def sha256(text: str) -> str:
-    """CRLF made LF first (pca.agent.digest), as every recorded digest is."""
-    return lf_sha256(text)
+    """Raw bytes (pca.agent.digest), as every recorded digest is."""
+    return raw_sha256(text)
 
 
 def _read(path: str) -> str:

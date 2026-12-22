@@ -28,7 +28,7 @@ import subprocess
 import tempfile
 
 from pca.agent import snapshot
-from pca.agent.digest import lf_sha256
+from pca.agent.digest import raw_sha256
 from pca.sandbox.verify import Report
 
 VERSION = 1
@@ -50,8 +50,8 @@ class ReceiptError(ValueError):
 
 
 def sha256(text: str) -> str:
-    """The patch digest a receipt records: CRLF made LF first (pca.agent.digest)."""
-    return lf_sha256(text)
+    """The patch digest a receipt records: sha256 of the exact bytes (pca.agent.digest)."""
+    return raw_sha256(text)
 
 
 def head_commit(repo: str) -> str | None:

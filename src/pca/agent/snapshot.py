@@ -26,7 +26,7 @@ import hashlib
 import json
 import os
 
-from pca.agent.digest import lf_sha256
+from pca.agent.digest import raw_sha256_file
 from pca.lang import UnsupportedLanguage, for_repo
 from pca.sandbox.verify import IGNORE
 
@@ -34,9 +34,9 @@ FILE = "preimages-start.json"
 
 
 def _sha(path: str) -> str:
-    """lf_sha256 of the file's bytes: the digest edits and promote compare a file with (CRLF made LF)."""
-    with open(path, "rb") as fh:
-        return lf_sha256(fh.read())
+    """raw_sha256 of the file's bytes: the digest edits and promote compare a file with, streamed
+    in 1 MiB chunks as this hash always was."""
+    return raw_sha256_file(path)
 
 
 def source_hashes(repo: str) -> dict[str, str] | None:
