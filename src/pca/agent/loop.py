@@ -68,6 +68,7 @@ from pca.agent.bridge import protect_patch, report_from_dict
 from pca.agent.edits import build_patch, fence_for, parse_creates, parse_edits
 from pca.agent.features import enabled
 from pca.context.spans import build_context, index
+from pca.failure import failure_text as _failure_text
 from pca.lang import Adapter, for_repo
 from pca.lang.python import PYTHON
 from pca.lang.tiers import checked_by_of, tier_for_state, tier_of
@@ -391,31 +392,8 @@ def _evidence(status: str, selector: list[str], baseline: Report, after: Report 
             "patch_sha256": hashlib.sha256(patch.encode()).hexdigest() if patch else ""}
 
 
-# verify() checks each patch in a fresh `pca-verify-<random>` scratch copy. A failure message quoting a path
-# carried that random name into the prompt, so the same code and the same model gave two runs different
-# prompts -- humanize 9627694 diverged at attempt 2 (results/13). Paths are shown repo-relative instead,
-# which is also how the CODE section names them.
-_SCRATCH = re.compile(r"/(?:private/)?(?:tmp|var/folders/[^\s'\"]+?/T)/pca-verify-[^/\s'\"]+/repo/")
-
-
-def _failure_text(r: Report, limit: int = 1800) -> str:
-    """Every failing case, one line each, then the first one's traceback. Scratch paths repo-relative.
-
-    A parametrized test that fails five ways shows its pattern only when all five are on the page;
-    the first version listed one and said "(4 more failing)" (humanize #354, results/10).
-    """
-    if not r.failures:
-        return _SCRATCH.sub("", f"status {r.status}: {r.detail}")[:limit]
-    lines = [f"FAILING: {len(r.failures)} of {_counted(r) or len(r.failures)} selected tests"]
-    for f in r.failures[:10]:
-        first = (f.message.strip().splitlines() or [""])[0][:160]
-        lines.append(f"- {f.test}: {first}")
-    if len(r.failures) > 10:
-        lines.append(f"- ... and {len(r.failures) - 10} more")
-    tail = "\n".join(r.failures[0].text.strip().splitlines()[-14:])
-    head = "\n".join(lines)
-    room = max(limit - len(head) - 40, 200)
-    return _SCRATCH.sub("", f"{head}\n\nFIRST FAILURE IN DETAIL:\n{tail[-room:]}")
+# _failure_text, the failing cases and the first one's traceback with scratch paths made repo-relative,
+# is pca.failure.failure_text (moved verbatim with its _SCRATCH rule); imported above under its old name.
 
 
 def _history(attempts: list[Attempt]) -> str:

@@ -10,6 +10,7 @@
     pca doctor [--model NAME] [--url URL] [--build]   what this machine can run: assets, Docker, sandbox, model, grammars
     pca index | plan | explain | complete | check | rename ...   phase 4's engine (pca.engine_cli)
     pca call REQUEST_JSON              any command as one JSON object in, one JSON object out
+    pca extract-failure (--lang L | --repo DIR) [--stdout FILE] [--junit FILE]   raw test output -> one failure record
 
 **Every command builds one result dict.** `--json` prints it as a single JSON object on stdout;
 without it, the same dict is rendered for a person. There is no second code path for humans, so
@@ -21,6 +22,9 @@ integration cheap (DECISIONS S11).
     0  done: fixed / already passing · promoted / verified / nothing to do · status read
     1  ran, and did not get there: exhausted, no_progress, refused, reverted, ...
     2  could not run: bad arguments, Docker unreachable, model server unreachable, not a run folder
+
+`pca extract-failure` maps its status onto the same three: failed or passed 0 (a record was extracted) ·
+no_tests or parse_error 1 (nothing trustworthy; the record says fallback_to_raw) · bad arguments 2.
 
 A harness failure is 2 and never 1, for the same reason the bridge raises instead of returning a
 Report: "the model could not fix it" and "Docker was off" must never look the same.
@@ -550,6 +554,11 @@ def cmd_doctor(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
     return report, EXIT_DONE if report["ok"] else EXIT_NOT_DONE
 
 
+def cmd_extract_failure(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
+    from pca import failure  # lazy, as every other command module here
+    return failure.extract(lang=a.lang, repo=a.repo, stdout=a.stdout, junit=a.junit)
+
+
 def _eval(a: argparse.Namespace, log) -> tuple[dict, int]:
     if assets.mode() != "checkout":  # phase 10: eval reads data/ and writes results/ of a PCA checkout
         return {"eval_command": a.eval_command,
@@ -713,6 +722,14 @@ def parser() -> argparse.ArgumentParser:
     dr.add_argument("--build", action="store_true",
                     help="build pca-sandbox:dev first if it is absent or stale (docker build; may use the network)")
 
+    from pca.failure import LANGS
+    xf = sub.add_parser("extract-failure", help="one compact failure record from raw test output; no model, no Docker")
+    xf.add_argument("--lang", choices=LANGS, default=None, help="the test runner's language (default: detected from --repo)")
+    xf.add_argument("--repo", default=None, help="repository root: maps frames to repo paths, and detects --lang")
+    xf.add_argument("--stdout", default=None, metavar="FILE",
+                    help="the runner's raw terminal output (pytest, cargo test); typescript needs --junit")
+    xf.add_argument("--junit", default=None, metavar="FILE", help="the runner's JUnit XML report; wins over --stdout")
+
     from pca.eval import commands as eval_commands
     eval_commands.add_parser(sub)
 
@@ -767,6 +784,7 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None,
 
     handlers = {
         "fix": cmd_fix, "promote": cmd_promote, "status": cmd_status, "env": cmd_env, "doctor": cmd_doctor, "approve": cmd_approve,
+        "extract-failure": cmd_extract_failure,
         "revert": lambda a, _deps, _log: _undo(promotion.revert, a),
         "recover": lambda a, _deps, _log: _undo(promotion.recover, a),
         "eval": lambda a, _deps, log: _eval(a, log),

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -35,14 +36,18 @@ def clip_tail(text: str, limit: int = 2000) -> str:
     return f"[... {len(text) - limit} chars clipped from the start ...]\n" + text[-limit:]
 
 
-def parse_junit(path: str) -> tuple[dict[str, int], list[Failure]]:
+def parse_junit(path: str, scrub: Callable[[str], str] | None = None) -> tuple[dict[str, int], list[Failure]]:
     """Counts come from the XML, never from the exit code.
 
     Same rule as the executor, for the same reason: pytest's exit status answers "did anything
     go wrong", and the loop needs "how many of which kind". A missing or unparseable file is a
     crash, not a zero -- scoring an absent result as 0/0 would make a harness failure look like
     an honest no-op.
+
+    `scrub`, when given, is applied to each failure's full message and text BEFORE they are clipped
+    (pca.failure redacts secrets with it: a clip first could cut a secret's opening delimiter off).
     """
+    keep = scrub or (lambda text: text)
     tree = ET.parse(path)
     root = tree.getroot()
     suites = [root] if root.tag == "testsuite" else list(root.iter("testsuite"))
@@ -62,8 +67,8 @@ def parse_junit(path: str) -> tuple[dict[str, int], list[Failure]]:
                     Failure(
                         test=name,
                         kind=kind,
-                        message=clip(found.get("message", ""), 500),
-                        text=clip_tail(found.text or "", 2000),
+                        message=clip(keep(found.get("message", "")), 500),
+                        text=clip_tail(keep(found.text or ""), 2000),
                     )
                 )
                 break
