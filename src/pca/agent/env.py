@@ -47,6 +47,7 @@ from types import ModuleType
 from typing import Any
 
 from pca import assets
+from pca.agent.container_runner import runner_argv
 from pca.lang import UnsupportedLanguage, for_repo
 
 ROOT = assets.ROOT
@@ -308,7 +309,7 @@ def build(spec: Any, *, run: Runner = subprocess.run, cache: Path | None = None)
     if not spec.needed:
         return BuildResult(True, BASE_IMAGE, "", "no dependencies to install; the base image is used")
     # The base must exist and be current first; the gate script owns that rebuild.
-    r = run([str(ROOT / "scripts" / "run-in-container.sh"), "python", "-c", "pass"],
+    r = run(runner_argv(["python", "-c", "pass"], script=ROOT / "scripts" / "run-in-container.sh"),
             capture_output=True, text=True, timeout=900)
     if r.returncode != 0:
         return BuildResult(False, "", "", "the base sandbox image could not be built or run", (r.stderr or r.stdout)[-1500:])

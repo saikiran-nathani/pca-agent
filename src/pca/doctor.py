@@ -22,6 +22,7 @@ import httpx
 
 from pca import assets
 from pca.agent import env
+from pca.agent.container_runner import runner_argv
 
 NAMES = ("pca", "assets", "docker", "sandbox", "model", "languages", "images")
 STAMP_FORMAT = '{{index .Config.Labels "pca.stamp"}}'
@@ -145,15 +146,15 @@ def check_sandbox(run: Callable[..., Any], stamp: str | None, docker_ok: bool, b
     present, label, why = image_stamp(run, env.BASE_IMAGE)
     data: dict[str, Any] = {"image": env.BASE_IMAGE, "present": present, "image_stamp": label,
                             "recipe_stamp": stamp}
-    runner = str(assets.RUNNER)
     if build:
-        r, err = _call(run, [runner, "python", "-c", "pass"], 900, runner_env(no_build=False))
+        r, err = _call(run, runner_argv(["python", "-c", "pass"], script=assets.RUNNER), 900,
+                       runner_env(no_build=False))
         if r is None or r.returncode != 0:
             return _check("sandbox", False, True, f"building {env.BASE_IMAGE} failed: {err or _tail(r)}", data)
     elif not present or label != stamp:
         state = f"absent ({why})" if not present else f"stale (image stamp {label or 'none'}, recipe stamp {stamp})"
         return _check("sandbox", False, True, f"{env.BASE_IMAGE} is {state}: run `pca doctor --build`", data)
-    r, err = _call(run, [runner, "python", "-c", PROBE], 120, runner_env(no_build=True))
+    r, err = _call(run, runner_argv(["python", "-c", PROBE], script=assets.RUNNER), 120, runner_env(no_build=True))
     if r is None:
         return _check("sandbox", False, True, f"the probe did not run: {err}", data)
     if r.returncode == 2 and "PCA_NO_BUILD" in (r.stderr or ""):

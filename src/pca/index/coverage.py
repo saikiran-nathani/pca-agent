@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from pca import assets
+from pca.agent.container_runner import runner_argv
 from pca.agent.env import image_for
 from pca.eval.labelled import parse_patch
 from pca.sandbox import verify
@@ -90,7 +91,7 @@ def build(repo: str, *, image: str | None = None, run=subprocess.run, timeout_s:
         return CoverageMap("unavailable", "no environment image for this repository: run `pca env`")
     env = {k: v for k, v in os.environ.items() if k != "PCA_INPUT"}
     env.update({"PCA_TARGET": os.path.abspath(repo), "PCA_IMAGE": image})
-    argv = [str(SCRIPT), "python", "-m", "pca.sandbox.coverage_cli", "/target"]
+    argv = runner_argv(["python", "-m", "pca.sandbox.coverage_cli", "/target"], script=SCRIPT)
     try:
         proc = run(argv, env=env, capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired:

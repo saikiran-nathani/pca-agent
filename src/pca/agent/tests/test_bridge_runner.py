@@ -135,3 +135,59 @@ def test_the_bridge_names_an_unreadable_inbox_instead_of_returning_a_result(tmp_
     with pytest.raises(VerifierUnavailable,
                        match=r"no report from the container \(exit 3\): cannot read the inbox .*Permission denied"):
         _verifier(str(tmp_path))._run("pca.sandbox.verify_cli", ["/target"], {"patch.diff": PATCH}, bridge.MARKER)
+
+
+def test_the_python_runner_gets_the_command_and_the_mounts(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PCA_CONTAINER_RUNNER", "python")
+    seen: dict = {}
+
+    def fake_run(command, *, env, timeout):
+        with open(os.path.join(env["PCA_INPUT"], "patch.diff")) as fh:
+            patch = fh.read()
+        seen.update(command=list(command), target=env["PCA_TARGET"], image=env["PCA_IMAGE"], timeout=timeout,
+                    patch=patch)
+        return subprocess.CompletedProcess(command, 0, bridge.MARKER + '{"a": 1}\n', "")
+
+    monkeypatch.setattr(bridge.container_runner, "run", fake_run)
+    monkeypatch.setattr(bridge.subprocess, "run", lambda *a, **k: pytest.fail("the bash runner ran"))
+    got = _verifier(str(tmp_path / "repo"))._run("pca.sandbox.verify_cli", ["/target"], {"patch.diff": PATCH},
+                                                 bridge.MARKER)
+    assert got == {"a": 1}
+    assert seen == {"command": ["python", "-m", "pca.sandbox.verify_cli", "--lang", "python", "/target"],
+                    "target": str(tmp_path / "repo"), "image": "pca-sandbox:dev", "timeout": 60, "patch": PATCH}
+
+
+def test_the_bash_runner_argv_is_unchanged(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PCA_CONTAINER_RUNNER", "bash")
+    seen: list = []
+
+    def fake_subprocess_run(argv, *, env, capture_output, text, timeout):
+        seen.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, bridge.MARKER + "{}\n", "")
+
+    monkeypatch.setattr(bridge.subprocess, "run", fake_subprocess_run)
+    monkeypatch.setattr(bridge.container_runner, "run", lambda *a, **k: pytest.fail("the python runner ran"))
+    _verifier(str(tmp_path))._run("pca.sandbox.check_cli", ["/target"], {"patch.diff": PATCH}, bridge.MARKER)
+    assert seen == [[str(bridge.SCRIPT), "python", "-m", "pca.sandbox.check_cli", "--lang", "python", "/target"]]
+
+
+def test_a_bad_runner_value_is_verifier_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("PCA_CONTAINER_RUNNER", "zsh")
+    with pytest.raises(VerifierUnavailable, match="PCA_CONTAINER_RUNNER: 'zsh' is not python or bash"):
+        _verifier(str(tmp_path))._run("pca.sandbox.verify_cli", ["/target"], {"patch.diff": PATCH}, bridge.MARKER)
+
+
+def test_the_python_runner_does_not_need_the_script(tmp_path, monkeypatch):
+    # Windows has no bash: a missing script is not a broken install there, a missing recipe is.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "test_a.py").write_text("def test_a():\n    assert True\n")
+    monkeypatch.setenv("PCA_CONTAINER_RUNNER", "python")
+    monkeypatch.setattr(bridge.shutil, "which", lambda name: "/usr/local/bin/docker")
+    monkeypatch.setattr(bridge, "SCRIPT", tmp_path / "absent" / "run-in-container.sh")
+    monkeypatch.setattr(bridge, "ROOT", tmp_path / "absent")
+    with pytest.raises(VerifierUnavailable, match=r"container recipe .*Dockerfile is missing"):
+        ContainerVerifier(str(repo))

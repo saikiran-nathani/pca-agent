@@ -17,7 +17,6 @@ import contextlib
 import json
 import os
 import re
-import resource
 import shlex
 import shutil
 import subprocess
@@ -26,6 +25,11 @@ import uuid
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+
+try:
+    import resource
+except ImportError:  # Windows has no getrusage: PCA's own CPU is not measured there, and cpu_s is None
+    resource = None
 
 RIVALS_DIR = Path(os.environ.get("PCA_RIVALS_DIR", str(Path.home() / ".cache/pca/rivals")))
 NETWORK = "pca-board"
@@ -494,8 +498,10 @@ class _TimedVerifier:
         return getattr(self.inner, name)
 
 
-def _cpu_now() -> float:
-    """User + system CPU seconds of this process and its finished children."""
+def _cpu_now() -> float | None:
+    """User + system CPU seconds of this process and its finished children; None without `resource` (Windows)."""
+    if resource is None:
+        return None
     a, b = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
     return a.ru_utime + a.ru_stime + b.ru_utime + b.ru_stime
 
@@ -530,7 +536,8 @@ def run_pca(item, checkout: Path, model: str, out_dir: Path, *, timeout_s: int =
                           deadline=t0 + timeout_s)
     elapsed = time.monotonic() - t0
     seconds = round(elapsed, 1)  # recorded; the cap is compared on the unrounded clock (H4, design review D13)
-    cpu_s = round(_cpu_now() - c0, 1)
+    c1 = _cpu_now()
+    cpu_s = None if c0 is None or c1 is None else round(c1 - c0, 1)
     slept = round(time.time() - w0 - elapsed, 1)
     timed_out = elapsed >= timeout_s  # the rivals' rule, exactly
     raw = r.final_patch if r.status == "fixed" and not timed_out else ""

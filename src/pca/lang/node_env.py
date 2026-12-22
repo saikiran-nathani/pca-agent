@@ -67,6 +67,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from pca.agent import env as py_env
+from pca.agent.container_runner import runner_argv
 from pca.agent.env import ROOT, BuildResult, Runner, image_exists
 
 NODE_IMAGE = "pca-node:dev"
@@ -425,7 +426,7 @@ def base_current(stamp: str, *, run: Runner = subprocess.run) -> bool:
 
 
 def build_base(*, run: Runner = subprocess.run) -> BuildResult:
-    r = run([str(ROOT / "scripts" / "run-in-container.sh"), "python", "-c", "pass"],
+    r = run(runner_argv(["python", "-c", "pass"], script=ROOT / "scripts" / "run-in-container.sh"),
             capture_output=True, text=True, timeout=900)
     if r.returncode != 0:
         return BuildResult(False, "", "", "the base sandbox image could not be built or run", _tail(r))

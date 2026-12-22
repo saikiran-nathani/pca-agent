@@ -317,3 +317,17 @@ def test_to_map_and_the_zero_context_refusal():
     assert cli.contexts_to_map({})["status"] == "error"
     only_tests = cli.contexts_to_map({"tests/t.py": {1: ["t.py::test_a|run"]}})
     assert only_tests["status"] == "error" and "no test contexts" in only_tests["detail"]
+
+
+def test_build_launches_the_python_runner_when_asked(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setenv("PCA_CONTAINER_RUNNER", "python")
+    calls: list = []
+
+    def fake(argv, **kw):
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    cm.build(str(tmp_path), image="img:1", run=fake)
+    assert calls == [[sys.executable, "-m", "pca.agent.container_runner",
+                      "python", "-m", "pca.sandbox.coverage_cli", "/target"]]

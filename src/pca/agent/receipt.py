@@ -21,7 +21,6 @@ any field of the wrong shape, naming the field; `write` publishes final.json onc
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -29,6 +28,7 @@ import subprocess
 import tempfile
 
 from pca.agent import snapshot
+from pca.agent.digest import lf_sha256
 from pca.sandbox.verify import Report
 
 VERSION = 1
@@ -50,7 +50,8 @@ class ReceiptError(ValueError):
 
 
 def sha256(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
+    """The patch digest a receipt records: CRLF made LF first (pca.agent.digest)."""
+    return lf_sha256(text)
 
 
 def head_commit(repo: str) -> str | None:

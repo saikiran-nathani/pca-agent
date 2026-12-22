@@ -2,7 +2,9 @@
 
 `ContainerVerifier(repo)(patch, selector) -> Report` writes the patch to a private temp dir,
 then runs `scripts/run-in-container.sh python -m pca.sandbox.verify_cli --lang NAME /target ...` with the
-repository and that dir mounted read-only. Every hardening flag comes from that script.
+repository and that dir mounted read-only. Every hardening flag comes from that script. Where
+PCA_CONTAINER_RUNNER says python (the default on Windows), pca.agent.container_runner runs the same command
+without bash, with the flags of pca.agent.container_cmd, the script's byte-for-byte port.
 
 The language is resolved here, on the host (`pca.agent.env.language`), and named to verify_cli,
 so the container runs the adapter the environment image was built for. PCA_RW_DIRS (the sized,
@@ -37,6 +39,9 @@ import tempfile
 from pathlib import Path
 
 from pca import assets
+from pca.agent import container_runner
+from pca.agent.container_cmd import ContainerCommandError
+from pca.agent.digest import lf_sha256
 from pca.check.infile import Protected, protect_texts
 from pca.lang import for_path
 from pca.sandbox.check_cli import MARKER as CHECK_MARKER
@@ -53,6 +58,14 @@ CHILD_DROP = ("PCA_RW_DIRS", "PCA_DRY_RUN")
 
 class VerifierUnavailable(RuntimeError):
     """The container could not produce a report. Not the patch's fault."""
+
+
+def _runner_kind() -> str:
+    """container_runner.runner_kind() for this process, a bad PCA_CONTAINER_RUNNER raised as VerifierUnavailable."""
+    try:
+        return container_runner.runner_kind()
+    except ContainerCommandError as e:
+        raise VerifierUnavailable(str(e)) from e
 
 
 def report_from_dict(d: dict) -> Report:
@@ -72,7 +85,13 @@ class ContainerVerifier:
         self.timeout_s = timeout_s
         if shutil.which("docker") is None:
             raise VerifierUnavailable("docker is not on PATH")
-        if not SCRIPT.is_file():
+        kind = _runner_kind()
+        recipe = ROOT / "docker" / "Dockerfile"
+        if kind == "python" and not recipe.is_file():
+            raise VerifierUnavailable(
+                f"the container recipe {recipe} is missing: reinstall PCA from its wheel, or run it from a PCA checkout"
+            )
+        if kind == "bash" and not SCRIPT.is_file():
             # FX6, phase 10: the package carries the runner in pca/_assets, so a missing one is a broken install.
             raise VerifierUnavailable(
                 f"the container runner {SCRIPT} is missing: reinstall PCA from its wheel, "
@@ -110,7 +129,7 @@ class ContainerVerifier:
         """The protected patch every measurement sends, recorded on `last_measured` (D8)."""
         guarded = protect_patch(self.repo, patch) if patch else Protected("", [])
         self.last_measured = {
-            "patch_sha256": hashlib.sha256(guarded.patch.encode()).hexdigest() if guarded.patch else "",
+            "patch_sha256": lf_sha256(guarded.patch) if guarded.patch else "",
             "protected": list(guarded.findings),
         }
         return guarded
@@ -137,9 +156,13 @@ class ContainerVerifier:
             env.update({"PCA_TARGET": self.repo, "PCA_INPUT": inbox, "PCA_IMAGE": self.image})
             if self.rw_dirs:
                 env["PCA_RW_DIRS"] = ",".join(self.rw_dirs)
-            argv = [str(SCRIPT), "python", "-m", module, "--lang", self.lang, *args]
+            command = ["python", "-m", module, "--lang", self.lang, *args]
             try:
-                p = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=self.timeout_s)
+                if _runner_kind() == "python":
+                    p = container_runner.run(command, env=env, timeout=self.timeout_s)
+                else:
+                    p = subprocess.run([str(SCRIPT), *command], env=env, capture_output=True, text=True,
+                                       timeout=self.timeout_s)
             except subprocess.TimeoutExpired as e:
                 raise VerifierUnavailable(f"container did not return within {self.timeout_s}s") from e
             lines = [ln for ln in p.stdout.splitlines() if ln.startswith(marker)]

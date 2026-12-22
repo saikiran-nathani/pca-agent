@@ -12,7 +12,6 @@ and `pca promote` reruns the whole suite against it.
 from __future__ import annotations
 
 import dataclasses
-import hashlib
 import json
 import os
 import time
@@ -22,6 +21,7 @@ from pathlib import Path
 from pca.agent import receipt as R
 from pca.agent import snapshot
 from pca.agent.bridge import VerifierUnavailable, protect_patch
+from pca.agent.digest import lf_sha256
 from pca.agent.edits import _diff, build_patch, parse_creates, parse_edits
 from pca.agent.loop import (
     Attempt,
@@ -311,7 +311,7 @@ def finish_run(run_dir: str, repo: str, selector, summary, start: dict[str, str]
     known = start or {}  # None: a repository with no supported language, whose start manifest is null (D19)
     for p in sorted(summary.files):
         full = os.path.join(repo, p)
-        now = hashlib.sha256(Path(full).read_bytes()).hexdigest() if os.path.exists(full) else None
+        now = lf_sha256(Path(full).read_bytes()) if os.path.exists(full) else None
         if now != known.get(p):
             detail = f"{p} changed since the run started; nothing written"
             _write(os.path.join(run_dir, "state.json"),

@@ -25,7 +25,11 @@ import ast
 import contextlib
 import json
 import os
-import resource
+
+try:  # POSIX only. The sandbox runs inside the Linux container; on Windows the host only imports this module
+    import resource  # for its report types, and running it fails closed below instead of at import time.
+except ImportError:  # pragma: no cover - Windows
+    resource = None  # type: ignore[assignment]
 import secrets
 import shutil
 import signal
@@ -127,6 +131,8 @@ def _limits(mem_mb: int, cpu_s: int, nproc: int, fsize_mb: int):
 
     preexec_fn is NOT thread-safe -- parallelise with multiprocessing, never threads.
     """
+    if resource is None:  # fail closed: never run model code without the limits
+        raise RuntimeError("the sandbox needs POSIX resource limits; run it inside the PCA container")
 
     def apply() -> None:
         os.setsid()  # NEW SESSION + PROCESS GROUP  <-- critical for killpg

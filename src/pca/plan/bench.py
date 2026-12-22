@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import random
-import signal
 import subprocess
 import sys
 import tempfile
@@ -81,7 +80,7 @@ def kill_trial(tmp: str, seed: int, kill_after: float, *, per_call: float = 0.03
     child = subprocess.Popen([sys.executable, "-m", "pca.plan.bench", "--child", journal, str(seed),
                               str(per_call), str(per_node), str(workers)], env=env)
     time.sleep(kill_after)
-    child.send_signal(signal.SIGKILL)
+    child.kill()  # SIGKILL on POSIX (Popen.kill), TerminateProcess on Windows, which has no SIGKILL
     child.wait()
     before = replay(Journal(journal).events())
     calls: list = []

@@ -51,7 +51,6 @@ looking like the promotion it half-undid.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import shutil
@@ -62,6 +61,7 @@ from dataclasses import dataclass, field
 
 from pca.agent import receipt as R
 from pca.agent import snapshot
+from pca.agent.digest import lf_sha256
 from pca.lang import UnsupportedLanguage, for_repo
 from pca.sandbox.verify import Failure, Report
 
@@ -95,11 +95,11 @@ def _sha(path: str) -> str | None:
     if not os.path.exists(path):
         return None
     with open(path, "rb") as fh:
-        return hashlib.sha256(fh.read()).hexdigest()
+        return lf_sha256(fh.read())
 
 
 def _sha_bytes(b: bytes) -> str:
-    return hashlib.sha256(b).hexdigest()
+    return lf_sha256(b)
 
 
 def _load(path: str) -> dict:
@@ -320,7 +320,7 @@ def promote(run_dir: str, *, verifier: Verifier | None = None, checker: Checker 
             R.validate(final if isinstance(final, dict) else {})
         except R.ReceiptError as e:
             return PromoteResult("refused", str(e))
-    if _sha_bytes(patch.encode()) != final.get("patch_sha256"):
+    if R.sha256(patch) != final.get("patch_sha256"):
         return PromoteResult("refused", "final.diff does not match the diff that was verified")
 
     repo = state["repo"]
