@@ -8,7 +8,7 @@
     pca status [RUN]
     pca env [--repo DIR] [--check]     build the project's dependency image (the only network step)
     pca doctor [--model NAME] [--url URL] [--build]   what this machine can run: assets, Docker, sandbox, model, grammars
-    pca index | plan | explain | complete | check | rename ...   phase 4's engine (pca.engine_cli)
+    pca index | plan | explain | complete | check | rename | context | expand ...   phase 4's engine (pca.engine_cli)
     pca call REQUEST_JSON              any command as one JSON object in, one JSON object out
 
 **Every command builds one result dict.** `--json` prints it as a single JSON object on stdout;
@@ -563,7 +563,8 @@ def _eval(a: argparse.Namespace, log) -> tuple[dict, int]:
 def _engine_handlers() -> dict:
     from pca import engine_cli as E
     return {"index": E.cmd_index, "plan": E.cmd_plan, "run-plan": E.cmd_run_plan, "do": E.cmd_do,
-            "explain": E.cmd_explain, "complete": E.cmd_complete, "check": E.cmd_check, "rename": E.cmd_rename}
+            "explain": E.cmd_explain, "complete": E.cmd_complete, "check": E.cmd_check, "rename": E.cmd_rename,
+            "context": E.cmd_context, "expand": E.cmd_expand}
 
 
 def render(command: str, d: dict) -> str:

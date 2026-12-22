@@ -55,6 +55,36 @@ IMAGE_PYTHON = (3, 12)  # docker/Dockerfile: FROM python:3.12-slim
 REQ_FILES = ("requirements.txt", "requirements-dev.txt", "requirements-test.txt", "dev-requirements.txt",
              "test-requirements.txt", "requirements/dev.txt", "requirements/test.txt", "requirements/base.txt")
 TEST_EXTRAS = ("test", "tests", "testing", "dev")
+# Dependency groups the suite needs, most specific first. Docs, benchmark or tooling groups are left out:
+# they can lack wheels (packaging's `asv`) or bring pytest plugins that break the run (click's docs-auto
+# group pulls anyio, whose plugin trips filterwarnings=error).
+TEST_GROUPS = (("test", "tests", "testing"), ("dev",))
+
+
+def _test_groups(data: dict) -> list[str] | None:
+    """The dependency groups to install, or None for all of them (no test or dev group exists)."""
+    groups = data.get("dependency-groups", {}) if data else {}
+    if not isinstance(groups, dict):
+        return None
+    for names in TEST_GROUPS:
+        chosen = [n for n in names if n in groups]
+        if chosen:
+            return chosen
+    return None
+
+
+def _group_lines(groups: dict, name: str, seen: set[str]) -> list[str]:
+    """A group's requirement strings, with {include-group = ...} tables expanded (cycles cut)."""
+    if name in seen or not isinstance(groups.get(name), list):
+        return []
+    seen.add(name)
+    out: list[str] = []
+    for g in groups[name]:
+        if isinstance(g, str):
+            out.append(g)
+        elif isinstance(g, dict) and isinstance(g.get("include-group"), str):
+            out += _group_lines(groups, g["include-group"], seen)
+    return out
 
 # Non-Python languages: the module that builds and finds their environment images, imported on
 # first use. Each defines detect(repo), image_for(repo, *, run), build(spec, *, run, cache) and,
@@ -164,8 +194,11 @@ def detect(repo: str, *, run: Runner = subprocess.run) -> EnvSpec:
 
     if (root / "uv.lock").is_file() and shutil.which("uv"):
         # Frozen: the lockfile is the answer, never re-resolved. --no-emit-project keeps the project
-        # itself out; --all-groups brings in the test dependencies the suite needs.
-        r = run(["uv", "export", "--frozen", "--no-hashes", "--no-emit-project", "--all-groups",
+        # itself out; the test groups bring in what the suite needs (all groups when none is named so).
+        chosen = _test_groups(data)
+        groups = (["--no-default-groups", *(a for g in chosen for a in ("--group", g))]
+                  if chosen else ["--all-groups"])
+        r = run(["uv", "export", "--frozen", "--no-hashes", "--no-emit-project", *groups,
                  "--no-header", "--no-annotate"], cwd=root, capture_output=True, text=True, timeout=120)
         if r.returncode == 0:
             lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
@@ -182,8 +215,11 @@ def detect(repo: str, *, run: Runner = subprocess.run) -> EnvSpec:
         lines += list(proj.get("dependencies", []))
         for extra in TEST_EXTRAS:
             lines += list(proj.get("optional-dependencies", {}).get(extra, []))
-        for group in data.get("dependency-groups", {}).values():
-            lines += [g for g in group if isinstance(g, str)]  # {include-group = ...} tables skipped
+        all_groups = data.get("dependency-groups", {})
+        if isinstance(all_groups, dict):
+            seen_groups: set[str] = set()
+            for name in _test_groups(data) or list(all_groups):
+                lines += _group_lines(all_groups, name, seen_groups)
         if lines:
             sources = ["pyproject.toml"]
 

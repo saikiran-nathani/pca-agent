@@ -33,7 +33,8 @@ from pca.sandbox.verify import Report
 
 VERSION = 1
 FINAL = "final.json"
-PRODUCERS = ("loop", "plan", "fallback", "run-plan", "do", "test-first", "static-only")
+PRODUCERS = ("loop", "plan", "fallback", "run-plan", "do", "test-first", "static-only",
+             "pca-hooks-claude")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 KINDS = ("tests", "suite", "static")
 STATUSES = ("ran", "unavailable", "waived")

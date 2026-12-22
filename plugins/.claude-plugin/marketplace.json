@@ -1,0 +1,12 @@
+{
+  "name": "pca-local",
+  "owner": {"name": "PCA"},
+  "description": "Local marketplace for the PCA hook plugin",
+  "plugins": [
+    {
+      "name": "pca",
+      "source": "./pca-claude",
+      "description": "Context inject, read dedup, test-output masking and verify-on-stop hooks"
+    }
+  ]
+}

@@ -82,7 +82,50 @@ def test_uv_lock_is_exported_frozen_without_the_project(tmp_path, monkeypatch):
     spec = env.detect(repo, run=run)
     assert spec.requirements == ["attrs==23.2.0", "idna==3.7"] and spec.sources == ["uv.lock"]
     uv = next(c for c in run.calls if c[0] == "uv")
-    assert {"--frozen", "--no-emit-project", "--all-groups"} <= set(uv)
+    assert {"--frozen", "--no-emit-project", "--all-groups"} <= set(uv)  # no pyproject: no test group
+
+
+def test_uv_lock_exports_only_the_test_groups(tmp_path, monkeypatch):
+    repo = write(tmp_path, {"uv.lock": "version = 1\n", "pyproject.toml": """
+[project]
+name = "p"
+[dependency-groups]
+tests = ["pytest"]
+docs = ["sphinx-autobuild"]
+dev = ["ruff"]
+"""})
+    monkeypatch.setattr(env.shutil, "which", lambda name: "/usr/bin/uv")
+    run = FakeRun({"uv export": done(out="attrs==23.2.0\n")})
+    env.detect(repo, run=run)
+    uv = next(c for c in run.calls if c[0] == "uv")
+    assert "--all-groups" not in uv and "--no-default-groups" in uv
+    assert [uv[i + 1] for i, a in enumerate(uv) if a == "--group"] == ["tests"]
+
+
+def test_pyproject_test_group_expands_includes_and_skips_docs(tmp_path):
+    repo = write(tmp_path, {"pyproject.toml": """
+[project]
+name = "p"
+[dependency-groups]
+test = ["hypothesis", {include-group = "base"}]
+base = ["attrs"]
+docs = ["furo"]
+benchmark = ["asv"]
+dev = [{include-group = "test"}, {include-group = "benchmark"}]
+"""})
+    spec = env.detect(repo, run=FakeRun())
+    assert spec.requirements == ["hypothesis", "attrs"]
+
+
+def test_no_test_or_dev_group_keeps_every_group(tmp_path):
+    repo = write(tmp_path, {"pyproject.toml": """
+[project]
+name = "p"
+[dependency-groups]
+a = ["x"]
+b = ["y", {include-group = "b"}]
+"""})
+    assert env.detect(repo, run=FakeRun()).requirements == ["x", "y"]
 
 
 def test_pytest_pins_are_kept_out_and_reported(tmp_path):

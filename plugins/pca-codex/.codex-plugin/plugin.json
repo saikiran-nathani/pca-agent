@@ -1,0 +1,1 @@
+{"name": "pca-codex", "version": "0.1.0", "description": "PCA hooks for Codex: context inject, read dedup, verify on stop (fixture-tested; unverified against a live Codex)", "hooks": "hooks/hooks.json"}

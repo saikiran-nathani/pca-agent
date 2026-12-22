@@ -6,6 +6,8 @@
     pca complete FILE LINE COL [--model NAME]                                fill-in-the-middle, quiet when unsure
     pca check   FILE... [--repo DIR]                                         parse, compile, lint: no container
     pca rename  OLD NEW [--repo DIR] [--defined-in PATH]                     a pure-code step: prints the diff
+    pca context [--repo DIR] [--nodeid ID] [--traceback-file F | --traceback TEXT] [--budget N]   ranked read-only spans
+    pca expand  HANDLE [--repo DIR]                                          the whole span a context handle names
     pca call    REQUEST_JSON                                                 any command, as one JSON object
 
 Every handler returns (result dict, exit code), exactly like `pca fix`: 0 done, 1 ran and did not get
@@ -82,11 +84,23 @@ def add_parsers(sub, default_model: str) -> None:
     rn.add_argument("--repo", default=".")
     rn.add_argument("--defined-in", default=None)
 
+    cx = sub.add_parser("context", help="ranked read-only spans for a failure, bound to a snapshot")
+    cx.add_argument("--repo", default=".")
+    cx.add_argument("--nodeid", default="", help="the failing test's node id")
+    cx.add_argument("--traceback-file", default=None, help="a saved failure output")
+    cx.add_argument("--traceback", default="", help="the failure output itself")
+    cx.add_argument("--budget", type=int, default=2000, help="token budget (default 2000)")
+
+    xp = sub.add_parser("expand", help="the whole span a `pca context` handle names, if unchanged")
+    xp.add_argument("handle")
+    xp.add_argument("--repo", default=".")
+
     ca = sub.add_parser("call", help="run any command from one JSON object: {\"command\": ..., <its options>}")
     ca.add_argument("request", help="JSON text, or - to read it from stdin")
 
 
-COMMANDS = ("index", "plan", "run-plan", "do", "explain", "complete", "check", "rename")
+COMMANDS = ("index", "plan", "run-plan", "do", "explain", "complete", "check", "rename", "context",
+            "expand")
 
 
 # -- index ---------------------------------------------------------------------------------------
@@ -115,6 +129,51 @@ def cmd_index(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
         return out, 0
     finally:
         pi.close()
+
+
+# -- context / expand ----------------------------------------------------------------------------
+
+def _packet_code(out: dict) -> int:
+    """0 for a packet or a span, 2 for a malformed handle, 1 for every other refusal."""
+    if "error" not in out:
+        return 0
+    return 2 if out["error"] == "bad handle" else 1
+
+
+def cmd_context(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.context import packet
+    from pca.lang import UnsupportedLanguage
+    repo = os.path.abspath(a.repo)
+    if bad := _no_repo(repo):
+        return bad
+    if a.budget < 1:
+        return {"error": f"budget must be a positive integer, not {a.budget}"}, 2
+    if a.traceback and a.traceback_file:
+        return {"error": "give --traceback or --traceback-file, not both"}, 2
+    traceback = a.traceback
+    if a.traceback_file:
+        try:
+            traceback = Path(a.traceback_file).read_text(encoding="utf-8", errors="replace")
+        except OSError as e:
+            return {"error": f"cannot read traceback file {a.traceback_file}: {e.strerror}"}, 2
+    try:
+        out = packet.build_packet(repo, nodeid=a.nodeid, traceback=traceback, budget=a.budget)
+    except UnsupportedLanguage as e:
+        return {"error": f"unsupported language: {e.name}"}, 2
+    return out, _packet_code(out)
+
+
+def cmd_expand(a: argparse.Namespace, deps, log) -> tuple[dict, int]:
+    from pca.context import packet
+    from pca.lang import UnsupportedLanguage
+    repo = os.path.abspath(a.repo)
+    if bad := _no_repo(repo):
+        return bad
+    try:
+        out = packet.expand(repo, a.handle)
+    except UnsupportedLanguage as e:
+        return {"error": f"unsupported language: {e.name}"}, 2
+    return out, _packet_code(out)
 
 
 # -- plan ----------------------------------------------------------------------------------------

@@ -1,0 +1,5 @@
+{
+  "name": "pca",
+  "version": "0.1.0",
+  "description": "PCA hooks for Claude Code: context inject, read dedup, test-output masking, verify on stop"
+}

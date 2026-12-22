@@ -1,0 +1,1 @@
+{"session_id": "smoke-prompt", "transcript_path": "/dev/null", "cwd": ".", "hook_event_name": "UserPromptSubmit", "prompt": "Make src/pca/hooks/tests/test_failrec.py::test_render_exact_for_one_failure pass."}
