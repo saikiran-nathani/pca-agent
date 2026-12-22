@@ -1,0 +1,145 @@
+# Release wheels (decision D6): on a v* tag, build ONE pure-Python pca wheel plus the pinned dependency wheels
+# for macOS arm64, Windows x64 and Linux x64, with a SHA-256 manifest (scripts/build_release.py), on Linux.
+# Then, on each of the three OSes, re-hash that same set against its manifest, install it offline into a clean
+# venv on uv's managed CPython 3.12 and ask the installed pca for `capabilities --json` (asserted) and
+# `doctor --json` (recorded only: the macOS and Windows runners have no Docker).
+# Built once, tested three times: the hashes in the uploaded manifest are the hashes every OS installed.
+# Read-only: no secrets, no PyPI publish, nothing written back to the repository. The set is an artifact.
+name: release-wheels
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-wheels-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Every uv call uses a uv-managed Python, never the runner's python3 (D16).
+  UV_MANAGED_PYTHON: "1"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv 0.11.8
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: false
+
+      - name: Assert uv is 0.11.8 (D12)
+        run: |
+          v="$(uv --version)"
+          echo "$v"
+          case "$v" in
+            "uv 0.11.8" | "uv 0.11.8 "*) ;;
+            *) echo "::error::expected uv 0.11.8, got: $v"; exit 1 ;;
+          esac
+
+      - name: A CPython 3.12 with pip for the build script
+        run: uv venv --seed --managed-python --python 3.12 .tools-venv
+
+      - name: Build the wheel set, write and verify dist/manifest.json
+        run: |
+          tag=()
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then tag=(--tag "$GITHUB_REF_NAME"); fi
+          .tools-venv/bin/python scripts/build_release.py "${tag[@]}" --out dist
+
+      - name: Read the version from the manifest
+        id: version
+        run: echo "version=$(jq -r .version dist/manifest.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the wheel set
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: pca-release-${{ steps.version.outputs.version }}
+          path: dist/
+          if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: macos-arm64
+          - os: windows-2022
+            target: windows-x64
+          - os: ubuntu-latest
+            target: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Check out the repository (for scripts/build_release.py)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv 0.11.8
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          version: "0.11.8"
+          enable-cache: false
+
+      - name: Download the wheel set
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: pca-release-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Re-hash the set against its manifest
+        run: uv run --no-project --managed-python --python 3.12 scripts/build_release.py --verify dist
+
+      - name: A clean venv on uv's managed CPython 3.12
+        run: |
+          uv venv --seed --managed-python --python 3.12 .smoke-venv
+          if [ "$RUNNER_OS" = "Windows" ]; then bin=.smoke-venv/Scripts; else bin=.smoke-venv/bin; fi
+          echo "BIN=$bin" >> "$GITHUB_ENV"
+
+      - name: Install offline, the pca wheel and this OS's dependency wheels only
+        run: >-
+          "$BIN/python" -m pip install --disable-pip-version-check --no-index
+          --find-links dist --find-links "dist/deps/$TARGET" "pca==$VERSION"
+
+      - name: The dependency wheels load (tree-sitter and the four grammars)
+        run: >-
+          "$BIN/python" -c "import httpx, tree_sitter, tree_sitter_python as p, tree_sitter_javascript,
+          tree_sitter_typescript, tree_sitter_rust; tree_sitter.Parser(tree_sitter.Language(p.language()));
+          print('dependency wheels load')"
+
+      - name: pca capabilities (asserted)
+        run: |
+          "$BIN/pca" capabilities --json > caps.json
+          cat caps.json
+          uv run --no-project --managed-python --python 3.12 scripts/build_release.py \
+            --check-capabilities caps.json --version "$VERSION"
+
+      - name: pca doctor (recorded, not asserted)
+        run: |
+          code=0
+          "$BIN/pca" doctor --json || code=$?
+          echo "pca doctor exited $code (not asserted: Docker is absent on the macOS and Windows runners)"
