@@ -25,6 +25,7 @@ __all__ = [
     "for_path",
     "for_repo",
     "is_test_path",
+    "languages",
     "register",
     "to_repo",
 ]
@@ -119,6 +120,19 @@ def for_name(name: str) -> Adapter:
 
 def for_repo(repo: str, override: str | None = None) -> Adapter:
     return for_name(override or detect(repo))
+
+
+def languages() -> list[str]:
+    """The name of every language whose adapter loads here: `_MODULES` order (python, typescript, rust), then
+    any other registered adapter. Each is probed on its own: one whose module is missing, or whose own
+    dependency is not installed, is left out and never stops the others from being listed."""
+    names: list[str] = []
+    for name in dict.fromkeys([*_MODULES, *REGISTRY]):
+        try:
+            names.append(for_name(name).name)
+        except (UnsupportedLanguage, ImportError):
+            continue
+    return names
 
 
 def is_test_path(rel: str, lang: str | Adapter) -> bool:

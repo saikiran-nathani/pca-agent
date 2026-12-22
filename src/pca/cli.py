@@ -10,6 +10,8 @@
     pca doctor [--model NAME] [--url URL] [--build]   what this machine can run: assets, Docker, sandbox, model, grammars
     pca index | plan | explain | complete | check | rename ...   phase 4's engine (pca.engine_cli)
     pca call REQUEST_JSON              any command as one JSON object in, one JSON object out
+    pca capabilities                   what this PCA offers an outside host: version, languages, Docker, features
+    pca verify-patch --repo DIR --patch FILE [--test ID ...]   verify someone else's diff in the container, no model
 
 **Every command builds one result dict.** `--json` prints it as a single JSON object on stdout;
 without it, the same dict is rendered for a person. There is no second code path for humans, so
@@ -22,6 +24,9 @@ integration cheap (DECISIONS S11).
     1  ran, and did not get there: exhausted, no_progress, refused, reverted, ...
     2  could not run: bad arguments, Docker unreachable, model server unreachable, not a run folder
 
+`pca verify-patch` maps its verdict onto the same three: verified 0 · failed 1 · patch_rejected 1 ·
+env_error 2 (pca.verifypatch.EXIT_CODES); a host tells failed from patch_rejected by `verdict`.
+
 A harness failure is 2 and never 1, for the same reason the bridge raises instead of returning a
 Report: "the model could not fix it" and "Docker was off" must never look the same.
 
@@ -31,6 +36,8 @@ Model and verifier are built through `Deps`, so tests drive the whole CLI with f
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import ipaddress
 import json
 import os
@@ -60,6 +67,7 @@ TEMPERATURES = (0.0, 0.4, 0.7, 0.9)
 RUNS_ROOT = Path(os.environ.get("PCA_RUNS", Path.home() / ".local" / "state" / "pca" / "runs"))
 
 EXIT_DONE, EXIT_NOT_DONE, EXIT_ERROR = 0, 1, 2
+MACHINE_COMMANDS = ("verify-patch", "capabilities")  # driven by a host: bad arguments get a JSON error on stdout
 
 
 def _default_verifier(repo: str):
@@ -550,6 +558,16 @@ def cmd_doctor(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
     return report, EXIT_DONE if report["ok"] else EXIT_NOT_DONE
 
 
+def cmd_capabilities(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
+    from pca import verifypatch  # lazy: it imports the board and the loop
+    return verifypatch.capabilities(deps.run), EXIT_DONE
+
+
+def cmd_verify_patch(a: argparse.Namespace, deps: Deps, log) -> tuple[dict, int]:
+    from pca import verifypatch
+    return verifypatch.verify_patch(a.repo, a.patch, list(a.test), deps.make_verifier)
+
+
 def _eval(a: argparse.Namespace, log) -> tuple[dict, int]:
     if assets.mode() != "checkout":  # phase 10: eval reads data/ and writes results/ of a PCA checkout
         return {"eval_command": a.eval_command,
@@ -713,6 +731,14 @@ def parser() -> argparse.ArgumentParser:
     dr.add_argument("--build", action="store_true",
                     help="build pca-sandbox:dev first if it is absent or stale (docker build; may use the network)")
 
+    sub.add_parser("capabilities", help="what this PCA offers an outside host, as one JSON object")
+    vp = sub.add_parser("verify-patch", help="verify someone else's unified diff in the container; no model")
+    vp.add_argument("--repo", required=True, help="repository root the patch is against")
+    vp.add_argument("--patch", required=True, metavar="FILE", help="a git-style unified diff (git diff)")
+    vp.add_argument("--test", action="append", default=[], metavar="ID",
+                    help="a test the patch must turn green, e.g. tests/test_x.py::test_y; repeatable. "
+                         "None: the whole suite must pass with the patch")
+
     from pca.eval import commands as eval_commands
     eval_commands.add_parser(sub)
 
@@ -733,9 +759,16 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None,
          out: TextIO | None = None) -> int:
     out = out or sys.stdout
     deps = deps or Deps()
+    args = list(sys.argv[1:] if argv is None else argv)
+    machine = bool(args) and args[0] in MACHINE_COMMANDS and "--json" in args
+    refusal = io.StringIO()
     try:
-        a = parser().parse_args(argv)
+        with contextlib.redirect_stderr(refusal) if machine else contextlib.nullcontext():
+            a = parser().parse_args(args)
     except SystemExit as e:  # argparse already printed why
+        if machine and e.code:  # a host reads stdout: the same JSON error object `pca call` gives
+            lines = [ln for ln in refusal.getvalue().splitlines() if ln.strip()]
+            print(json.dumps({"command": args[0], "error": lines[-1] if lines else "bad arguments"}), file=out)
         return EXIT_ERROR if e.code else EXIT_DONE
     if a.command == "call":
         # JSON in: the request becomes the Namespace argparse would have built, then runs through the
@@ -767,6 +800,7 @@ def main(argv: list[str] | None = None, *, deps: Deps | None = None,
 
     handlers = {
         "fix": cmd_fix, "promote": cmd_promote, "status": cmd_status, "env": cmd_env, "doctor": cmd_doctor, "approve": cmd_approve,
+        "capabilities": cmd_capabilities, "verify-patch": cmd_verify_patch,
         "revert": lambda a, _deps, _log: _undo(promotion.revert, a),
         "recover": lambda a, _deps, _log: _undo(promotion.recover, a),
         "eval": lambda a, _deps, log: _eval(a, log),

@@ -17,7 +17,6 @@ import contextlib
 import json
 import os
 import re
-import resource
 import shlex
 import shutil
 import subprocess
@@ -496,6 +495,7 @@ class _TimedVerifier:
 
 def _cpu_now() -> float:
     """User + system CPU seconds of this process and its finished children."""
+    import resource  # Unix only: imported here so the product's verify-patch path does not need it
     a, b = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN)
     return a.ru_utime + a.ru_stime + b.ru_utime + b.ru_stime
 
